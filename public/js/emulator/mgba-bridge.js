@@ -366,6 +366,17 @@ export class MgbaBridge {
     return null;
   }
 
+  async _ensureMgbaDataAvailable() {
+    try {
+      const resp = await fetch('/vendor/mgba/mgba.data', { cache: 'no-store' });
+      if (!resp.ok) {
+        console.warn('[mGBA Bridge] mgba.data retornou status', resp.status);
+      }
+    } catch (err) {
+      console.warn('[mGBA Bridge] Falha ao checar mgba.data:', err);
+    }
+  }
+
   async loadRomFile(file) {
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
@@ -374,6 +385,7 @@ export class MgbaBridge {
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
 
+    await this._ensureMgbaDataAvailable();
     const mGBAFactory = await this.ensureMgbaFactory();
 
     if (typeof mGBAFactory === 'function') {

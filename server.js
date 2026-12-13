@@ -75,6 +75,19 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (pathname === '/vendor/mgba/mgba.data') {
+    const realDataPath = path.join(PUBLIC_DIR, 'vendor', 'mgba', 'mgba.data');
+    if (!fs.existsSync(realDataPath)) {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': 0,
+        'Cache-Control': 'no-cache'
+      });
+      res.end();
+      return;
+    }
+  }
+
   const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const resolvedPath = path.normalize(path.join(PUBLIC_DIR, relativePath));
 
