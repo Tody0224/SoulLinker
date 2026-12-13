@@ -415,8 +415,32 @@ wss.on('connection', (ws) => {
       }
 
       if (msg.status === 'CAPTURED' && msg.pokemon) {
+        const isCustomNick = (pk) =>
+          Boolean(pk?.nickname) &&
+          pk.nickname.trim().toLowerCase() !== String(pk.speciesName || '').trim().toLowerCase();
+
         if (!record.syncedNickname && msg.pokemon.nickname) {
           record.syncedNickname = msg.pokemon.nickname;
+        } else if (
+          room.rules.syncNicknames &&
+          record.syncedNickname &&
+          isCustomNick(msg.pokemon) &&
+          Object.values(record.members).every((m) => !isCustomNick(m.pokemon) || m.playerId === player.id) &&
+          msg.pokemon.nickname !== record.syncedNickname
+        ) {
+          // Primeiro jogador não deu apelido próprio, segundo deu: promove o apelido customizado para todo o time
+          record.syncedNickname = msg.pokemon.nickname;
+          for (const teammate of room.players) {
+            if (teammate.team === player.team && teammate.id !== player.id && record.members[teammate.id]?.pokemon) {
+              record.members[teammate.id].pokemon.nickname = record.syncedNickname;
+              sendJson(teammate.ws, {
+                type: 'ENFORCE_NICKNAME',
+                routeId,
+                pid: record.members[teammate.id].pokemon.pid || null,
+                nickname: record.syncedNickname
+              });
+            }
+          }
         } else if (
           room.rules.syncNicknames &&
           record.syncedNickname &&
@@ -455,17 +479,20 @@ wss.on('connection', (ws) => {
       if (!record || !msg.nickname) return;
 
       record.syncedNickname = msg.nickname;
-      if (record.members[player.id]?.pokemon) {
-        record.members[player.id].pokemon.nickname = msg.nickname;
+      for (const member of Object.values(record.members)) {
+        if (member.pokemon) {
+          member.pokemon.nickname = msg.nickname;
+        }
       }
 
       if (room.rules.syncNicknames) {
         for (const teammate of room.players) {
           if (teammate.team === player.team && teammate.id !== player.id) {
+            const tmPid = record.members[teammate.id]?.pokemon?.pid || null;
             sendJson(teammate.ws, {
               type: 'ENFORCE_NICKNAME',
               routeId,
-              pid: null,
+              pid: tmPid,
               nickname: msg.nickname
             });
           }

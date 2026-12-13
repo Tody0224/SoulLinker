@@ -4,13 +4,16 @@ export const GEN3_OFFSETS = {
   emerald: {
     partyCount: 0x020244E9,
     partyBase: 0x020244EC,        // 6 slots x 100 bytes
-    battleTypeFlags: 0x02022FEC,  // != 0 indica batalha ativa
+    battleTypeFlags: 0x02022FEC,  // != 0 indica batalha configurada
+    battleOutcome: 0x0202433A,    // 0 enquanto em batalha; != 0 após encerrar
     saveBlock1Ptr: 0x03005D8C,
     saveBlock2Ptr: 0x03005D90,
     pokemonStoragePtr: 0x03005D94,
     optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
     optionsBattleStyleMask: 0x02,
     encryptionKeyOffset: 0xAC,    // SaveBlock2 + 0xAC (u32)
+    keyItemsPocketOffset: 0x05D8, // SaveBlock1 + 0x05D8 (30 slots x 4 bytes)
+    keyItemsPocketSlots: 30,
     pokeBallPocketOffset: 0x0650, // SaveBlock1 + 0x0650 (16 slots x 4 bytes)
     pokeBallPocketSlots: 16,
     pokedexFlagOffset: 0x137C,    // SaveBlock1 + 0x1270 + (0x861 >> 3)
@@ -19,13 +22,16 @@ export const GEN3_OFFSETS = {
   firered: {
     partyCount: 0x02024029,
     partyBase: 0x02024284,        // 6 slots x 100 bytes
-    battleTypeFlags: 0x02022B4C,  // != 0 indica batalha ativa
+    battleTypeFlags: 0x02022B4C,  // != 0 indica batalha configurada
+    battleOutcome: 0x02023E8A,    // 0 enquanto em batalha; != 0 após encerrar
     saveBlock1Ptr: 0x03005008,
     saveBlock2Ptr: 0x0300500C,
     pokemonStoragePtr: 0x03005010,
     optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
     optionsBattleStyleMask: 0x02,
     encryptionKeyOffset: 0x0F20,  // SaveBlock2 + 0x0F20 (u32)
+    keyItemsPocketOffset: 0x03B8, // SaveBlock1 + 0x03B8 (30 slots x 4 bytes)
+    keyItemsPocketSlots: 30,
     pokeBallPocketOffset: 0x0430, // SaveBlock1 + 0x0430 (13 slots x 4 bytes)
     pokeBallPocketSlots: 13,
     pokedexFlagOffset: 0x0FE5,    // SaveBlock1 + 0x0EE0 + (0x829 >> 3)
@@ -53,6 +59,7 @@ export class Gen3MemoryMonitor {
     this.pcScanCounter = 0;
     this.hasEnforcedSetOnce = false;
     this.hasUnlockedPokeballs = false;
+    this.hasFishingRod = false;
   }
 
   setGameVersion(version) {
@@ -80,6 +87,7 @@ export class Gen3MemoryMonitor {
     this.pendingReleasePids.clear();
     this.hasEnforcedSetOnce = false;
     this.hasUnlockedPokeballs = false;
+    this.hasFishingRod = false;
   }
 
   readU32(addr) {
@@ -130,8 +138,9 @@ export class Gen3MemoryMonitor {
     const miscIndex = order.indexOf('M') * 12;
 
     const rawSpeciesId = decView.getUint16(growthIndex + 0x00, true);
-    if (rawSpeciesId === 0 || rawSpeciesId > 411) return null;
+    if (rawSpeciesId === 0 || (rawSpeciesId >= 252 && rawSpeciesId <= 276) || rawSpeciesId > 411) return null;
     const speciesId = getNationalDexId(rawSpeciesId);
+    if (!speciesId) return null;
 
     // Ignora ovos ainda não chocados
     const ivEggAbility = decView.getUint32(miscIndex + 0x04, true);
@@ -245,25 +254,57 @@ export class Gen3MemoryMonitor {
   }
 
   injectSyncedNickname(routeId, pid, nickname) {
-    const party = this.readParty();
-    const target = party.find((p) => (pid && p.pid === pid) || p.routeId === routeId);
+    const matchTarget = (list) =>
+      list.find((p) => {
+        if (pid && p.pid === pid) return true;
+        if (p.routeId === routeId) return true;
+        if (this.gameVersion === 'emerald' && routeId === 16 && p.routeId === 0 && p.speciesId >= 252 && p.speciesId <= 260) {
+          return true;
+        }
+        return false;
+      });
+
+    let target = matchTarget(this.readParty());
+    if (!target) {
+      target = matchTarget(this.readPcBoxes());
+    }
     if (!target || !target.slotAddress) return false;
 
     const encoded = encodeGbaString(nickname, 10);
-    this.bridge.writeBytes(target.slotAddress + 0x08, encoded);
-    return true;
+    const wrote = this.bridge.writeBytes(target.slotAddress + 0x08, encoded);
+    if (wrote) {
+      const normalized = decodeGbaString(encoded);
+      const prev = this.knownPids.get(target.pid);
+      if (prev) {
+        prev.nickname = normalized;
+      }
+    }
+    return wrote;
   }
 
   auditBattleItems(party, inBattle, onViolation) {
     if (inBattle && this.lastBattleState) {
+      let healedAnyCount = 0;
+      const singleHealCandidates = [];
+
       for (const mon of party) {
         const prev = this.lastPartyHpSnapshot.find((p) => p.pid === mon.pid);
-        if (prev && prev.hp > 0 && mon.hp > prev.hp && (mon.hp - prev.hp) >= 15) {
-          if (onViolation) {
-            onViolation(
-              `Possível uso de item de cura em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}).`
-            );
+        if (!prev) continue;
+        if (mon.hp > prev.hp) {
+          healedAnyCount++;
+          if (prev.hp > 0 && (mon.hp - prev.hp) >= 15) {
+            singleHealCandidates.push({ mon, prev });
           }
+        }
+      }
+
+      // Centro Pokémon cura toda a equipe ao mesmo tempo (>= 2 Pokémon restaurados no mesmo tick)
+      if (healedAnyCount === 1 && singleHealCandidates.length === 1) {
+        const { mon, prev } = singleHealCandidates[0];
+        if (onViolation) {
+          onViolation(
+            `Possível uso de item de cura em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}).`
+          );
         }
       }
     }
@@ -325,16 +366,57 @@ export class Gen3MemoryMonitor {
     return false;
   }
 
+  checkFishingRodAccess(party = [], boxedMons = []) {
+    if (this.hasFishingRod) return true;
+
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    const validSb1 = sb1Addr && sb1Addr >= 0x02000000 && sb1Addr <= 0x0203F000;
+    const validSb2 = sb2Addr && sb2Addr >= 0x02000000 && sb2Addr <= 0x0203F000;
+
+    if (validSb1 && validSb2 && this.offsets.keyItemsPocketOffset) {
+      const encKey = this.readU32(sb2Addr + this.offsets.encryptionKeyOffset) ?? 0;
+      const encKey16 = encKey & 0xFFFF;
+      const slots = this.offsets.keyItemsPocketSlots || 30;
+      const pocketBytes = this.bridge.readBytes(sb1Addr + this.offsets.keyItemsPocketOffset, slots * 4);
+      if (pocketBytes && pocketBytes.length >= slots * 4) {
+        for (let i = 0; i < slots * 4; i += 4) {
+          const itemId = pocketBytes[i] | (pocketBytes[i + 1] << 8);
+          const rawQty = pocketBytes[i + 2] | (pocketBytes[i + 3] << 8);
+          const qty = (rawQty ^ encKey16) & 0xFFFF;
+          // Gen 3 Key Items: 263 = Old Rod, 264 = Good Rod, 265 = Super Rod
+          if (itemId >= 263 && itemId <= 265 && ((qty >= 1 && qty <= 999) || (rawQty >= 1 && rawQty <= 999))) {
+            this.hasFishingRod = true;
+            return true;
+          }
+        }
+      }
+    }
+
+    // Fallback para ROM hacks ou caso já possua Pokémon exclusivo de pesca/água
+    const rodSpecies = new Set([72, 118, 129, 318, 320, 339, 341, 349, 370]);
+    if ([...party, ...boxedMons].some((m) => rodSpecies.has(m.speciesId))) {
+      this.hasFishingRod = true;
+      return true;
+    }
+
+    return false;
+  }
+
   tick(activeRules, callbacks) {
     if (!this.bridge.isReady()) return null;
 
     const battleFlags = this.readU32(this.offsets.battleTypeFlags);
-    const inBattle = battleFlags !== null && battleFlags !== 0;
+    const battleOutcome = this.offsets.battleOutcome ? this.readU8(this.offsets.battleOutcome) : null;
+    const inBattle =
+      battleFlags !== null &&
+      battleFlags !== 0 &&
+      (battleOutcome === null || battleOutcome === 0);
     const party = this.readParty();
 
     // Se a party está vazia (tela título / transição), apenas aguarda
     if (party.length === 0) {
-      return { inBattle, party: [], pokeballsUnlocked: this.hasUnlockedPokeballs };
+      return { inBattle: false, party: [], pokeballsUnlocked: this.hasUnlockedPokeballs, hasFishingRod: this.hasFishingRod };
     }
 
     if (activeRules.forceSetMode) {
@@ -344,11 +426,12 @@ export class Gen3MemoryMonitor {
     // Varre o PC a cada 3 ticks (1.5s) para capturar envios diretos para a Box quando a party tem 6 Pokémon
     this.pcScanCounter = (this.pcScanCounter + 1) % 3;
     const boxedMons = this.pcScanCounter === 0 ? this.readPcBoxes() : [];
+    const hasFishingRod = this.checkFishingRodAccess(party, boxedMons);
 
     // Encontros só começam a partir do primeiro momento em que o jogador tem acesso a uma Pokébola
     const pokeballsUnlocked = this.checkPokeballAccess(party, boxedMons);
     if (!pokeballsUnlocked) {
-      return { inBattle, party, pokeballsUnlocked: false };
+      return { inBattle, party, pokeballsUnlocked: false, hasFishingRod };
     }
 
     if (activeRules.noItemsInBattle) {
@@ -428,7 +511,8 @@ export class Gen3MemoryMonitor {
     return {
       inBattle,
       party,
-      pokeballsUnlocked: true
+      pokeballsUnlocked: true,
+      hasFishingRod
     };
   }
 }

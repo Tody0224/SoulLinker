@@ -124,7 +124,7 @@ function isValidGen3PokemonAt(heap, slotAddr) {
 
   const growthWordStart = _SUBSTRUCTURE_ORDERS_G[pid % 24] * 3;
   const rawSpecies = _TMP_DEC_WORDS[growthWordStart] & 0xffff;
-  return rawSpecies >= 1 && rawSpecies <= 411;
+  return (rawSpecies >= 1 && rawSpecies <= 251) || (rawSpecies >= 277 && rawSpecies <= 411);
 }
 
 export class MgbaBridge {

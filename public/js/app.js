@@ -1,4 +1,4 @@
-import { getRoutesForGame, getSpeciesName, getNationalDexId, SPECIES_NAMES } from './data/routes-gen3.js';
+import { getRoutesForGame, SPECIES_NAMES } from './data/routes-gen3.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
@@ -13,7 +13,7 @@ const RULE_LABELS = [
 ];
 
 function getPokeSpriteUrl(speciesId) {
-  const dexId = getNationalDexId(speciesId);
+  const dexId = Number(speciesId);
   if (!dexId) return '';
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexId}.png`;
 }
@@ -32,6 +32,7 @@ class SoulLinkApp {
     this.listeningButtonId = null;
     this.sentEncounterKeys = new Set();
     this.pokeballsUnlocked = false;
+    this.hasFishingRod = false;
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = (params.get('room') || params.get('sala') || '').trim();
@@ -353,6 +354,7 @@ class SoulLinkApp {
       this.monitor.resetTracking();
       this.sentEncounterKeys.clear();
       this.pokeballsUnlocked = false;
+      this.hasFishingRod = false;
       const info = await this.bridge.loadRomFile(file);
       this.onRomReady(info);
     });
@@ -373,6 +375,7 @@ class SoulLinkApp {
         this.monitor.resetTracking();
         this.sentEncounterKeys.clear();
         this.pokeballsUnlocked = false;
+        this.hasFishingRod = false;
       }
       this.showToast(
         ok ? 'Arquivo .sav carregado e emulador reiniciado!' : 'Não foi possível importar o arquivo .sav.',
@@ -614,7 +617,7 @@ class SoulLinkApp {
     };
 
     const normalizeStarterRoute = (mon) => {
-      const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
+      const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260];
       if (this.room.gameVersion === 'emerald' && mon.routeId === 0 && starterSpecies.includes(mon.speciesId)) {
         mon.routeId = 16; // No Emerald, o inicial é obtido na Route 101 (id 16)
       }
@@ -630,26 +633,29 @@ class SoulLinkApp {
         sendEncounterOnce(targetRouteId, mon);
       },
       onNicknameChanged: (mon) => {
+        const targetRouteId = normalizeStarterRoute(mon);
         this.socket.send({
           type: 'NICKNAME_SET',
-          routeId: mon.routeId,
+          routeId: targetRouteId,
           pid: mon.pid,
           nickname: mon.nickname
         });
       },
       onPokemonFainted: (mon) => {
+        const targetRouteId = normalizeStarterRoute(mon);
         this.socket.send({
           type: 'POKEMON_FAINTED',
-          routeId: mon.routeId,
+          routeId: targetRouteId,
           pid: mon.pid,
           speciesName: mon.speciesName,
           nickname: mon.nickname
         });
       },
       onPokemonReleased: (meta) => {
+        const targetRouteId = normalizeStarterRoute(meta);
         this.socket.send({
           type: 'POKEMON_RELEASED',
-          routeId: meta.routeId,
+          routeId: targetRouteId,
           speciesName: meta.speciesName,
           nickname: meta.nickname
         });
@@ -658,8 +664,10 @@ class SoulLinkApp {
 
     if (state) {
       const unlockedNow = Boolean(state.pokeballsUnlocked);
-      if (unlockedNow !== this.pokeballsUnlocked) {
+      const rodNow = Boolean(state.hasFishingRod);
+      if (unlockedNow !== this.pokeballsUnlocked || rodNow !== this.hasFishingRod) {
         this.pokeballsUnlocked = unlockedNow;
+        this.hasFishingRod = rodNow;
         this.renderRouteMonitor();
       }
     }
@@ -713,7 +721,13 @@ class SoulLinkApp {
   }
 
   handleEnforceNickname(cmd) {
-    this.monitor.injectSyncedNickname(cmd.routeId, cmd.pid, cmd.nickname);
+    const injected = this.monitor.injectSyncedNickname(cmd.routeId, cmd.pid, cmd.nickname);
+    if (injected) {
+      const party = this.monitor.readParty();
+      if (Array.isArray(party)) {
+        this.syncPartyIfChanged(party);
+      }
+    }
     this.showToast(`Apelido sincronizado com o Soul Link: "${cmd.nickname}"!`, 'info');
   }
 
@@ -737,39 +751,48 @@ class SoulLinkApp {
     let linkedCount = 0;
     let deadCount = 0;
 
-    const isRouteAvailableForMe = (route) => {
+    const isRouteDiscoverable = (route) => {
       if (!route || !route.encounters || route.encounters.length === 0) return false;
-      const record = teamRoutes[route.id];
-      const status = record?.linkStatus || 'AVAILABLE';
-      if (status === 'FAILED' || status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'LINKED') {
-        return false;
-      }
-      if (me && record?.members?.[me.id]) {
-        return false;
-      }
+      if (route.requiresRod && !this.hasFishingRod) return false;
       return true;
     };
 
-    const getNextCaptureRoute = () => {
-      const partialRoute = allRoutes.find((r) => isRouteAvailableForMe(r) && teamRoutes[r.id]?.linkStatus === 'PARTIAL');
-      if (partialRoute) return partialRoute;
+    const isRouteOpen = (route) => {
+      if (!isRouteDiscoverable(route)) return false;
+      const record = teamRoutes[route.id];
+      const status = record?.linkStatus || 'AVAILABLE';
+      return status === 'AVAILABLE' || status === 'PARTIAL';
+    };
 
-      let lastCapturedIdx = -1;
+    const getNextCaptureRoute = () => {
+      // 1. Se algum parceiro já capturou e falta EU capturar, prioriza essa rota
+      const partialMissingMe = allRoutes.find(
+        (r) => isRouteDiscoverable(r) && teamRoutes[r.id]?.linkStatus === 'PARTIAL' && (!me || !teamRoutes[r.id]?.members?.[me.id])
+      );
+      if (partialMissingMe) return partialMissingMe;
+
+      // 2. Mantém a rota em andamento (PARTIAL) visível enquanto os dois ainda não capturaram;
+      //    assim que ambos pegam (PARTIAL -> LINKED), avança automaticamente!
+      const partialWaitingPartner = allRoutes.find(
+        (r) => isRouteDiscoverable(r) && teamRoutes[r.id]?.linkStatus === 'PARTIAL'
+      );
+      if (partialWaitingPartner) return partialWaitingPartner;
+
+      // 3. Avança para a próxima rota disponível após a última rota já fechada (LINKED / FAILED / DEAD / RELEASED)
+      let lastCompletedIdx = -1;
       for (let i = 0; i < allRoutes.length; i++) {
-        const rec = teamRoutes[allRoutes[i].id];
-        if (!rec) continue;
-        const capturedByMe = Boolean(me && rec.members?.[me.id]);
-        if (capturedByMe || (rec.linkStatus && rec.linkStatus !== 'AVAILABLE')) {
-          lastCapturedIdx = i;
+        const st = teamRoutes[allRoutes[i].id]?.linkStatus || 'AVAILABLE';
+        if (st !== 'AVAILABLE') {
+          lastCompletedIdx = i;
         }
       }
 
-      if (lastCapturedIdx >= 0) {
-        const forward = allRoutes.slice(lastCapturedIdx + 1).find(isRouteAvailableForMe);
+      if (lastCompletedIdx >= 0) {
+        const forward = allRoutes.slice(lastCompletedIdx + 1).find(isRouteOpen);
         if (forward) return forward;
       }
 
-      return allRoutes.find(isRouteAvailableForMe) || allRoutes[0];
+      return allRoutes.find(isRouteOpen) || allRoutes.find(isRouteDiscoverable) || allRoutes[0];
     };
 
     const filtered = allRoutes.filter((route) => {
@@ -783,7 +806,9 @@ class SoulLinkApp {
       if (this.routeSearch && !route.name.toLowerCase().includes(this.routeSearch)) {
         return false;
       }
-      if (this.routeFilter === 'AVAILABLE') return status === 'AVAILABLE';
+      if (this.routeFilter === 'AVAILABLE') {
+        return status === 'AVAILABLE' && (!route.requiresRod || this.hasFishingRod);
+      }
       if (this.routeFilter === 'LINKED') return status === 'LINKED' || status === 'PARTIAL';
       if (this.routeFilter === 'DEAD') return status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED';
       return true;
