@@ -49,7 +49,7 @@
       <div id="routes-list" class="scroll-area"></div>
     </aside>
 
-    <!-- Centro: Emulador GBA + Controles + Simulador RAM -->
+    <!-- Centro: Emulador GBA + Controles -->
     <section class="emulator-stage">
       <div class="screen-wrapper">
         <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
@@ -100,20 +100,6 @@
         </div>
       </div>
 
-      <!-- Drawer Recolhível de Simulação de RAM -->
-      <details class="sandbox-drawer">
-        <summary>Simulador de Eventos de RAM (Testar Regras e Soul Link ao Vivo)</summary>
-        <div class="sandbox-grid">
-          <select id="sim-route" title="Rota do Encontro"></select>
-          <select id="sim-species" title="Espécie"></select>
-          <input id="sim-nickname" type="text" maxlength="10" placeholder="Apelido (ex: KIRA)" />
-          <button id="sim-capture-btn" class="btn-success">Capturar</button>
-          <button id="sim-fail-btn" class="btn-secondary">Falhar Rota</button>
-          <button id="sim-faint-btn" class="btn-danger">Morrer (HP=0)</button>
-          <button id="sim-release-btn" class="btn-secondary">Fazer Release</button>
-          <button id="sim-item-violation-btn" class="btn-warning">Testar Item em Batalha</button>
-        </div>
-      </details>
     </section>
 
     <!-- Painel Direito: Times, Regras Ativáveis e Auditoria -->

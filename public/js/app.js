@@ -1,4 +1,4 @@
-import { getRoutesForGame, getSpeciesName, SPECIES_NAMES } from './data/routes-gen3.js';
+import { getRoutesForGame } from './data/routes-gen3.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
@@ -42,7 +42,6 @@ class SoulLinkApp {
     this.bindUiEvents();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
-    this.populateSandboxSelectors('emerald');
     this.checkServerHealth();
     this.socket.connect();
 
@@ -203,6 +202,7 @@ class SoulLinkApp {
     romInput.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
+      this.monitor.resetTracking();
       const info = await this.bridge.loadRomFile(file);
       this.onRomReady(info);
     });
@@ -218,6 +218,7 @@ class SoulLinkApp {
       const file = e.target.files?.[0];
       if (!file) return;
       const ok = await this.bridge.importSaveFile(file);
+      if (ok) this.monitor.resetTracking();
       this.showToast(
         ok ? 'Arquivo .sav carregado e emulador reiniciado!' : 'Não foi possível importar o arquivo .sav.',
         ok ? 'info' : 'danger'
@@ -269,106 +270,6 @@ class SoulLinkApp {
       });
     });
 
-    document.getElementById('sim-capture-btn').addEventListener('click', () => {
-      if (!this.room) return this.showToast('Entre em uma sala primeiro.', 'warning');
-      const routeId = Number(document.getElementById('sim-route').value);
-      const speciesId = Number(document.getElementById('sim-species').value);
-      const nickname = document.getElementById('sim-nickname').value.trim();
-      const routes = getRoutesForGame(this.room.gameVersion);
-      const routeObj = routes.find((r) => r.id === routeId);
-
-      const pokemon = {
-        pid: Math.floor(Math.random() * 0xFFFFFFFF) >>> 0,
-        speciesId,
-        speciesName: getSpeciesName(speciesId),
-        nickname: nickname || getSpeciesName(speciesId).toUpperCase(),
-        routeId,
-        level: 12,
-        hp: 34,
-        maxHp: 34
-      };
-
-      this.bridge.sandboxParty.push(pokemon);
-      this.bridge.renderSandboxScreen(`Capturado: ${pokemon.nickname} (${routeObj?.name})`);
-      this.syncPartyIfChanged(this.bridge.sandboxParty);
-
-      this.socket.send({
-        type: 'ROUTE_ENCOUNTER',
-        routeId,
-        routeName: routeObj?.name || `Rota #${routeId}`,
-        status: 'CAPTURED',
-        pokemon
-      });
-    });
-
-    document.getElementById('sim-fail-btn').addEventListener('click', () => {
-      if (!this.room) return this.showToast('Entre em uma sala primeiro.', 'warning');
-      const routeId = Number(document.getElementById('sim-route').value);
-      const routes = getRoutesForGame(this.room.gameVersion);
-      const routeObj = routes.find((r) => r.id === routeId);
-
-      this.socket.send({
-        type: 'ROUTE_ENCOUNTER',
-        routeId,
-        routeName: routeObj?.name || `Rota #${routeId}`,
-        status: 'FAILED',
-        pokemon: null
-      });
-    });
-
-    document.getElementById('sim-faint-btn').addEventListener('click', () => {
-      if (!this.room) return;
-      const routeId = Number(document.getElementById('sim-route').value);
-      const me = this.getMe();
-      const routeData = this.room.teamRoutes[me.team]?.[routeId];
-      const myMon = routeData?.members?.[this.playerId]?.pokemon;
-
-      if (!myMon) {
-        return this.showToast('Você não tem Pokémon capturado nessa rota para simular morte.', 'warning');
-      }
-
-      const sbMon = this.bridge.sandboxParty.find((p) => p.pid === myMon.pid);
-      if (sbMon) sbMon.hp = 0;
-      this.syncPartyIfChanged(this.bridge.sandboxParty);
-
-      this.socket.send({
-        type: 'POKEMON_FAINTED',
-        routeId,
-        pid: myMon.pid,
-        speciesName: myMon.speciesName,
-        nickname: myMon.nickname
-      });
-    });
-
-    document.getElementById('sim-release-btn').addEventListener('click', () => {
-      if (!this.room) return;
-      const routeId = Number(document.getElementById('sim-route').value);
-      const me = this.getMe();
-      const routeData = this.room.teamRoutes[me.team]?.[routeId];
-      const myMon = routeData?.members?.[this.playerId]?.pokemon;
-
-      if (!myMon) return;
-      this.bridge.sandboxParty = this.bridge.sandboxParty.filter((p) => p.pid !== myMon.pid);
-      this.syncPartyIfChanged(this.bridge.sandboxParty);
-
-      this.socket.send({
-        type: 'POKEMON_RELEASED',
-        routeId,
-        speciesName: myMon.speciesName,
-        nickname: myMon.nickname
-      });
-    });
-
-    document.getElementById('sim-item-violation-btn').addEventListener('click', () => {
-      if (!this.room) return;
-      if (!this.room.rules.noItemsInBattle) {
-        return this.showToast('A regra "Proibir Itens em Batalha" está desativada nesta sala.', 'info');
-      }
-      this.socket.send({
-        type: 'RULE_VIOLATION',
-        detail: 'Usou Super Potion em batalha contra treinador (Infração detectada na RAM).'
-      });
-    });
   }
 
   updateFastForwardUi(speed) {
@@ -446,19 +347,6 @@ class SoulLinkApp {
     });
   }
 
-  populateSandboxSelectors(gameVersion) {
-    const routeSelect = document.getElementById('sim-route');
-    const routes = getRoutesForGame(gameVersion);
-    routeSelect.innerHTML = routes
-      .map((r) => `<option value="${r.id}">${r.name} (ID ${r.id})</option>`)
-      .join('');
-
-    const speciesSelect = document.getElementById('sim-species');
-    speciesSelect.innerHTML = Object.entries(SPECIES_NAMES)
-      .map(([id, name]) => `<option value="${id}" ${Number(id) === 277 ? 'selected' : ''}>${name}</option>`)
-      .join('');
-  }
-
   onRomReady(info) {
     document.getElementById('rom-overlay').classList.add('hidden');
     document.getElementById('rom-status-pill').textContent = `ROM: ${info.romName} (${info.mode})`;
@@ -496,6 +384,9 @@ class SoulLinkApp {
 
   pollRam() {
     if (!this.room || !this.bridge.isReady()) return;
+    if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
+      this.monitor.setGameVersion(this.bridge.detectedLayout.version);
+    }
     const routes = getRoutesForGame(this.room.gameVersion);
 
     const state = this.monitor.tick(this.room.rules, {
@@ -548,10 +439,6 @@ class SoulLinkApp {
     const prevVersion = this.room?.gameVersion;
     this.room = room;
     this.monitor.setGameVersion(room.gameVersion);
-
-    if (prevVersion !== room.gameVersion) {
-      this.populateSandboxSelectors(room.gameVersion);
-    }
 
     const me = this.getMe();
     document.getElementById('header-room-title').textContent = `Sala: ${room.id}`;

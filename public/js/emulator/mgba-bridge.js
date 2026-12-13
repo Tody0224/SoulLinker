@@ -5,7 +5,7 @@
  *  - Mapeamento customizável de botões do GBA (Up, Down, Left, Right, A, B, L, R, Start, Select, FastForward)
  *  - Persistência de controles no localStorage
  *  - Isolamento de contexto WebGL/SDL2 no <canvas id="gba-screen">
- *  - Leitura/escrita dinâmica da RAM (EWRAM / IWRAM)
+ *  - Localização exata e validada por checksum da EWRAM / IWRAM no heap WebAssembly
  */
 
 export const DEFAULT_KEYMAP = {
@@ -65,6 +65,54 @@ export function formatKeyLabel(code, key = '') {
   return key ? key.toUpperCase() : code;
 }
 
+/**
+ * Valida rapidamente se os 100 bytes em `heap[slotAddr..slotAddr+100]` correspondem a um
+ * Pokémon legítimo da 3ª Geração (checksum oficial de 16 bits dos 48 bytes criptografados).
+ */
+function isValidGen3PokemonAt(heap, slotAddr) {
+  if (slotAddr < 0 || slotAddr + 100 > heap.length) return false;
+
+  const pid =
+    (heap[slotAddr] |
+      (heap[slotAddr + 1] << 8) |
+      (heap[slotAddr + 2] << 16) |
+      (heap[slotAddr + 3] << 24)) >>>
+    0;
+  const otId =
+    (heap[slotAddr + 4] |
+      (heap[slotAddr + 5] << 8) |
+      (heap[slotAddr + 6] << 16) |
+      (heap[slotAddr + 7] << 24)) >>>
+    0;
+
+  if (pid === 0 && otId === 0) return false;
+
+  const miscFlags = heap[slotAddr + 0x13];
+  const isBadEgg = (miscFlags & 0x01) !== 0;
+  const hasSpecies = (miscFlags & 0x02) !== 0;
+  if (isBadEgg || !hasSpecies) return false;
+
+  const storedChecksum = heap[slotAddr + 0x1c] | (heap[slotAddr + 0x1d] << 8);
+  const key = (pid ^ otId) >>> 0;
+
+  let computedChecksum = 0;
+  for (let i = 0; i < 48; i += 4) {
+    const off = slotAddr + 0x20 + i;
+    const encWord =
+      (heap[off] | (heap[off + 1] << 8) | (heap[off + 2] << 16) | (heap[off + 3] << 24)) >>> 0;
+    const decWord = (encWord ^ key) >>> 0;
+    computedChecksum = (computedChecksum + (decWord & 0xffff) + ((decWord >>> 16) & 0xffff)) & 0xffff;
+  }
+
+  if (computedChecksum !== storedChecksum) return false;
+
+  const level = heap[slotAddr + 0x54];
+  const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
+  const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
+
+  return level >= 1 && level <= 100 && maxHp >= 1 && maxHp <= 999 && hp <= maxHp;
+}
+
 export class MgbaBridge {
   constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
@@ -77,6 +125,7 @@ export class MgbaBridge {
     this.sandboxParty = [];
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.detectedLayout = null;
     this.lastScanAt = 0;
 
     // Fast Forward state
@@ -101,9 +150,10 @@ export class MgbaBridge {
       if (saved && typeof saved === 'object') {
         const merged = {};
         for (const key of Object.keys(DEFAULT_KEYMAP)) {
-          merged[key] = saved[key] && saved[key].code
-            ? { code: saved[key].code, label: saved[key].label || formatKeyLabel(saved[key].code) }
-            : { ...DEFAULT_KEYMAP[key] };
+          merged[key] =
+            saved[key] && saved[key].code
+              ? { code: saved[key].code, label: saved[key].label || formatKeyLabel(saved[key].code) }
+              : { ...DEFAULT_KEYMAP[key] };
         }
         return merged;
       }
@@ -139,11 +189,6 @@ export class MgbaBridge {
     } catch {}
   }
 
-  /**
-   * Intercepta eventos de teclado globalmente para traduzir as teclas escolhidas pelo usuário
-   * para os botões reais do mGBA (`buttonPress` / `buttonUnpress`), evitando conflito com o
-   * mapeamento padrão fixo do SDL2.
-   */
   _installGlobalKeyboardInterceptor() {
     const isTypingTarget = (target) => {
       if (!target) return false;
@@ -239,11 +284,6 @@ export class MgbaBridge {
     }
   }
 
-  /**
-   * Ativa/Ajusta a velocidade de Fast Forward (1x = normal, 2x, 3x, 4x).
-   * Usa `setFastForwardMultiplier` nativo do @thenick775/mgba-wasm quando disponível,
-   * e combina aceleração inteligente do MainLoop como garantia em todas as builds.
-   */
   setFastForward(multiplier = 1) {
     const speed = Math.max(1, Math.min(4, Number(multiplier) || 1));
     if (speed > 1) {
@@ -251,7 +291,6 @@ export class MgbaBridge {
     }
     this.fastForwardSpeed = speed;
 
-    // Limpa acelerador auxiliar anterior
     if (this._ffInterval) {
       clearInterval(this._ffInterval);
       this._ffInterval = null;
@@ -268,8 +307,6 @@ export class MgbaBridge {
         console.warn('[mGBA Bridge] setFastForwardMultiplier falhou:', err);
       }
 
-      // Fallback universal: executa passos extras do MainLoop do Emscripten quando speed > 1
-      // e setFastForwardMultiplier nativo não está presente
       const hasNativeFF =
         typeof this.module.setFastForwardMultiplier === 'function' ||
         typeof this.module._setFastForwardMultiplier === 'function';
@@ -384,6 +421,7 @@ export class MgbaBridge {
     this.romHash = await this.computeSha1(buffer);
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.detectedLayout = null;
 
     await this._ensureMgbaDataAvailable();
     const mGBAFactory = await this.ensureMgbaFactory();
@@ -442,7 +480,6 @@ export class MgbaBridge {
         this.hideSandboxOverlay();
         this.canvas.focus();
 
-        // Reaplica velocidade de Fast Forward se estava ativa
         if (this.fastForwardSpeed > 1) {
           this.setFastForward(this.fastForwardSpeed);
         }
@@ -494,6 +531,7 @@ export class MgbaBridge {
       }
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
+      this.detectedLayout = null;
       return true;
     } catch (err) {
       console.warn('[mGBA Bridge] Erro ao importar .sav:', err);
@@ -558,37 +596,73 @@ export class MgbaBridge {
     return null;
   }
 
-  scanHeapRegions() {
-    const now = Date.now();
-    if (now - this.lastScanAt < 1800) return;
-    this.lastScanAt = now;
+  /**
+   * Verifica se `cachedEwramBase` ainda aponta para a EWRAM real do mGBA.
+   * O Emscripten pode realocar o ArrayBuffer / mover buffers internos ao carregar um save ou iniciar o jogo.
+   */
+  isCachedEwramValid(heap) {
+    if (this.cachedEwramBase === null || !this.detectedLayout) return false;
+    const { countOff, partyOff } = this.detectedLayout;
+    if (this.cachedEwramBase + partyOff + 100 > heap.length) return false;
 
+    const count = heap[this.cachedEwramBase + countOff];
+    if (count < 1 || count > 6) return false;
+    return isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff);
+  }
+
+  scanHeapRegions() {
     const heap = this.getHeapU8();
     if (!heap) return;
 
-    if (this.cachedEwramBase === null) {
+    // Se o cache já está válido, não precisa varrer novamente
+    if (this.isCachedEwramValid(heap) && this.cachedIwramBase !== null) {
+      return;
+    }
+
+    const now = Date.now();
+    if (now - this.lastScanAt < 800) return;
+    this.lastScanAt = now;
+
+    if (!this.isCachedEwramValid(heap)) {
+      this.cachedEwramBase = null;
+      this.detectedLayout = null;
+
       const layouts = [
-        { countOff: 0x0244E9, partyOff: 0x0244EC }, // Pokémon Emerald
-        { countOff: 0x024029, partyOff: 0x024284 }  // FireRed / LeafGreen
+        { version: 'emerald', countOff: 0x0244E9, partyOff: 0x0244EC }, // Pokémon Emerald (US/EU)
+        { version: 'firered', countOff: 0x024029, partyOff: 0x024284 }, // FireRed / LeafGreen (US/EU)
+        { version: 'ruby',    countOff: 0x03004290 & 0xFFFFFF, partyOff: 0x03004360 & 0xFFFFFF } // Ruby/Sapphire fallback
       ];
 
-      for (const { countOff, partyOff } of layouts) {
-        for (let base = 0; base < heap.length - 0x40000; base += 16) {
+      // O mGBA aloca a EWRAM (256 KB = 0x40000 bytes) alinhada em múltiplos de 4 bytes no heap WASM
+      for (const layout of layouts) {
+        if (layout.version === 'ruby') continue; // Ruby/Sapphire usa IWRAM
+        const { countOff, partyOff } = layout;
+        const maxBase = heap.length - 0x40000;
+
+        for (let base = 0; base < maxBase; base += 4) {
           const count = heap[base + countOff];
           if (count < 1 || count > 6) continue;
 
-          const slotAddr = base + partyOff;
-          const miscFlags = heap[slotAddr + 0x13];
-          if ((miscFlags & 0x02) === 0) continue;
+          // Validação rigorosa pelo checksum oficial da Gen 3 no slot 0
+          if (!isValidGen3PokemonAt(heap, base + partyOff)) continue;
 
-          const level = heap[slotAddr + 0x54];
-          const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
-          const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
+          // Se houver 2+ Pokémon na equipe, valida o slot 1 também para eliminar 100% de falsos positivos
+          if (count >= 2 && !isValidGen3PokemonAt(heap, base + partyOff + 100)) continue;
 
-          if (level >= 1 && level <= 100 && maxHp >= 10 && maxHp <= 999 && hp <= maxHp) {
-            this.cachedEwramBase = base;
-            break;
+          // Garante que o slot após `count` esteja zerado (quando count < 6)
+          if (count < 6) {
+            const emptySlot = base + partyOff + count * 100;
+            const nextPid =
+              heap[emptySlot] |
+              (heap[emptySlot + 1] << 8) |
+              (heap[emptySlot + 2] << 16) |
+              (heap[emptySlot + 3] << 24);
+            if (nextPid !== 0) continue;
           }
+
+          this.cachedEwramBase = base;
+          this.detectedLayout = layout;
+          break;
         }
         if (this.cachedEwramBase !== null) break;
       }
@@ -596,10 +670,12 @@ export class MgbaBridge {
 
     if (this.cachedIwramBase === null) {
       const sb2PtrOffsets = [0x005D90, 0x00500C];
+      const maxBase = heap.length - 0x8000;
       for (const ptrOff of sb2PtrOffsets) {
-        for (let base = 0; base < heap.length - 0x8000; base += 16) {
+        for (let base = 0; base < maxBase; base += 4) {
           const addr = base + ptrOff;
-          const ptrVal = (heap[addr] | (heap[addr + 1] << 8) | (heap[addr + 2] << 16) | (heap[addr + 3] << 24)) >>> 0;
+          const ptrVal =
+            (heap[addr] | (heap[addr + 1] << 8) | (heap[addr + 2] << 16) | (heap[addr + 3] << 24)) >>> 0;
           if (ptrVal >= 0x02020000 && ptrVal <= 0x0203F000 && (ptrVal & 0x3) === 0) {
             this.cachedIwramBase = base;
             break;
@@ -620,7 +696,7 @@ export class MgbaBridge {
       if (typeof this.module._getEwramPtr === 'function') {
         return this.module._getEwramPtr() + offset;
       }
-      if (this.cachedEwramBase === null) this.scanHeapRegions();
+      if (!this.isCachedEwramValid(heap)) this.scanHeapRegions();
       if (this.cachedEwramBase !== null) return this.cachedEwramBase + offset;
     }
 
@@ -680,9 +756,6 @@ export class MgbaBridge {
         <div class="sandbox-rom">ROM: ${this._escapeHtml(this.romName || 'Nenhuma ROM')}</div>
         <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}${this._escapeHtml(ffTag)}</div>
         <div class="sandbox-status">${this._escapeHtml(statusLine)}</div>
-        <div class="sandbox-hint">
-          Use o painel "Simulador RAM" abaixo para testar capturas e mortes ao vivo.
-        </div>
       </div>
     `;
     overlay.classList.remove('hidden');

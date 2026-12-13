@@ -34,15 +34,23 @@ export class Gen3MemoryMonitor {
     this.gameVersion = gameVersion;
     this.offsets = GEN3_OFFSETS[gameVersion] || GEN3_OFFSETS.emerald;
 
-    this.knownPartyPids = new Map();
+    this.knownPids = new Map();
     this.lastBattleState = false;
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids = new Set();
+    this.pcScanCounter = 0;
   }
 
   setGameVersion(version) {
     this.gameVersion = version;
     this.offsets = GEN3_OFFSETS[version] || GEN3_OFFSETS.emerald;
+  }
+
+  resetTracking() {
+    this.knownPids.clear();
+    this.lastBattleState = false;
+    this.lastPartyHpSnapshot = [];
+    this.pendingReleasePids.clear();
   }
 
   readU32(addr) {
@@ -131,10 +139,11 @@ export class Gen3MemoryMonitor {
   }
 
   readParty() {
-    const count = Math.min(6, this.readU8(this.offsets.partyCount));
-    const party = [];
+    const rawCount = this.readU8(this.offsets.partyCount);
+    if (rawCount === 0 || rawCount > 6) return [];
 
-    for (let i = 0; i < count; i++) {
+    const party = [];
+    for (let i = 0; i < rawCount; i++) {
       const addr = this.offsets.partyBase + i * 100;
       const raw = this.bridge.readBytes(addr, 100);
       const mon = this.parsePokemonStruct(raw, addr);
@@ -143,6 +152,32 @@ export class Gen3MemoryMonitor {
       }
     }
     return party;
+  }
+
+  /**
+   * Lê os Pokémon armazenados no PC (PokemonStorage: 14 Boxes x 30 slots x 80 bytes).
+   * Necessário para detectar capturas quando a equipe já está cheia (6 Pokémon).
+   */
+  readPcBoxes() {
+    const storagePtr = this.readU32(this.offsets.pokemonStoragePtr);
+    if (storagePtr < 0x02000000 || storagePtr > 0x0203F000) return [];
+
+    // Em Gen 3 (Emerald / FireRed), offset 0x00 é currentBox (4 bytes) e 0x04 inicia Box 1
+    const totalSlots = 14 * 30;
+    const totalBytes = totalSlots * 80;
+    const rawStorage = this.bridge.readBytes(storagePtr + 4, totalBytes);
+    if (!rawStorage || rawStorage.length < totalBytes) return [];
+
+    const boxed = [];
+    for (let i = 0; i < totalSlots; i++) {
+      const off = i * 80;
+      const slice = rawStorage.subarray(off, off + 80);
+      const mon = this.parsePokemonStruct(slice, storagePtr + 4 + off);
+      if (mon) {
+        boxed.push(mon);
+      }
+    }
+    return boxed;
   }
 
   enforceSetMode(onViolation) {
@@ -198,29 +233,40 @@ export class Gen3MemoryMonitor {
     const inBattle = this.readU32(this.offsets.battleTypeFlags) !== 0;
     const party = this.readParty();
 
+    // Se a party está vazia (tela título / transição), apenas aguarda
+    if (party.length === 0) {
+      return { inBattle, party: [] };
+    }
+
     if (activeRules.noItemsInBattle) {
       this.auditBattleItems(party, inBattle, callbacks.onViolation);
     }
 
-    const currentPids = new Set();
+    // Varre o PC a cada 3 ticks (1.5s) para capturar envios diretos para a Box quando a party tem 6 Pokémon
+    this.pcScanCounter = (this.pcScanCounter + 1) % 3;
+    const boxedMons = this.pcScanCounter === 0 ? this.readPcBoxes() : [];
+
+    const activePids = new Set();
 
     for (const mon of party) {
-      currentPids.add(mon.pid);
-      const prev = this.knownPartyPids.get(mon.pid);
+      activePids.add(mon.pid);
+      const prev = this.knownPids.get(mon.pid);
 
       if (!prev) {
-        this.knownPartyPids.set(mon.pid, {
+        this.knownPids.set(mon.pid, {
           routeId: mon.routeId,
           hp: mon.hp,
           speciesId: mon.speciesId,
           speciesName: mon.speciesName,
-          nickname: mon.nickname
+          nickname: mon.nickname,
+          location: 'PARTY'
         });
 
         if (callbacks.onNewCapture) {
           callbacks.onNewCapture(mon);
         }
       } else {
+        prev.location = 'PARTY';
         if (mon.nickname !== prev.nickname && callbacks.onNicknameChanged) {
           callbacks.onNicknameChanged(mon);
         }
@@ -235,12 +281,37 @@ export class Gen3MemoryMonitor {
       }
     }
 
-    for (const deadPid of Array.from(this.pendingReleasePids)) {
-      if (!currentPids.has(deadPid)) {
-        const meta = this.knownPartyPids.get(deadPid);
-        this.pendingReleasePids.delete(deadPid);
-        if (callbacks.onPokemonReleased && meta) {
-          callbacks.onPokemonReleased(meta);
+    for (const mon of boxedMons) {
+      activePids.add(mon.pid);
+      const prev = this.knownPids.get(mon.pid);
+      if (!prev) {
+        this.knownPids.set(mon.pid, {
+          routeId: mon.routeId,
+          hp: mon.maxHp,
+          speciesId: mon.speciesId,
+          speciesName: mon.speciesName,
+          nickname: mon.nickname,
+          location: 'PC'
+        });
+
+        if (callbacks.onNewCapture) {
+          callbacks.onNewCapture(mon);
+        }
+      } else {
+        prev.location = 'PC';
+      }
+    }
+
+    // Verifica Release apenas quando temos a leitura tanto da Party quanto do PC (pcScanCounter === 0)
+    // para não confundir guardar no PC com fazer Release definitivo!
+    if (this.pcScanCounter === 0) {
+      for (const deadPid of Array.from(this.pendingReleasePids)) {
+        if (!activePids.has(deadPid)) {
+          const meta = this.knownPids.get(deadPid);
+          this.pendingReleasePids.delete(deadPid);
+          if (callbacks.onPokemonReleased && meta) {
+            callbacks.onPokemonReleased(meta);
+          }
         }
       }
     }
