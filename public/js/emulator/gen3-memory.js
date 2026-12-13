@@ -9,7 +9,12 @@ export const GEN3_OFFSETS = {
     saveBlock2Ptr: 0x03005D90,
     pokemonStoragePtr: 0x03005D94,
     optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
-    optionsBattleStyleMask: 0x02
+    optionsBattleStyleMask: 0x02,
+    encryptionKeyOffset: 0xAC,    // SaveBlock2 + 0xAC (u32)
+    pokeBallPocketOffset: 0x0650, // SaveBlock1 + 0x0650 (16 slots x 4 bytes)
+    pokeBallPocketSlots: 16,
+    pokedexFlagOffset: 0x137C,    // SaveBlock1 + 0x1270 + (0x861 >> 3)
+    pokedexFlagMask: 0x02
   },
   firered: {
     partyCount: 0x02024029,
@@ -19,7 +24,12 @@ export const GEN3_OFFSETS = {
     saveBlock2Ptr: 0x0300500C,
     pokemonStoragePtr: 0x03005010,
     optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
-    optionsBattleStyleMask: 0x02
+    optionsBattleStyleMask: 0x02,
+    encryptionKeyOffset: 0x0F20,  // SaveBlock2 + 0x0F20 (u32)
+    pokeBallPocketOffset: 0x0430, // SaveBlock1 + 0x0430 (13 slots x 4 bytes)
+    pokeBallPocketSlots: 13,
+    pokedexFlagOffset: 0x0FE5,    // SaveBlock1 + 0x0EE0 + (0x829 >> 3)
+    pokedexFlagMask: 0x02
   }
 };
 
@@ -42,6 +52,7 @@ export class Gen3MemoryMonitor {
     this.pendingReleasePids = new Set();
     this.pcScanCounter = 0;
     this.hasEnforcedSetOnce = false;
+    this.hasUnlockedPokeballs = false;
   }
 
   setGameVersion(version) {
@@ -68,6 +79,7 @@ export class Gen3MemoryMonitor {
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids.clear();
     this.hasEnforcedSetOnce = false;
+    this.hasUnlockedPokeballs = false;
   }
 
   readU32(addr) {
@@ -259,6 +271,60 @@ export class Gen3MemoryMonitor {
     this.lastPartyHpSnapshot = party.map((m) => ({ pid: m.pid, hp: m.hp }));
   }
 
+  checkPokeballAccess(party, boxedMons = []) {
+    if (this.hasUnlockedPokeballs) return true;
+    if (this.bridge.mode === 'SANDBOX') {
+      this.hasUnlockedPokeballs = true;
+      return true;
+    }
+
+    // Se o jogador já capturou outros Pokémon (2+ na equipe ou algum no PC), já teve acesso a Pokébolas
+    if (party.length >= 2 || boxedMons.length >= 1) {
+      this.hasUnlockedPokeballs = true;
+      return true;
+    }
+
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    const validSb1 = sb1Addr && sb1Addr >= 0x02000000 && sb1Addr <= 0x0203F000;
+    const validSb2 = sb2Addr && sb2Addr >= 0x02000000 && sb2Addr <= 0x0203F000;
+
+    if (!validSb1 || !validSb2) {
+      // Em ROM hacks com ponteiros deslocados sem SaveBlock1 padrão, libera após obter o inicial
+      if (this.bridge.detectedLayout?.dynamic && party.length >= 1) {
+        this.hasUnlockedPokeballs = true;
+        return true;
+      }
+      return false;
+    }
+
+    // 1. Verifica o bolso de Pokébolas (itemId 1..12 = Master..Premier Ball) na SaveBlock1
+    const encKey = this.readU32(sb2Addr + this.offsets.encryptionKeyOffset) ?? 0;
+    const encKey16 = encKey & 0xFFFF;
+    const slots = this.offsets.pokeBallPocketSlots || 16;
+    const pocketBytes = this.bridge.readBytes(sb1Addr + this.offsets.pokeBallPocketOffset, slots * 4);
+    if (pocketBytes && pocketBytes.length >= slots * 4) {
+      for (let i = 0; i < slots * 4; i += 4) {
+        const itemId = pocketBytes[i] | (pocketBytes[i + 1] << 8);
+        const rawQty = pocketBytes[i + 2] | (pocketBytes[i + 3] << 8);
+        const qty = (rawQty ^ encKey16) & 0xFFFF;
+        if (itemId >= 1 && itemId <= 12 && ((qty >= 1 && qty <= 999) || (rawQty >= 1 && rawQty <= 999))) {
+          this.hasUnlockedPokeballs = true;
+          return true;
+        }
+      }
+    }
+
+    // 2. Verifica FLAG_SYS_POKEDEX_GET (recebida junto com as 5 primeiras Pokébolas)
+    const dexFlagByte = this.readU8(sb1Addr + this.offsets.pokedexFlagOffset);
+    if (dexFlagByte !== null && (dexFlagByte & this.offsets.pokedexFlagMask) !== 0) {
+      this.hasUnlockedPokeballs = true;
+      return true;
+    }
+
+    return false;
+  }
+
   tick(activeRules, callbacks) {
     if (!this.bridge.isReady()) return null;
 
@@ -268,20 +334,26 @@ export class Gen3MemoryMonitor {
 
     // Se a party está vazia (tela título / transição), apenas aguarda
     if (party.length === 0) {
-      return { inBattle, party: [] };
+      return { inBattle, party: [], pokeballsUnlocked: this.hasUnlockedPokeballs };
     }
 
     if (activeRules.forceSetMode) {
       this.enforceSetMode(callbacks.onViolation);
     }
 
-    if (activeRules.noItemsInBattle) {
-      this.auditBattleItems(party, inBattle, callbacks.onViolation);
-    }
-
     // Varre o PC a cada 3 ticks (1.5s) para capturar envios diretos para a Box quando a party tem 6 Pokémon
     this.pcScanCounter = (this.pcScanCounter + 1) % 3;
     const boxedMons = this.pcScanCounter === 0 ? this.readPcBoxes() : [];
+
+    // Encontros só começam a partir do primeiro momento em que o jogador tem acesso a uma Pokébola
+    const pokeballsUnlocked = this.checkPokeballAccess(party, boxedMons);
+    if (!pokeballsUnlocked) {
+      return { inBattle, party, pokeballsUnlocked: false };
+    }
+
+    if (activeRules.noItemsInBattle) {
+      this.auditBattleItems(party, inBattle, callbacks.onViolation);
+    }
 
     const activePids = new Set();
 
@@ -355,7 +427,8 @@ export class Gen3MemoryMonitor {
 
     return {
       inBattle,
-      party
+      party,
+      pokeballsUnlocked: true
     };
   }
 }

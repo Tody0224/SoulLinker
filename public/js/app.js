@@ -31,6 +31,7 @@ class SoulLinkApp {
     this.lastPartySignature = '';
     this.listeningButtonId = null;
     this.sentEncounterKeys = new Set();
+    this.pokeballsUnlocked = false;
 
     const savedName = localStorage.getItem('sl_player_name');
     const savedRoom = localStorage.getItem('sl_last_room');
@@ -314,6 +315,7 @@ class SoulLinkApp {
       if (!file) return;
       this.monitor.resetTracking();
       this.sentEncounterKeys.clear();
+      this.pokeballsUnlocked = false;
       const info = await this.bridge.loadRomFile(file);
       this.onRomReady(info);
     });
@@ -330,7 +332,11 @@ class SoulLinkApp {
       const file = e.target.files?.[0];
       if (!file) return;
       const ok = await this.bridge.importSaveFile(file);
-      if (ok) this.monitor.resetTracking();
+      if (ok) {
+        this.monitor.resetTracking();
+        this.sentEncounterKeys.clear();
+        this.pokeballsUnlocked = false;
+      }
       this.showToast(
         ok ? 'Arquivo .sav carregado e emulador reiniciado!' : 'Não foi possível importar o arquivo .sav.',
         ok ? 'info' : 'danger'
@@ -530,8 +536,8 @@ class SoulLinkApp {
 
     const normalizeStarterRoute = (mon) => {
       const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
-      if (this.room.gameVersion === 'emerald' && (mon.routeId === 16 || mon.routeId === 0) && starterSpecies.includes(mon.speciesId)) {
-        mon.routeId = 0;
+      if (this.room.gameVersion === 'emerald' && mon.routeId === 0 && starterSpecies.includes(mon.speciesId)) {
+        mon.routeId = 16; // No Emerald, o inicial é obtido na Route 101 (id 16)
       }
       return mon.routeId;
     };
@@ -571,11 +577,19 @@ class SoulLinkApp {
       }
     });
 
+    if (state) {
+      const unlockedNow = Boolean(state.pokeballsUnlocked);
+      if (unlockedNow !== this.pokeballsUnlocked) {
+        this.pokeballsUnlocked = unlockedNow;
+        this.renderRouteMonitor();
+      }
+    }
+
     if (state && Array.isArray(state.party)) {
       this.syncPartyIfChanged(state.party);
 
-      // Sincronização retroativa segura: caso o jogador já estivesse com o inicial antes de entrar na sala
-      if (me && state.party.length > 0) {
+      // Sincronização retroativa segura: inicia apenas quando o jogador tiver acesso à primeira Pokébola
+      if (me && state.pokeballsUnlocked && state.party.length > 0) {
         const teamRoutes = this.room.teamRoutes?.[me.team] || {};
         for (const mon of state.party) {
           const routeId = normalizeStarterRoute(mon);
@@ -653,8 +667,10 @@ class SoulLinkApp {
       return true;
     });
 
-    document.getElementById('route-stats-summary').textContent =
-      `Time ${myTeam}: ${availableCount} disponiveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+    const waitingPokeballs = this.bridge.isReady() && !this.pokeballsUnlocked;
+    document.getElementById('route-stats-summary').textContent = waitingPokeballs
+      ? `Time ${myTeam}: Aguardando 1ª Pokébola no jogo para iniciar encontros`
+      : `Time ${myTeam}: ${availableCount} disponiveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
 
     const listToRender = this.expandAllRoutes ? filtered : [currentRouteObj];
 
@@ -878,6 +894,7 @@ class SoulLinkApp {
       monitorVersion: this.monitor.gameVersion,
       partyCount: party.length,
       party,
+      pokeballsUnlocked: this.monitor.hasUnlockedPokeballs,
       sb2Addr: sb2Addr ? `0x${sb2Addr.toString(16)}` : null,
       optionsByte: optionsByte !== null ? `0x${optionsByte.toString(16)}` : null,
       battleStyle: optionsByte !== null ? ((optionsByte & 0x02) ? 'SET' : 'SHIFT') : null
