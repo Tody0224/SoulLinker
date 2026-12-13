@@ -30,6 +30,7 @@ class SoulLinkApp {
     this.activeRightTab = 'teams';
     this.lastPartySignature = '';
     this.listeningButtonId = null;
+    this.sentEncounterKeys = new Set();
 
     const savedName = localStorage.getItem('sl_player_name');
     const savedRoom = localStorage.getItem('sl_last_room');
@@ -312,6 +313,7 @@ class SoulLinkApp {
       const file = e.target.files?.[0];
       if (!file) return;
       this.monitor.resetTracking();
+      this.sentEncounterKeys.clear();
       const info = await this.bridge.loadRomFile(file);
       this.onRomReady(info);
     });
@@ -511,25 +513,36 @@ class SoulLinkApp {
     }
     const routes = getRoutesForGame(this.room.gameVersion);
 
+    const me = this.getMe();
+    const sendEncounterOnce = (routeId, mon) => {
+      const key = `${this.room.id}:${me?.team || 'A'}:${routeId}`;
+      if (this.sentEncounterKeys.has(key)) return;
+      this.sentEncounterKeys.add(key);
+      const routeObj = routes.find((r) => r.id === routeId);
+      this.socket.send({
+        type: 'ROUTE_ENCOUNTER',
+        routeId,
+        routeName: routeObj?.name || `Rota #${routeId}`,
+        status: 'CAPTURED',
+        pokemon: { ...mon, routeId }
+      });
+    };
+
+    const normalizeStarterRoute = (mon) => {
+      const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
+      if (this.room.gameVersion === 'emerald' && (mon.routeId === 16 || mon.routeId === 0) && starterSpecies.includes(mon.speciesId)) {
+        mon.routeId = 0;
+      }
+      return mon.routeId;
+    };
+
     const state = this.monitor.tick(this.room.rules, {
       onViolation: (detail) => {
         this.socket.send({ type: 'RULE_VIOLATION', detail });
       },
       onNewCapture: (mon) => {
-        let targetRouteId = mon.routeId;
-        const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
-        if (this.room.gameVersion === 'emerald' && (mon.routeId === 16 || mon.routeId === 0) && starterSpecies.includes(mon.speciesId)) {
-          targetRouteId = 0;
-          mon.routeId = 0;
-        }
-        const routeObj = routes.find((r) => r.id === targetRouteId);
-        this.socket.send({
-          type: 'ROUTE_ENCOUNTER',
-          routeId: targetRouteId,
-          routeName: routeObj?.name || `Rota #${targetRouteId}`,
-          status: 'CAPTURED',
-          pokemon: mon
-        });
+        const targetRouteId = normalizeStarterRoute(mon);
+        sendEncounterOnce(targetRouteId, mon);
       },
       onNicknameChanged: (mon) => {
         this.socket.send({
@@ -562,26 +575,13 @@ class SoulLinkApp {
       this.syncPartyIfChanged(state.party);
 
       // Sincronização retroativa segura: caso o jogador já estivesse com o inicial antes de entrar na sala
-      const me = this.getMe();
       if (me && state.party.length > 0) {
         const teamRoutes = this.room.teamRoutes?.[me.team] || {};
         for (const mon of state.party) {
-          let routeId = mon.routeId;
-          const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
-          if (this.room.gameVersion === 'emerald' && (routeId === 16 || routeId === 0) && starterSpecies.includes(mon.speciesId)) {
-            routeId = 0;
-            mon.routeId = 0;
-          }
+          const routeId = normalizeStarterRoute(mon);
           const record = teamRoutes[routeId];
           if (!record || !record.members?.[me.id]) {
-            const routeObj = routes.find((r) => r.id === routeId);
-            this.socket.send({
-              type: 'ROUTE_ENCOUNTER',
-              routeId,
-              routeName: routeObj?.name || `Rota #${routeId}`,
-              status: 'CAPTURED',
-              pokemon: { ...mon, routeId }
-            });
+            sendEncounterOnce(routeId, mon);
           }
         }
       }
@@ -864,6 +864,26 @@ class SoulLinkApp {
         </div>
       `;
     }
+  }
+
+  debugRam() {
+    const diag = this.bridge.getDiagnostics();
+    const party = this.monitor.readParty();
+    const sb2Addr = this.monitor.readU32(this.monitor.offsets.saveBlock2Ptr);
+    const optionsByte = sb2Addr ? this.monitor.readU8(sb2Addr + this.monitor.offsets.optionsOffset) : null;
+    const summary = {
+      ...diag,
+      roomId: this.room?.id || null,
+      roomGameVersion: this.room?.gameVersion || null,
+      monitorVersion: this.monitor.gameVersion,
+      partyCount: party.length,
+      party,
+      sb2Addr: sb2Addr ? `0x${sb2Addr.toString(16)}` : null,
+      optionsByte: optionsByte !== null ? `0x${optionsByte.toString(16)}` : null,
+      battleStyle: optionsByte !== null ? ((optionsByte & 0x02) ? 'SET' : 'SHIFT') : null
+    };
+    console.table(summary);
+    return summary;
   }
 
   showToast(message, variant = 'info') {

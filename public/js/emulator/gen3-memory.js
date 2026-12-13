@@ -8,7 +8,8 @@ export const GEN3_OFFSETS = {
     saveBlock1Ptr: 0x03005D8C,
     saveBlock2Ptr: 0x03005D90,
     pokemonStoragePtr: 0x03005D94,
-    optionsOffset: 0x13           // Bit 0: 0 = SHIFT, 1 = SET
+    optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
+    optionsBattleStyleMask: 0x02
   },
   firered: {
     partyCount: 0x02024029,
@@ -17,7 +18,8 @@ export const GEN3_OFFSETS = {
     saveBlock1Ptr: 0x03005008,
     saveBlock2Ptr: 0x0300500C,
     pokemonStoragePtr: 0x03005010,
-    optionsOffset: 0x13           // Bit 0: 0 = SHIFT, 1 = SET
+    optionsOffset: 0x15,          // SaveBlock2 + 0x15, Bit 1 (0x02): 0 = SHIFT, 1 = SET
+    optionsBattleStyleMask: 0x02
   }
 };
 
@@ -39,6 +41,7 @@ export class Gen3MemoryMonitor {
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids = new Set();
     this.pcScanCounter = 0;
+    this.hasEnforcedSetOnce = false;
   }
 
   setGameVersion(version) {
@@ -46,22 +49,36 @@ export class Gen3MemoryMonitor {
     this.offsets = GEN3_OFFSETS[version] || GEN3_OFFSETS.emerald;
   }
 
+  getEffectiveOffsets() {
+    const base = this.offsets;
+    const layout = this.bridge?.detectedLayout;
+    if (layout && layout.countOff !== undefined && layout.partyOff !== undefined) {
+      return {
+        ...base,
+        partyCount: 0x02000000 + layout.countOff,
+        partyBase: 0x02000000 + layout.partyOff
+      };
+    }
+    return base;
+  }
+
   resetTracking() {
     this.knownPids.clear();
     this.lastBattleState = false;
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids.clear();
+    this.hasEnforcedSetOnce = false;
   }
 
   readU32(addr) {
     const b = this.bridge.readBytes(addr, 4);
-    if (!b || b.length < 4) return 0;
+    if (!b || b.length < 4) return null;
     return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
   }
 
   readU8(addr) {
     const b = this.bridge.readBytes(addr, 1);
-    return b ? b[0] : 0;
+    return b && b.length >= 1 ? b[0] : null;
   }
 
   parsePokemonStruct(bytes, slotAddress = 0) {
@@ -140,12 +157,13 @@ export class Gen3MemoryMonitor {
   }
 
   readParty() {
-    const rawCount = this.readU8(this.offsets.partyCount);
-    if (rawCount === 0 || rawCount > 6) return [];
+    const offsets = this.getEffectiveOffsets();
+    const rawCount = this.readU8(offsets.partyCount);
+    if (rawCount === null || rawCount === 0 || rawCount > 6) return [];
 
     const party = [];
     for (let i = 0; i < rawCount; i++) {
-      const addr = this.offsets.partyBase + i * 100;
+      const addr = offsets.partyBase + i * 100;
       const raw = this.bridge.readBytes(addr, 100);
       const mon = this.parsePokemonStruct(raw, addr);
       if (mon) {
@@ -161,7 +179,7 @@ export class Gen3MemoryMonitor {
    */
   readPcBoxes() {
     const storagePtr = this.readU32(this.offsets.pokemonStoragePtr);
-    if (storagePtr < 0x02000000 || storagePtr > 0x0203F000) return [];
+    if (!storagePtr || storagePtr < 0x02000000 || storagePtr > 0x0203F000) return [];
 
     // Em Gen 3 (Emerald / FireRed), offset 0x00 é currentBox (4 bytes) e 0x04 inicia Box 1
     const totalSlots = 14 * 30;
@@ -182,18 +200,29 @@ export class Gen3MemoryMonitor {
   }
 
   enforceSetMode(onViolation) {
+    if (this.bridge.mode === 'WASM' && (this.bridge.cachedEwramBase === null || this.bridge.cachedIwramBase === null)) {
+      return;
+    }
+
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
-    if (sb2Addr < 0x02000000 || sb2Addr > 0x02040000) return;
+    if (!sb2Addr || sb2Addr < 0x02000000 || sb2Addr > 0x0203F000) return;
 
     const optionsAddr = sb2Addr + this.offsets.optionsOffset;
     const currentOpt = this.readU8(optionsAddr);
+    if (currentOpt === null) return;
 
-    if ((currentOpt & 0x01) === 0) {
-      const patched = currentOpt | 0x01;
-      this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
-      if (onViolation) {
-        onViolation('Tentou ativar modo SHIFT — revertido automaticamente para SET na RAM.');
+    const mask = this.offsets.optionsBattleStyleMask || 0x02;
+    if ((currentOpt & mask) === 0) {
+      const patched = currentOpt | mask;
+      const wrote = this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
+      if (wrote) {
+        if (this.hasEnforcedSetOnce && onViolation) {
+          onViolation('Tentou ativar modo SHIFT — revertido automaticamente para SET na RAM.');
+        }
+        this.hasEnforcedSetOnce = true;
       }
+    } else {
+      this.hasEnforcedSetOnce = true;
     }
   }
 
@@ -227,16 +256,17 @@ export class Gen3MemoryMonitor {
   tick(activeRules, callbacks) {
     if (!this.bridge.isReady()) return null;
 
-    if (activeRules.forceSetMode) {
-      this.enforceSetMode(callbacks.onViolation);
-    }
-
-    const inBattle = this.readU32(this.offsets.battleTypeFlags) !== 0;
+    const battleFlags = this.readU32(this.offsets.battleTypeFlags);
+    const inBattle = battleFlags !== null && battleFlags !== 0;
     const party = this.readParty();
 
     // Se a party está vazia (tela título / transição), apenas aguarda
     if (party.length === 0) {
       return { inBattle, party: [] };
+    }
+
+    if (activeRules.forceSetMode) {
+      this.enforceSetMode(callbacks.onViolation);
     }
 
     if (activeRules.noItemsInBattle) {
