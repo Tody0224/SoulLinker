@@ -1,4 +1,4 @@
-import { getRoutesForGame } from './data/routes-gen3.js';
+import { getRoutesForGame, getSpeciesName, SPECIES_NAMES } from './data/routes-gen3.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
@@ -12,6 +12,11 @@ const RULE_LABELS = [
   { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' }
 ];
 
+function getPokeSpriteUrl(speciesId) {
+  if (!speciesId) return '';
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${speciesId}.png`;
+}
+
 class SoulLinkApp {
   constructor() {
     this.playerId = localStorage.getItem('sl_player_id') || `trainer-${Math.random().toString(36).slice(2, 8)}`;
@@ -20,9 +25,22 @@ class SoulLinkApp {
     this.room = null;
     this.routeFilter = 'ALL';
     this.routeSearch = '';
+    this.expandAllRoutes = false;
     this.activeRightTab = 'teams';
     this.lastPartySignature = '';
     this.listeningButtonId = null;
+
+    const savedName = localStorage.getItem('sl_player_name');
+    const savedRoom = localStorage.getItem('sl_last_room');
+    const savedFormat = localStorage.getItem('sl_last_format');
+    const savedGameVersion = localStorage.getItem('sl_game_version');
+    const savedTeam = localStorage.getItem('sl_last_team');
+
+    if (savedName) document.getElementById('input-player-name').value = savedName;
+    if (savedRoom) document.getElementById('input-room-id').value = savedRoom;
+    if (savedFormat) document.getElementById('input-format').value = savedFormat;
+    if (savedGameVersion) document.getElementById('input-game-version').value = savedGameVersion;
+    if (savedTeam) document.getElementById('input-team').value = savedTeam;
 
     this.canvas = document.getElementById('gba-screen');
     this.bridge = new MgbaBridge(this.canvas, {
@@ -32,7 +50,29 @@ class SoulLinkApp {
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
     this.socket = new SoulLinkSocketClient({
-      onConnectionChange: (ok) => this.updateConnBadge(ok),
+      onConnectionChange: (ok) => {
+        this.updateConnBadge(ok);
+        if (ok) {
+          const r = localStorage.getItem('sl_last_room');
+          const n = localStorage.getItem('sl_player_name') || 'Treinador';
+          const f = localStorage.getItem('sl_last_format') || 'coop4';
+          const g = localStorage.getItem('sl_game_version') || 'emerald';
+          const t = localStorage.getItem('sl_last_team') || 'A';
+          if (r && !this.room) {
+            this.socket.send({
+              type: 'JOIN_ROOM',
+              playerId: this.playerId,
+              playerName: n,
+              roomId: r,
+              format: f,
+              gameVersion: g,
+              team: t,
+              rules: {}
+            });
+            document.getElementById('lobby-modal').classList.add('hidden');
+          }
+        }
+      },
       onRoomState: (room, evt) => this.handleRoomState(room, evt),
       onEnforceNickname: (cmd) => this.handleEnforceNickname(cmd),
       onMandatoryRelease: (cmd) => this.handleMandatoryRelease(cmd),
@@ -87,7 +127,15 @@ class SoulLinkApp {
       if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
     });
 
-    // Fast Forward Toolbar Controls
+    const expandBtn = document.getElementById('toggle-expand-routes-btn');
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => {
+        this.expandAllRoutes = !this.expandAllRoutes;
+        expandBtn.textContent = this.expandAllRoutes ? 'Mostrar Apenas Rota Atual' : 'Ver Todas as Rotas (Expandido)';
+        this.renderRouteMonitor();
+      });
+    }
+
     const ffToggleBtn = document.getElementById('ff-toggle-btn');
     const ffSpeedSelect = document.getElementById('ff-speed-select');
 
@@ -110,18 +158,43 @@ class SoulLinkApp {
       this.bridge.canvas?.focus();
     });
 
-    // Modal de Configuração de Controles
     const controlsModal = document.getElementById('controls-modal');
     const ffBehaviorSelect = document.getElementById('ff-behavior-select');
     ffBehaviorSelect.value = this.bridge.fastForwardMode;
 
-    document.getElementById('open-controls-btn').addEventListener('click', () => {
+    const openControlsAction = () => {
       this.listeningButtonId = null;
       this.bridge.isRemapping = false;
       ffBehaviorSelect.value = this.bridge.fastForwardMode;
       this.renderKeymapModal();
       controlsModal.classList.remove('hidden');
-    });
+    };
+
+    document.getElementById('open-controls-btn').addEventListener('click', openControlsAction);
+
+    const openControlsMenuBtn = document.getElementById('open-controls-menu-btn');
+    if (openControlsMenuBtn) {
+      openControlsMenuBtn.addEventListener('click', () => {
+        document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+        openControlsAction();
+      });
+    }
+
+    // Menu suspenso de ferramentas / save
+    const toolsBtn = document.getElementById('tools-menu-btn');
+    const toolsMenu = document.getElementById('tools-dropdown-menu');
+    if (toolsBtn && toolsMenu) {
+      toolsBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toolsMenu.classList.toggle('hidden');
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!toolsMenu.contains(e.target) && e.target !== toolsBtn) {
+          toolsMenu.classList.add('hidden');
+        }
+      });
+    }
 
     const closeControlsModal = () => {
       this.listeningButtonId = null;
@@ -151,7 +224,6 @@ class SoulLinkApp {
       this.showToast('Controles restaurados para o padrão!', 'info');
     });
 
-    // Listener de captura de nova tecla durante remapeamento
     window.addEventListener(
       'keydown',
       (e) => {
@@ -175,6 +247,28 @@ class SoulLinkApp {
       true
     );
 
+    document.getElementById('generate-code-btn').addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'SOUL-';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      code += '-';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      document.getElementById('input-room-id').value = code;
+      this.showToast('Código de sala seguro gerado!', 'info');
+    });
+
+    document.getElementById('copy-code-btn').addEventListener('click', async () => {
+      const codeInput = document.getElementById('input-room-id');
+      try {
+        await navigator.clipboard.writeText(codeInput.value);
+        this.showToast('Código da sala copiado para a área de transferência!', 'info');
+      } catch {
+        codeInput.select();
+        document.execCommand('copy');
+        this.showToast('Código da sala copiado!', 'info');
+      }
+    });
+
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const rules = {};
@@ -183,14 +277,28 @@ class SoulLinkApp {
         rules[r.key] = el ? el.checked : true;
       }
 
+      const playerName = document.getElementById('input-player-name').value || 'Treinador';
+      const roomId = document.getElementById('input-room-id').value || 'emerald-link';
+      const password = document.getElementById('input-room-password').value;
+      const format = document.getElementById('input-format').value;
+      const gameVersion = document.getElementById('input-game-version').value;
+      const team = document.getElementById('input-team').value;
+
+      localStorage.setItem('sl_player_name', playerName);
+      localStorage.setItem('sl_last_room', roomId);
+      localStorage.setItem('sl_last_format', format);
+      localStorage.setItem('sl_game_version', gameVersion);
+      localStorage.setItem('sl_last_team', team);
+
       this.socket.send({
         type: 'JOIN_ROOM',
         playerId: this.playerId,
-        playerName: document.getElementById('input-player-name').value || 'Treinador',
-        roomId: document.getElementById('input-room-id').value || 'emerald-link',
-        format: document.getElementById('input-format').value,
-        gameVersion: document.getElementById('input-game-version').value,
-        team: document.getElementById('input-team').value,
+        playerName,
+        roomId,
+        password,
+        format,
+        gameVersion,
+        team,
         rules
       });
 
@@ -209,6 +317,7 @@ class SoulLinkApp {
 
     const savInput = document.getElementById('sav-file-input');
     document.getElementById('import-sav-btn').addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
       if (this.bridge.mode !== 'WASM') {
         return this.showToast('Carregue primeiro uma ROM .gba no emulador para importar o .sav.', 'warning');
       }
@@ -233,6 +342,7 @@ class SoulLinkApp {
     });
 
     document.getElementById('export-sav-btn').addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
       const ok = this.bridge.exportSaveFile();
       if (!ok) {
         this.showToast('Nenhum arquivo .sav encontrado ainda na memória do emulador.', 'warning');
@@ -269,7 +379,6 @@ class SoulLinkApp {
         this.renderRightPanel();
       });
     });
-
   }
 
   updateFastForwardUi(speed) {
@@ -282,13 +391,13 @@ class SoulLinkApp {
     }
 
     if (btn) {
-      btn.textContent = speed > 1 ? `⚡ FF: ${speed}x` : '⚡ FF: 1x';
+      btn.textContent = speed > 1 ? `FF: ${speed}x` : 'FF: 1x';
       btn.classList.toggle('active', speed > 1);
     }
 
     if (hud) {
       if (speed > 1) {
-        hud.textContent = `⚡ ${speed}x`;
+        hud.textContent = `FF ${speed}x`;
         hud.classList.remove('hidden');
       } else {
         hud.classList.add('hidden');
@@ -300,17 +409,28 @@ class SoulLinkApp {
     const hintEl = document.getElementById('keys-hint-display');
     if (!hintEl) return;
     const km = this.bridge.keymap;
-    hintEl.textContent =
-      `Teclas: ${km.Up.label}${km.Down.label}${km.Left.label}${km.Right.label} (D-Pad) • ` +
-      `${km.A.label} (A) • ${km.B.label} (B) • ${km.L.label} (L) • ${km.R.label} (R) • ` +
-      `${km.Start.label} (Start) • ${km.Select.label} (Select) • ${km.FastForward.label} (FF)`;
+
+    hintEl.innerHTML = `
+      <span class="key-tag" title="Direcionais do GBA"><kbd>${km.Up.label}${km.Down.label}${km.Left.label}${km.Right.label}</kbd> D-Pad</span>
+      <button type="button" class="key-btn" data-gba-btn="A" title="Pressione [${km.A.label}] ou clique para acionar botão A"><kbd>${km.A.label}</kbd> A</button>
+      <button type="button" class="key-btn" data-gba-btn="B" title="Pressione [${km.B.label}] ou clique para acionar botão B"><kbd>${km.B.label}</kbd> B</button>
+      <button type="button" class="key-btn" data-gba-btn="L" title="Pressione [${km.L.label}] ou clique para acionar botão L"><kbd>${km.L.label}</kbd> L</button>
+      <button type="button" class="key-btn" data-gba-btn="R" title="Pressione [${km.R.label}] ou clique para acionar botão R"><kbd>${km.R.label}</kbd> R</button>
+      <button type="button" class="key-btn" data-gba-btn="Start" title="Pressione [${km.Start.label}] ou clique para acionar Start"><kbd>${km.Start.label}</kbd> Start</button>
+      <button type="button" class="key-btn" data-gba-btn="Select" title="Pressione [${km.Select.label}] ou clique para acionar Select"><kbd>${km.Select.label}</kbd> Sel</button>
+    `;
+
+    hintEl.querySelectorAll('[data-gba-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bridge.sendButtonInput(btn.dataset.gbaBtn);
+      });
+    });
   }
 
   renderKeymapModal() {
     const grid = document.getElementById('keymap-grid');
     if (!grid) return;
 
-    // Detecta teclas duplicadas para alertar visualmente
     const codeCounts = {};
     for (const item of GBA_BUTTON_LIST) {
       const c = this.bridge.keymap[item.id]?.code;
@@ -330,7 +450,7 @@ class SoulLinkApp {
             type="button"
             class="keymap-bind-btn ${isListening ? 'listening' : ''} ${isConflict ? 'conflict' : ''}"
             data-remap-btn="${item.id}"
-            title="${isConflict ? 'Atenção: tecla duplicada em outro botão!' : 'Clique para alterar a tecla'}"
+            title="${isConflict ? 'Atencao: tecla duplicada em outro botao!' : 'Clique para alterar a tecla'}"
           >
             ${btnText}
           </button>
@@ -359,13 +479,14 @@ class SoulLinkApp {
 
   updateConnBadge(ok) {
     const el = document.getElementById('conn-status');
-    el.textContent = ok ? '● Online' : '○ Reconectando...';
+    el.textContent = ok ? 'Online' : 'Reconectando...';
     el.className = `badge ${ok ? 'badge-success' : 'badge-danger'}`;
   }
 
   syncPartyIfChanged(party) {
     const compact = party.map((m) => ({
       pid: m.pid,
+      speciesId: m.speciesId,
       speciesName: m.speciesName,
       nickname: m.nickname,
       level: m.level,
@@ -436,7 +557,6 @@ class SoulLinkApp {
   }
 
   handleRoomState(room, evt) {
-    const prevVersion = this.room?.gameVersion;
     this.room = room;
     this.monitor.setGameVersion(room.gameVersion);
 
@@ -448,7 +568,7 @@ class SoulLinkApp {
     }
 
     if (evt?.type === 'VIOLATION_ALERT') {
-      this.showToast(`🚨 ${evt.player}: ${evt.detail}`, 'danger');
+      this.showToast(`[Alerta] ${evt.player}: ${evt.detail}`, 'danger');
     }
 
     this.renderRouteMonitor();
@@ -457,12 +577,12 @@ class SoulLinkApp {
 
   handleEnforceNickname(cmd) {
     this.monitor.injectSyncedNickname(cmd.routeId, cmd.pid, cmd.nickname);
-    this.showToast(`🔗 Apelido sincronizado com o Soul Link: "${cmd.nickname}"!`, 'info');
+    this.showToast(`Apelido sincronizado com o Soul Link: "${cmd.nickname}"!`, 'info');
   }
 
   handleMandatoryRelease(cmd) {
     this.showToast(
-      `💀 MORTE NO SOUL LINK (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} morreu! Faça o RELEASE do Pokémon vinculado.`,
+      `[MORTE NO SOUL LINK (${cmd.routeName})]: ${cmd.victimName} de ${cmd.causedBy} morreu! Faca o RELEASE do Pokemon vinculado.`,
       'danger'
     );
   }
@@ -479,6 +599,10 @@ class SoulLinkApp {
     let availableCount = 0;
     let linkedCount = 0;
     let deadCount = 0;
+
+    const leadMon = me?.party?.[0] || this.monitor.readParty()?.[0];
+    const currentRouteId = leadMon?.routeId !== undefined ? leadMon.routeId : (allRoutes[0]?.id ?? 16);
+    const currentRouteObj = allRoutes.find((r) => r.id === currentRouteId) || allRoutes[0];
 
     const filtered = allRoutes.filter((route) => {
       const record = teamRoutes[route.id];
@@ -498,9 +622,11 @@ class SoulLinkApp {
     });
 
     document.getElementById('route-stats-summary').textContent =
-      `Time ${myTeam}: ${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+      `Time ${myTeam}: ${availableCount} disponiveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
 
-    container.innerHTML = filtered
+    const listToRender = this.expandAllRoutes ? filtered : [currentRouteObj];
+
+    container.innerHTML = listToRender
       .map((route) => {
         const record = teamRoutes[route.id];
         const status = record?.linkStatus || 'AVAILABLE';
@@ -513,24 +639,51 @@ class SoulLinkApp {
           RELEASED: { label: 'Release Feito', cls: 'status-released' }
         }[status];
 
-        const membersHtml = record
+        const membersHtml = record && record.members && Object.keys(record.members).length > 0
           ? Object.values(record.members)
               .map((m) => {
+                const pokeImg = m.pokemon?.speciesId ? `<img src="${getPokeSpriteUrl(m.pokemon.speciesId)}" class="poke-sprite-mini" alt="" />` : '';
                 const pokeLabel = m.pokemon
-                  ? `${m.pokemon.nickname || m.pokemon.speciesName} (${m.pokemon.speciesName})`
+                  ? `${pokeImg} ${m.pokemon.nickname || m.pokemon.speciesName} (${m.pokemon.speciesName})`
                   : 'Falhou';
                 return `<div class="route-member-line"><span>${m.playerName}:</span> <strong>${pokeLabel}</strong></div>`;
               })
               .join('')
-          : '<div class="route-member-empty">Nenhum encontro registrado nesta rota</div>';
+          : '<div class="route-member-empty muted">Nenhum encontro registrado nesta rota ainda.</div>';
 
         const syncedBadge =
           record?.syncedNickname && this.room.rules.syncNicknames
-            ? `<span class="nick-pill">🏷️ ${record.syncedNickname}</span>`
+            ? `<div class="nick-pill">Apelido Sincronizado: <strong>${record.syncedNickname}</strong></div>`
             : '';
+
+        const encountersHtml = route.encounters && route.encounters.length > 0
+          ? `
+            <div class="possible-encounters">
+              <div class="encounters-title">Especies Possiveis (PokeAPI):</div>
+              <div class="encounters-row">
+                ${route.encounters
+                  .map((specId) => {
+                    const spName = SPECIES_NAMES[specId] || `#${specId}`;
+                    return `
+                      <div class="encounter-chip" title="${spName}">
+                        <img src="${getPokeSpriteUrl(specId)}" alt="${spName}" loading="lazy" />
+                        <span>${spName}</span>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `
+          : '';
+
+        const isCurrentBadge = (!this.expandAllRoutes && route.id === currentRouteObj.id)
+          ? `<span class="pill pill-accent" style="margin-bottom:6px; display:inline-block;">[Localizacao Atual]</span>`
+          : '';
 
         return `
           <div class="route-card ${statusMeta.cls}">
+            ${isCurrentBadge}
             <div class="route-card-header">
               <div>
                 <span class="route-name">${route.name}</span>
@@ -540,10 +693,15 @@ class SoulLinkApp {
             </div>
             ${syncedBadge}
             <div class="route-members">${membersHtml}</div>
+            ${encountersHtml}
           </div>
         `;
       })
       .join('');
+
+    if (!this.expandAllRoutes && listToRender.length === 0) {
+      container.innerHTML = `<div class="muted" style="text-align:center; padding:20px;">Nenhuma rota correspondente encontrada. Clique em "Ver Todas as Rotas" acima.</div>`;
+    }
   }
 
   renderRightPanel() {
@@ -571,17 +729,17 @@ class SoulLinkApp {
                         .map((m) => {
                           const partyHtml = Array.isArray(m.party) && m.party.length
                             ? `<div class="party-mini-list">${m.party
-                                .map(
-                                  (p) =>
-                                    `<span class="party-chip ${p.hp === 0 ? 'fainted' : ''}">${p.nickname || p.speciesName} Lv.${p.level} (${p.hp}/${p.maxHp})</span>`
-                                )
+                                .map((p) => {
+                                  const img = p.speciesId ? `<img src="${getPokeSpriteUrl(p.speciesId)}" class="poke-sprite-mini" style="width:20px;height:20px;" alt="" />` : '';
+                                  return `<span class="party-chip ${p.hp === 0 ? 'fainted' : ''}">${img}${p.nickname || p.speciesName} Lv.${p.level} (${p.hp}/${p.maxHp})</span>`;
+                                })
                                 .join('')}</div>`
                             : '';
 
                           return `
                             <div class="player-block">
                               <div class="player-row">
-                                <span>${m.connected ? '🟢' : '🔴'} ${m.name} ${m.isHost ? '👑' : ''}</span>
+                                <span>${m.connected ? '[Online]' : '[Offline]'} ${m.name} ${m.isHost ? '[Host]' : ''}</span>
                                 <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
                               </div>
                               ${partyHtml}
@@ -593,11 +751,11 @@ class SoulLinkApp {
               </div>
               ${
                 pendingReleases.length
-                  ? `<div class="release-warning">⚠️ ${pendingReleases.length} rota(s) aguardando Release obrigatório!</div>`
+                  ? `<div class="release-warning">Atencao: ${pendingReleases.length} rota(s) aguardando Release obrigatorio!</div>`
                   : ''
               }
               <div class="team-links-preview">
-                <div class="sub-label">Vínculos Ativos (${activeLinks.length})</div>
+                <div class="sub-label">Vinculos Ativos (${activeLinks.length})</div>
                 ${
                   activeLinks.length
                     ? activeLinks
@@ -608,7 +766,7 @@ class SoulLinkApp {
                         </div>`
                         )
                         .join('')
-                    : '<div class="muted">Nenhum vínculo formado ainda.</div>'
+                    : '<div class="muted">Nenhum vinculo formado ainda.</div>'
                 }
               </div>
             </div>
@@ -630,15 +788,15 @@ class SoulLinkApp {
         <div class="rules-panel">
           <p class="muted">${
             isHost
-              ? 'Como criador da sala, você pode ativar ou desativar regras em tempo real:'
+              ? 'Como criador da sala, voce pode ativar ou desativar regras em tempo real:'
               : 'Regras configuradas pelo criador da sala (somente leitura):'
           }</p>
           ${RULE_LABELS.map(
             (r) => `
-            <label class="rule-toggle-card">
-              <div class="rule-info">
+            <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px;">
+              <div class="rule-info" style="display:flex; flex-direction:column; gap:2px;">
                 <strong>${r.title}</strong>
-                <span>${r.desc}</span>
+                <span class="muted">${r.desc}</span>
               </div>
               <input type="checkbox" data-live-rule="${r.key}" ${this.room.rules[r.key] ? 'checked' : ''} ${
                 isHost ? '' : 'disabled'

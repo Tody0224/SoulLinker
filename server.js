@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -27,7 +28,10 @@ const MIME_TYPES = {
 const FORMAT_META = {
   '2v2': { label: '2v2 (2 Duplas)', teams: ['A', 'B'], perTeam: 2 },
   '2v2v2': { label: '2v2v2 (3 Duplas)', teams: ['A', 'B', 'C'], perTeam: 2 },
-  '3v3': { label: '3v3 (2 Trios)', teams: ['A', 'B'], perTeam: 3 }
+  '3v3': { label: '3v3 (2 Trios)', teams: ['A', 'B'], perTeam: 3 },
+  'coop2': { label: 'Cooperativo 2 Jogadores', teams: ['A'], perTeam: 2 },
+  'coop3': { label: 'Cooperativo 3 Jogadores', teams: ['A'], perTeam: 3 },
+  'coop4': { label: 'Cooperativo 4 Jogadores (Sem Competição)', teams: ['A'], perTeam: 4 }
 };
 
 const DEFAULT_RULES = {
@@ -128,14 +132,20 @@ const server = http.createServer((req, res) => {
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
 function getOrCreateRoom(roomId, options = {}) {
-  const cleanId = String(roomId || 'emerald-link').trim().slice(0, 32) || 'emerald-link';
+  const rawId = String(roomId || 'emerald-link').trim() || 'emerald-link';
+  const cleanId = crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16);
   if (rooms.has(cleanId)) {
-    return rooms.get(cleanId);
+    const r = rooms.get(cleanId);
+    if (options.password && !r.passwordHash) {
+      r.passwordHash = crypto.createHash('sha256').update(String(options.password)).digest('hex');
+    }
+    return r;
   }
 
-  const format = FORMAT_META[options.format] ? options.format : '2v2';
+  const format = FORMAT_META[options.format] ? options.format : 'coop4';
   const formatMeta = FORMAT_META[format];
   const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
+  const passwordHash = options.password ? crypto.createHash('sha256').update(String(options.password)).digest('hex') : null;
 
   const teamRoutes = {};
   for (const t of formatMeta.teams) {
@@ -147,6 +157,7 @@ function getOrCreateRoom(roomId, options = {}) {
     format,
     formatMeta,
     gameVersion,
+    passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
     players: [],
     teamRoutes,
@@ -244,10 +255,20 @@ wss.on('connection', (ws) => {
       const room = getOrCreateRoom(msg.roomId, {
         format: msg.format,
         gameVersion: msg.gameVersion,
-        rules: msg.rules
+        rules: msg.rules,
+        password: msg.password
       });
 
       const playerId = String(msg.playerId || `p-${Date.now()}`).slice(0, 40);
+      const isExistingPlayer = room.players.some((p) => p.id === playerId);
+
+      if (room.passwordHash && !isExistingPlayer) {
+        const passHash = crypto.createHash('sha256').update(String(msg.password || '')).digest('hex');
+        if (passHash !== room.passwordHash) {
+          sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou protegida por senha.' });
+          return;
+        }
+      }
       const playerName = String(msg.playerName || 'Treinador').trim().slice(0, 20) || 'Treinador';
 
       let player = room.players.find((p) => p.id === playerId);

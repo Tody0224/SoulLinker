@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pokémon Emerald Soul Link — Emulador GBA Open-Source & Monitor Multiplayer</title>
+  <title>Nuzlocke SoulLink Online — Emulador GBA & Monitor Multiplayer</title>
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">☰ Rotas</button>
+      <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">Rotas</button>
       <div class="brand">
         <span class="brand-dot"></span>
-        <strong>Emerald Soul Link</strong>
+        <strong>Nuzlocke SoulLink</strong>
       </div>
       <span id="header-room-title" class="pill">Sem Sala</span>
       <span id="header-format-badge" class="pill pill-accent">EMERALD • 2v2 / 2v2v2 / 3v3</span>
@@ -22,17 +22,17 @@
     <div class="topbar-right">
       <span id="wasm-core-badge" class="pill">mGBA WASM</span>
       <span id="rom-status-pill" class="pill">Nenhuma ROM</span>
-      <span id="conn-status" class="badge badge-danger">○ Conectando...</span>
+      <span id="conn-status" class="badge badge-danger">Conectando...</span>
       <button id="open-lobby-btn" class="btn-primary">Sala</button>
-      <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel ☰</button>
+      <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel</button>
     </div>
   </header>
 
   <main id="workspace" class="workspace">
-    <!-- Painel Esquerdo: Monitor de Rotas Disponíveis -->
-    <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas Disponíveis">
+    <!-- Painel Esquerdo: Monitor de Rota Atual & Rotas -->
+    <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
       <div class="panel-header">
-        <h3>Rotas Disponíveis</h3>
+        <h3>Monitor de Soul Link</h3>
         <span id="route-stats-summary" class="sub-caption">Aguardando sala...</span>
       </div>
 
@@ -43,6 +43,9 @@
           <button class="filter-btn" data-route-filter="AVAILABLE">Disponíveis</button>
           <button class="filter-btn" data-route-filter="LINKED">Vinculadas</button>
           <button class="filter-btn" data-route-filter="DEAD">Mortas</button>
+        </div>
+        <div class="view-toggle-row">
+          <button id="toggle-expand-routes-btn" class="btn-secondary full-width text-xs">Ver Todas as Rotas (Expandido)</button>
         </div>
       </div>
 
@@ -55,12 +58,12 @@
         <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
 
         <!-- Indicador visual flutuante quando Fast Forward estiver ativo -->
-        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">⚡ 3x</div>
+        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">FF 3x</div>
 
         <div id="rom-overlay" class="rom-overlay">
           <div class="rom-card">
-            <h2>Carregar ROM de Pokémon Emerald (.gba)</h2>
-            <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado neste servidor. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM.</p>
+            <h2>Carregar ROM de Pokémon (.gba)</h2>
+            <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM em tempo real.</p>
             <input id="rom-file-input" type="file" accept=".gba" hidden />
             <input id="sav-file-input" type="file" accept=".sav" hidden />
             <div class="rom-actions">
@@ -73,13 +76,12 @@
 
       <!-- Barra de Controles Rápidos do Emulador -->
       <div class="emu-toolbar">
-        <div id="keys-hint-display" class="keys-hint">
-          Teclado: Setas (D-Pad) • Z (A) • X (B) • A (L) • S (R) • Enter (Start) • Backspace (Select) • Tab (FF)
-        </div>
-        <div class="emu-toolbar-actions">
+        <div class="emu-toolbar-group">
+          <button id="open-controls-btn" class="btn-xs" title="Configurar teclas do controle GBA">Controles</button>
+
           <!-- Controles de Fast Forward -->
           <div class="ff-control-group" title="Acelerar emulação (Fast Forward)">
-            <button id="ff-toggle-btn" class="btn-xs btn-ff" title="Ativar/Desativar Fast Forward">⚡ FF: 1x</button>
+            <button id="ff-toggle-btn" class="btn-xs btn-ff" title="Ativar/Desativar Fast Forward">FF: 1x</button>
             <select id="ff-speed-select" class="ff-select" title="Velocidade do Fast Forward">
               <option value="2">2x</option>
               <option value="3" selected>3x</option>
@@ -87,16 +89,14 @@
             </select>
           </div>
 
-          <button id="open-controls-btn" class="btn-xs btn-controls" title="Configurar teclas do controle GBA">🎮 Controles</button>
-
-          <button class="btn-xs" data-gba-btn="A">A</button>
-          <button class="btn-xs" data-gba-btn="B">B</button>
-          <button class="btn-xs" data-gba-btn="L">L</button>
-          <button class="btn-xs" data-gba-btn="R">R</button>
-          <button class="btn-xs" data-gba-btn="Start">Start</button>
-          <button class="btn-xs" data-gba-btn="Select">Select</button>
-          <button id="import-sav-btn" class="btn-xs" title="Carregar arquivo .sav existente">Importar .sav</button>
-          <button id="export-sav-btn" class="btn-xs" title="Baixar arquivo .sav atual">Exportar .sav</button>
+          <!-- Menu Suspenso de Save -->
+          <div class="dropdown-container">
+            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save">Save ▾</button>
+            <div id="tools-dropdown-menu" class="dropdown-menu hidden">
+              <button type="button" id="import-sav-btn" class="dropdown-item">↑ Importar .sav</button>
+              <button type="button" id="export-sav-btn" class="dropdown-item">↓ Exportar .sav</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -118,7 +118,7 @@
     <form id="join-room-form" class="modal-card">
       <div class="modal-header">
         <h2>Criar ou Entrar em Sala Soul Link</h2>
-        <button type="button" id="close-lobby-btn" class="icon-btn">✕</button>
+        <button type="button" id="close-lobby-btn" class="icon-btn">X</button>
       </div>
 
       <div class="form-grid">
@@ -128,14 +128,25 @@
         </label>
         <label>
           Código da Sala
-          <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
+          <div style="display:flex; gap:6px; margin-top:2px;">
+            <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" style="flex:1;" />
+            <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
+            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código">Copiar</button>
+          </div>
         </label>
         <label>
-          Formato da Disputa (até 6 jogadores)
+          Senha da Sala (Opcional)
+          <input id="input-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" />
+        </label>
+        <label>
+          Formato da Disputa
           <select id="input-format">
             <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
             <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
             <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
+            <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
+            <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
+            <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
           </select>
         </label>
         <label>
@@ -156,7 +167,7 @@
       </div>
 
       <fieldset class="rules-fieldset">
-        <legend>Regras da Sala (Ativáveis ou Desativáveis)</legend>
+        <legend>Regras da Sala</legend>
         <label class="chk-row">
           <input id="rule-cfg-forceSetMode" type="checkbox" checked />
           <span><strong>Modo SET Obrigatório</strong> (forçado na RAM)</span>
@@ -193,8 +204,8 @@
   <div id="controls-modal" class="modal-backdrop hidden">
     <div class="modal-card controls-modal-card">
       <div class="modal-header">
-        <h2>🎮 Configurar Controles da Emulação</h2>
-        <button type="button" id="close-controls-btn" class="icon-btn">✕</button>
+        <h2>Configurar Controles da Emulação</h2>
+        <button type="button" id="close-controls-btn" class="icon-btn">X</button>
       </div>
 
       <p class="muted">

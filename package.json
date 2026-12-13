@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "postinstall": "node scripts/setup-mgba.js",
+    "build": "node scripts/setup-mgba.js",
+    "lint": "node -c server.js",
     "start": "node server.js",
     "dev": "node --watch server.js"
   },
