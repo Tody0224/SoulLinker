@@ -54,6 +54,9 @@
       <div class="screen-wrapper">
         <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
 
+        <!-- Indicador visual flutuante quando Fast Forward estiver ativo -->
+        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">⚡ 3x</div>
+
         <div id="rom-overlay" class="rom-overlay">
           <div class="rom-card">
             <h2>Carregar ROM de Pokémon Emerald (.gba)</h2>
@@ -70,14 +73,28 @@
 
       <!-- Barra de Controles Rápidos do Emulador -->
       <div class="emu-toolbar">
-        <div class="keys-hint">Teclado: Setas (D-Pad) • Z (A) • X (B) • A (L) • S (R) • Enter (Start) • Backspace (Select)</div>
+        <div id="keys-hint-display" class="keys-hint">
+          Teclado: Setas (D-Pad) • Z (A) • X (B) • A (L) • S (R) • Enter (Start) • Backspace (Select) • Tab (FF)
+        </div>
         <div class="emu-toolbar-actions">
-          <button class="btn-xs" data-gba-key="z" data-gba-code="KeyZ">A</button>
-          <button class="btn-xs" data-gba-key="x" data-gba-code="KeyX">B</button>
-          <button class="btn-xs" data-gba-key="a" data-gba-code="KeyA">L</button>
-          <button class="btn-xs" data-gba-key="s" data-gba-code="KeyS">R</button>
-          <button class="btn-xs" data-gba-key="Enter" data-gba-code="Enter">Start</button>
-          <button class="btn-xs" data-gba-key="Backspace" data-gba-code="Backspace">Select</button>
+          <!-- Controles de Fast Forward -->
+          <div class="ff-control-group" title="Acelerar emulação (Fast Forward)">
+            <button id="ff-toggle-btn" class="btn-xs btn-ff" title="Ativar/Desativar Fast Forward">⚡ FF: 1x</button>
+            <select id="ff-speed-select" class="ff-select" title="Velocidade do Fast Forward">
+              <option value="2">2x</option>
+              <option value="3" selected>3x</option>
+              <option value="4">4x</option>
+            </select>
+          </div>
+
+          <button id="open-controls-btn" class="btn-xs btn-controls" title="Configurar teclas do controle GBA">🎮 Controles</button>
+
+          <button class="btn-xs" data-gba-btn="A">A</button>
+          <button class="btn-xs" data-gba-btn="B">B</button>
+          <button class="btn-xs" data-gba-btn="L">L</button>
+          <button class="btn-xs" data-gba-btn="R">R</button>
+          <button class="btn-xs" data-gba-btn="Start">Start</button>
+          <button class="btn-xs" data-gba-btn="Select">Select</button>
           <button id="import-sav-btn" class="btn-xs" title="Carregar arquivo .sav existente">Importar .sav</button>
           <button id="export-sav-btn" class="btn-xs" title="Baixar arquivo .sav atual">Exportar .sav</button>
         </div>
@@ -184,6 +201,35 @@
         <button type="submit" class="btn-primary full-width">Entrar na Sala & Iniciar Monitoramento</button>
       </div>
     </form>
+  </div>
+
+  <!-- Modal de Configuração de Botões de Controle do GBA -->
+  <div id="controls-modal" class="modal-backdrop hidden">
+    <div class="modal-card controls-modal-card">
+      <div class="modal-header">
+        <h2>🎮 Configurar Controles da Emulação</h2>
+        <button type="button" id="close-controls-btn" class="icon-btn">✕</button>
+      </div>
+
+      <p class="muted">
+        Clique em qualquer botão abaixo e pressione a tecla desejada no teclado para remapear. As configurações são salvas automaticamente.
+      </p>
+
+      <div class="ff-mode-row">
+        <label for="ff-behavior-select"><strong>Comportamento da tecla Fast Forward:</strong></label>
+        <select id="ff-behavior-select">
+          <option value="toggle">Alternar (Pressionar para ligar / desligar)</option>
+          <option value="hold">Segurar (Acelera enquanto mantiver pressionado)</option>
+        </select>
+      </div>
+
+      <div id="keymap-grid" class="keymap-grid"></div>
+
+      <div class="controls-modal-footer">
+        <button type="button" id="reset-controls-btn" class="btn-secondary">Restaurar Padrão</button>
+        <button type="button" id="done-controls-btn" class="btn-primary">Concluir</button>
+      </div>
+    </div>
   </div>
 
   <div id="toast-stack" class="toast-stack"></div>

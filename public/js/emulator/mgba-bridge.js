@@ -1,13 +1,72 @@
 /**
  * Ponte direta com o core open-source mGBA WebAssembly (/vendor/mgba/mgba.js).
- * Corrige:
- *  - Conflito de contexto 2D vs WebGL no <canvas id="gba-screen"> (causa de `indirect call to null`)
- *  - Inicialização obrigatória de `FSInit()` antes de gravar a ROM e chamar `loadGame()`
- *  - Pausa segura do `MainLoop` do Emscripten se o core falhar durante o boot
- *  - Suporte a `HEAPU8` e `wasmMemory.buffer` para leitura/escrita da RAM (EWRAM / IWRAM)
+ * Inclui:
+ *  - Suporte a Fast Forward (1x, 2x, 3x, 4x) via setFastForwardMultiplier ou aceleração de MainLoop
+ *  - Mapeamento customizável de botões do GBA (Up, Down, Left, Right, A, B, L, R, Start, Select, FastForward)
+ *  - Persistência de controles no localStorage
+ *  - Isolamento de contexto WebGL/SDL2 no <canvas id="gba-screen">
+ *  - Leitura/escrita dinâmica da RAM (EWRAM / IWRAM)
  */
+
+export const DEFAULT_KEYMAP = {
+  Up: { code: 'ArrowUp', label: '↑' },
+  Down: { code: 'ArrowDown', label: '↓' },
+  Left: { code: 'ArrowLeft', label: '←' },
+  Right: { code: 'ArrowRight', label: '→' },
+  A: { code: 'KeyZ', label: 'Z' },
+  B: { code: 'KeyX', label: 'X' },
+  L: { code: 'KeyA', label: 'A' },
+  R: { code: 'KeyS', label: 'S' },
+  Start: { code: 'Enter', label: 'Enter' },
+  Select: { code: 'Backspace', label: 'Backspace' },
+  FastForward: { code: 'Tab', label: 'Tab' }
+};
+
+export const GBA_BUTTON_LIST = [
+  { id: 'Up', name: 'D-Pad Cima' },
+  { id: 'Down', name: 'D-Pad Baixo' },
+  { id: 'Left', name: 'D-Pad Esquerda' },
+  { id: 'Right', name: 'D-Pad Direita' },
+  { id: 'A', name: 'Botão A' },
+  { id: 'B', name: 'Botão B' },
+  { id: 'L', name: 'Botão L' },
+  { id: 'R', name: 'Botão R' },
+  { id: 'Start', name: 'Start' },
+  { id: 'Select', name: 'Select' },
+  { id: 'FastForward', name: 'Fast Forward (Segurar/Alternar)' }
+];
+
+const STORAGE_KEYMAP_KEY = 'sl_gba_keymap_v1';
+const STORAGE_FF_MODE_KEY = 'sl_gba_ff_mode_v1'; // 'toggle' | 'hold'
+
+export function formatKeyLabel(code, key = '') {
+  if (!code) return '-';
+  const special = {
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    Enter: 'Enter',
+    Backspace: 'Backspace',
+    Space: 'Espaço',
+    Tab: 'Tab',
+    ShiftLeft: 'Shift Esq',
+    ShiftRight: 'Shift Dir',
+    ControlLeft: 'Ctrl Esq',
+    ControlRight: 'Ctrl Dir',
+    AltLeft: 'Alt Esq',
+    AltRight: 'Alt Dir',
+    Escape: 'Esc'
+  };
+  if (special[code]) return special[code];
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+  return key ? key.toUpperCase() : code;
+}
+
 export class MgbaBridge {
-  constructor(canvasElement) {
+  constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
     this.module = null;
     this.mode = 'IDLE'; // 'IDLE' | 'WASM' | 'SANDBOX'
@@ -19,13 +78,240 @@ export class MgbaBridge {
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.lastScanAt = 0;
+
+    // Fast Forward state
+    this.fastForwardSpeed = 1; // 1, 2, 3, 4
+    this.preferredFastForwardSpeed = 3;
+    this.fastForwardMode = localStorage.getItem(STORAGE_FF_MODE_KEY) || 'toggle'; // 'toggle' | 'hold'
+    this._ffInterval = null;
+    this._activePressedButtons = new Set();
+    this.onFastForwardChange = options.onFastForwardChange || (() => {});
+    this.onKeymapChange = options.onKeymapChange || (() => {});
+
+    // Controles customizados
+    this.keymap = this.loadKeymap();
+    this.isRemapping = false;
+
+    this._installGlobalKeyboardInterceptor();
+  }
+
+  loadKeymap() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYMAP_KEY) || 'null');
+      if (saved && typeof saved === 'object') {
+        const merged = {};
+        for (const key of Object.keys(DEFAULT_KEYMAP)) {
+          merged[key] = saved[key] && saved[key].code
+            ? { code: saved[key].code, label: saved[key].label || formatKeyLabel(saved[key].code) }
+            : { ...DEFAULT_KEYMAP[key] };
+        }
+        return merged;
+      }
+    } catch {}
+    return JSON.parse(JSON.stringify(DEFAULT_KEYMAP));
+  }
+
+  saveKeymap() {
+    try {
+      localStorage.setItem(STORAGE_KEYMAP_KEY, JSON.stringify(this.keymap));
+    } catch {}
+    this.onKeymapChange(this.keymap);
+  }
+
+  setButtonMapping(gbaButton, code, key = '') {
+    if (!DEFAULT_KEYMAP[gbaButton]) return;
+    this.keymap[gbaButton] = {
+      code,
+      label: formatKeyLabel(code, key)
+    };
+    this.saveKeymap();
+  }
+
+  resetKeymap() {
+    this.keymap = JSON.parse(JSON.stringify(DEFAULT_KEYMAP));
+    this.saveKeymap();
+  }
+
+  setFastForwardMode(mode) {
+    this.fastForwardMode = mode === 'hold' ? 'hold' : 'toggle';
+    try {
+      localStorage.setItem(STORAGE_FF_MODE_KEY, this.fastForwardMode);
+    } catch {}
   }
 
   /**
-   * Garante um <canvas id="gba-screen"> sem contexto '2d' travado.
-   * No HTML5, se `getContext('2d')` foi chamado antes no mesmo elemento,
-   * `getContext('webgl')` retorna null e o SDL2 do mGBA dispara `indirect call to null`.
+   * Intercepta eventos de teclado globalmente para traduzir as teclas escolhidas pelo usuário
+   * para os botões reais do mGBA (`buttonPress` / `buttonUnpress`), evitando conflito com o
+   * mapeamento padrão fixo do SDL2.
    */
+  _installGlobalKeyboardInterceptor() {
+    const isTypingTarget = (target) => {
+      if (!target) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (this.isRemapping || isTypingTarget(e.target)) return;
+        const modalOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
+        const controlsModalOpen = !document.getElementById('controls-modal')?.classList.contains('hidden');
+        if (modalOpen || controlsModalOpen) return;
+
+        const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
+        if (!matchedBtn) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (matchedBtn === 'FastForward') {
+          if (e.repeat) return;
+          if (this.fastForwardMode === 'hold') {
+            this.setFastForward(this.preferredFastForwardSpeed);
+          } else {
+            this.toggleFastForward();
+          }
+          return;
+        }
+
+        if (!this._activePressedButtons.has(matchedBtn)) {
+          this._activePressedButtons.add(matchedBtn);
+          this.pressGbaButton(matchedBtn);
+        }
+      },
+      true
+    );
+
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (this.isRemapping) return;
+        const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
+        if (!matchedBtn) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (matchedBtn === 'FastForward') {
+          if (this.fastForwardMode === 'hold') {
+            this.setFastForward(1);
+          }
+          return;
+        }
+
+        if (this._activePressedButtons.has(matchedBtn)) {
+          this._activePressedButtons.delete(matchedBtn);
+          this.releaseGbaButton(matchedBtn);
+        }
+      },
+      true
+    );
+
+    window.addEventListener('blur', () => {
+      for (const btn of Array.from(this._activePressedButtons)) {
+        this.releaseGbaButton(btn);
+      }
+      this._activePressedButtons.clear();
+      if (this.fastForwardMode === 'hold' && this.fastForwardSpeed > 1) {
+        this.setFastForward(1);
+      }
+    });
+  }
+
+  pressGbaButton(gbaBtn) {
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.buttonPress === 'function') {
+          this.module.buttonPress(gbaBtn);
+        }
+      } catch {}
+    }
+  }
+
+  releaseGbaButton(gbaBtn) {
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.buttonUnpress === 'function') {
+          this.module.buttonUnpress(gbaBtn);
+        }
+      } catch {}
+    }
+  }
+
+  /**
+   * Ativa/Ajusta a velocidade de Fast Forward (1x = normal, 2x, 3x, 4x).
+   * Usa `setFastForwardMultiplier` nativo do @thenick775/mgba-wasm quando disponível,
+   * e combina aceleração inteligente do MainLoop como garantia em todas as builds.
+   */
+  setFastForward(multiplier = 1) {
+    const speed = Math.max(1, Math.min(4, Number(multiplier) || 1));
+    if (speed > 1) {
+      this.preferredFastForwardSpeed = speed;
+    }
+    this.fastForwardSpeed = speed;
+
+    // Limpa acelerador auxiliar anterior
+    if (this._ffInterval) {
+      clearInterval(this._ffInterval);
+      this._ffInterval = null;
+    }
+
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.setFastForwardMultiplier === 'function') {
+          this.module.setFastForwardMultiplier(speed);
+        } else if (typeof this.module._setFastForwardMultiplier === 'function') {
+          this.module._setFastForwardMultiplier(speed);
+        }
+      } catch (err) {
+        console.warn('[mGBA Bridge] setFastForwardMultiplier falhou:', err);
+      }
+
+      // Fallback universal: executa passos extras do MainLoop do Emscripten quando speed > 1
+      // e setFastForwardMultiplier nativo não está presente
+      const hasNativeFF =
+        typeof this.module.setFastForwardMultiplier === 'function' ||
+        typeof this.module._setFastForwardMultiplier === 'function';
+
+      if (!hasNativeFF && speed > 1) {
+        const extraTicks = speed - 1;
+        this._ffInterval = setInterval(() => {
+          if (this.mode !== 'WASM' || !this.module || this.fastForwardSpeed <= 1) return;
+          try {
+            const runner = this.module.Browser?.mainLoop?.func;
+            if (typeof runner === 'function') {
+              for (let i = 0; i < extraTicks; i++) {
+                runner();
+              }
+            }
+          } catch {}
+        }, 16);
+      }
+    } else if (this.mode === 'SANDBOX') {
+      this.renderSandboxScreen(
+        speed > 1 ? `Fast Forward ATIVO (${speed}x) — Monitor de RAM & Soul Link` : 'Monitor de RAM & Soul Link Ativo'
+      );
+    }
+
+    this.onFastForwardChange(this.fastForwardSpeed);
+    return this.fastForwardSpeed;
+  }
+
+  toggleFastForward() {
+    if (this.fastForwardSpeed > 1) {
+      return this.setFastForward(1);
+    }
+    return this.setFastForward(this.preferredFastForwardSpeed || 3);
+  }
+
+  cycleFastForward() {
+    const order = [1, 2, 3, 4];
+    const idx = order.indexOf(this.fastForwardSpeed);
+    const next = order[(idx + 1) % order.length];
+    return this.setFastForward(next);
+  }
+
   getCleanCanvas() {
     const current = document.getElementById('gba-screen') || this.canvas;
     if (!current || !current.parentNode) return this.canvas;
@@ -42,6 +328,10 @@ export class MgbaBridge {
   }
 
   stopMainLoopSafely() {
+    if (this._ffInterval) {
+      clearInterval(this._ffInterval);
+      this._ffInterval = null;
+    }
     try {
       this.module?.pauseGame?.();
     } catch {}
@@ -88,11 +378,9 @@ export class MgbaBridge {
 
     if (typeof mGBAFactory === 'function') {
       try {
-        // Para loop anterior se já havia uma instância rodando
         this.stopMainLoopSafely();
         this.module = null;
 
-        // Cria canvas limpo para o WebGL/SDL2
         const cleanCanvas = this.getCleanCanvas();
 
         this.module = await mGBAFactory({
@@ -100,7 +388,6 @@ export class MgbaBridge {
           locateFile: (path) => `/vendor/mgba/${path}`
         });
 
-        // Obrigatório nas builds @thenick775/mgba-wasm antes de escrever arquivos ou chamar loadGame
         if (typeof this.module.FSInit === 'function') {
           await this.module.FSInit();
         }
@@ -112,9 +399,7 @@ export class MgbaBridge {
             } else {
               this.module.FS.mkdir(dir);
             }
-          } catch {
-            // Diretório já existe
-          }
+          } catch {}
         }
 
         const extMatch = file.name.match(/\.(gba|gbc|gb)$/i);
@@ -144,6 +429,12 @@ export class MgbaBridge {
         this.romLoaded = true;
         this.hideSandboxOverlay();
         this.canvas.focus();
+
+        // Reaplica velocidade de Fast Forward se estava ativa
+        if (this.fastForwardSpeed > 1) {
+          this.setFastForward(this.fastForwardSpeed);
+        }
+
         return { mode: 'WASM', romName: this.romName, romHash: this.romHash };
       } catch (err) {
         console.warn('[mGBA Bridge] Falha ao iniciar core WASM, usando fallback Sandbox:', err);
@@ -180,9 +471,7 @@ export class MgbaBridge {
       for (const dir of ['/data', '/data/games', '/data/saves', '/roms']) {
         try {
           this.module.FS.mkdir(dir);
-        } catch {
-          // Já existe
-        }
+        } catch {}
       }
 
       this.module.FS.writeFile('/data/saves/active_rom.sav', bytes);
@@ -218,9 +507,7 @@ export class MgbaBridge {
               URL.revokeObjectURL(url);
               return true;
             }
-          } catch {
-            // Tenta próximo caminho
-          }
+          } catch {}
         }
       } catch (err) {
         console.warn('[mGBA Bridge] Erro ao exportar .sav:', err);
@@ -229,24 +516,11 @@ export class MgbaBridge {
     return false;
   }
 
-  sendButtonInput(keyCode, keyName) {
+  sendButtonInput(gbaBtn) {
     this.canvas.focus();
+    if (!gbaBtn) return;
 
-    const gbaButtonMap = {
-      KeyZ: 'A',
-      KeyX: 'B',
-      KeyA: 'L',
-      KeyS: 'R',
-      Enter: 'Start',
-      Backspace: 'Select',
-      ArrowUp: 'Up',
-      ArrowDown: 'Down',
-      ArrowLeft: 'Left',
-      ArrowRight: 'Right'
-    };
-
-    const gbaBtn = gbaButtonMap[keyCode];
-    if (this.mode === 'WASM' && gbaBtn && typeof this.module?.buttonPress === 'function') {
+    if (this.mode === 'WASM' && typeof this.module?.buttonPress === 'function') {
       this.module.buttonPress(gbaBtn);
       setTimeout(() => {
         this.module?.buttonUnpress?.(gbaBtn);
@@ -254,14 +528,13 @@ export class MgbaBridge {
       return;
     }
 
-    const down = new KeyboardEvent('keydown', { key: keyName, code: keyCode, bubbles: true });
-    const up = new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true });
-    this.canvas.dispatchEvent(down);
-    window.dispatchEvent(down);
-    setTimeout(() => {
-      this.canvas.dispatchEvent(up);
-      window.dispatchEvent(up);
-    }, 90);
+    const mapped = this.keymap[gbaBtn];
+    if (mapped) {
+      const down = new KeyboardEvent('keydown', { code: mapped.code, bubbles: true });
+      const up = new KeyboardEvent('keyup', { code: mapped.code, bubbles: true });
+      this.canvas.dispatchEvent(down);
+      setTimeout(() => this.canvas.dispatchEvent(up), 90);
+    }
   }
 
   getHeapU8() {
@@ -273,10 +546,6 @@ export class MgbaBridge {
     return null;
   }
 
-  /**
-   * Localiza dinamicamente EWRAM (0x02000000) e IWRAM (0x03000000) no HEAPU8
-   * usando assinatura estrutural da 3ª geração independente de idioma.
-   */
   scanHeapRegions() {
     const now = Date.now();
     if (now - this.lastScanAt < 1800) return;
@@ -285,7 +554,6 @@ export class MgbaBridge {
     const heap = this.getHeapU8();
     if (!heap) return;
 
-    // 1) Localiza EWRAM (256 KB) pela assinatura do Slot 0 de gPlayerParty + gPlayerPartyCount
     if (this.cachedEwramBase === null) {
       const layouts = [
         { countOff: 0x0244E9, partyOff: 0x0244EC }, // Pokémon Emerald
@@ -314,7 +582,6 @@ export class MgbaBridge {
       }
     }
 
-    // 2) Localiza IWRAM (32 KB) pela assinatura do ponteiro gSaveBlock2Ptr (0x03005D90 / 0x0300500C)
     if (this.cachedIwramBase === null) {
       const sb2PtrOffsets = [0x005D90, 0x00500C];
       for (const ptrOff of sb2PtrOffsets) {
@@ -381,10 +648,6 @@ export class MgbaBridge {
     this.virtualRam.set(data, offset);
   }
 
-  /**
-   * Renderiza a tela do Modo Sandbox em uma <div> DOM separada,
-   * mantendo o <canvas id="gba-screen"> 100% livre para o WebGL do emulador.
-   */
   renderSandboxScreen(statusLine = 'Monitor de RAM & Soul Link Ativo') {
     const wrapper = this.canvas?.parentElement;
     if (!wrapper) return;
@@ -397,11 +660,13 @@ export class MgbaBridge {
       wrapper.appendChild(overlay);
     }
 
+    const ffTag = this.fastForwardSpeed > 1 ? ` • ⚡ ${this.fastForwardSpeed}x` : '';
+
     overlay.innerHTML = `
       <div class="sandbox-frame">
         <div class="sandbox-title">EMERALD SOUL LINK ENGINE</div>
         <div class="sandbox-rom">ROM: ${this._escapeHtml(this.romName || 'Nenhuma ROM')}</div>
-        <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}</div>
+        <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}${this._escapeHtml(ffTag)}</div>
         <div class="sandbox-status">${this._escapeHtml(statusLine)}</div>
         <div class="sandbox-hint">
           Use o painel "Simulador RAM" abaixo para testar capturas e mortes ao vivo.

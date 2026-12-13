@@ -1,5 +1,5 @@
 import { getRoutesForGame, getSpeciesName, SPECIES_NAMES } from './data/routes-gen3.js';
-import { MgbaBridge } from './emulator/mgba-bridge.js';
+import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
@@ -22,9 +22,13 @@ class SoulLinkApp {
     this.routeSearch = '';
     this.activeRightTab = 'teams';
     this.lastPartySignature = '';
+    this.listeningButtonId = null;
 
     this.canvas = document.getElementById('gba-screen');
-    this.bridge = new MgbaBridge(this.canvas);
+    this.bridge = new MgbaBridge(this.canvas, {
+      onFastForwardChange: (speed) => this.updateFastForwardUi(speed),
+      onKeymapChange: () => this.updateKeysHintDisplay()
+    });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
     this.socket = new SoulLinkSocketClient({
@@ -36,6 +40,8 @@ class SoulLinkApp {
     });
 
     this.bindUiEvents();
+    this.updateKeysHintDisplay();
+    this.updateFastForwardUi(1);
     this.populateSandboxSelectors('emerald');
     this.checkServerHealth();
     this.socket.connect();
@@ -81,6 +87,94 @@ class SoulLinkApp {
     document.getElementById('close-lobby-btn').addEventListener('click', () => {
       if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
     });
+
+    // Fast Forward Toolbar Controls
+    const ffToggleBtn = document.getElementById('ff-toggle-btn');
+    const ffSpeedSelect = document.getElementById('ff-speed-select');
+
+    ffToggleBtn.addEventListener('click', () => {
+      if (this.bridge.fastForwardSpeed > 1) {
+        this.bridge.setFastForward(1);
+      } else {
+        const chosen = Number(ffSpeedSelect.value) || 3;
+        this.bridge.setFastForward(chosen);
+      }
+      this.bridge.canvas?.focus();
+    });
+
+    ffSpeedSelect.addEventListener('change', () => {
+      const chosen = Number(ffSpeedSelect.value) || 3;
+      this.bridge.preferredFastForwardSpeed = chosen;
+      if (this.bridge.fastForwardSpeed > 1) {
+        this.bridge.setFastForward(chosen);
+      }
+      this.bridge.canvas?.focus();
+    });
+
+    // Modal de Configuração de Controles
+    const controlsModal = document.getElementById('controls-modal');
+    const ffBehaviorSelect = document.getElementById('ff-behavior-select');
+    ffBehaviorSelect.value = this.bridge.fastForwardMode;
+
+    document.getElementById('open-controls-btn').addEventListener('click', () => {
+      this.listeningButtonId = null;
+      this.bridge.isRemapping = false;
+      ffBehaviorSelect.value = this.bridge.fastForwardMode;
+      this.renderKeymapModal();
+      controlsModal.classList.remove('hidden');
+    });
+
+    const closeControlsModal = () => {
+      this.listeningButtonId = null;
+      this.bridge.isRemapping = false;
+      controlsModal.classList.add('hidden');
+      this.bridge.canvas?.focus();
+    };
+
+    document.getElementById('close-controls-btn').addEventListener('click', closeControlsModal);
+    document.getElementById('done-controls-btn').addEventListener('click', closeControlsModal);
+
+    ffBehaviorSelect.addEventListener('change', () => {
+      this.bridge.setFastForwardMode(ffBehaviorSelect.value);
+      this.showToast(
+        ffBehaviorSelect.value === 'hold'
+          ? 'Modo Segurar ativado: mantenha a tecla pressionada para acelerar.'
+          : 'Modo Alternar ativado: pressione uma vez para ligar/desligar o Fast Forward.',
+        'info'
+      );
+    });
+
+    document.getElementById('reset-controls-btn').addEventListener('click', () => {
+      this.listeningButtonId = null;
+      this.bridge.isRemapping = false;
+      this.bridge.resetKeymap();
+      this.renderKeymapModal();
+      this.showToast('Controles restaurados para o padrão!', 'info');
+    });
+
+    // Listener de captura de nova tecla durante remapeamento
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!this.listeningButtonId) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        if (e.code === 'Escape') {
+          this.listeningButtonId = null;
+          this.bridge.isRemapping = false;
+          this.renderKeymapModal();
+          return;
+        }
+
+        const targetBtn = this.listeningButtonId;
+        this.bridge.setButtonMapping(targetBtn, e.code, e.key);
+        this.listeningButtonId = null;
+        this.bridge.isRemapping = false;
+        this.renderKeymapModal();
+      },
+      true
+    );
 
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
@@ -146,9 +240,9 @@ class SoulLinkApp {
       }
     });
 
-    document.querySelectorAll('[data-gba-key]').forEach((btn) => {
+    document.querySelectorAll('[data-gba-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.bridge.sendButtonInput(btn.dataset.gbaCode, btn.dataset.gbaKey);
+        this.bridge.sendButtonInput(btn.dataset.gbaBtn);
       });
     });
 
@@ -277,6 +371,81 @@ class SoulLinkApp {
     });
   }
 
+  updateFastForwardUi(speed) {
+    const btn = document.getElementById('ff-toggle-btn');
+    const hud = document.getElementById('ff-hud-badge');
+    const select = document.getElementById('ff-speed-select');
+
+    if (speed > 1 && select) {
+      select.value = String(speed);
+    }
+
+    if (btn) {
+      btn.textContent = speed > 1 ? `⚡ FF: ${speed}x` : '⚡ FF: 1x';
+      btn.classList.toggle('active', speed > 1);
+    }
+
+    if (hud) {
+      if (speed > 1) {
+        hud.textContent = `⚡ ${speed}x`;
+        hud.classList.remove('hidden');
+      } else {
+        hud.classList.add('hidden');
+      }
+    }
+  }
+
+  updateKeysHintDisplay() {
+    const hintEl = document.getElementById('keys-hint-display');
+    if (!hintEl) return;
+    const km = this.bridge.keymap;
+    hintEl.textContent =
+      `Teclas: ${km.Up.label}${km.Down.label}${km.Left.label}${km.Right.label} (D-Pad) • ` +
+      `${km.A.label} (A) • ${km.B.label} (B) • ${km.L.label} (L) • ${km.R.label} (R) • ` +
+      `${km.Start.label} (Start) • ${km.Select.label} (Select) • ${km.FastForward.label} (FF)`;
+  }
+
+  renderKeymapModal() {
+    const grid = document.getElementById('keymap-grid');
+    if (!grid) return;
+
+    // Detecta teclas duplicadas para alertar visualmente
+    const codeCounts = {};
+    for (const item of GBA_BUTTON_LIST) {
+      const c = this.bridge.keymap[item.id]?.code;
+      if (c) codeCounts[c] = (codeCounts[c] || 0) + 1;
+    }
+
+    grid.innerHTML = GBA_BUTTON_LIST.map((item) => {
+      const mapping = this.bridge.keymap[item.id];
+      const isListening = this.listeningButtonId === item.id;
+      const isConflict = !isListening && mapping?.code && codeCounts[mapping.code] > 1;
+      const btnText = isListening ? 'Pressione...' : (mapping?.label || '-');
+
+      return `
+        <div class="keymap-item">
+          <span class="keymap-btn-name">${item.name}</span>
+          <button
+            type="button"
+            class="keymap-bind-btn ${isListening ? 'listening' : ''} ${isConflict ? 'conflict' : ''}"
+            data-remap-btn="${item.id}"
+            title="${isConflict ? 'Atenção: tecla duplicada em outro botão!' : 'Clique para alterar a tecla'}"
+          >
+            ${btnText}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    grid.querySelectorAll('[data-remap-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.listeningButtonId = btn.dataset.remapBtn;
+        this.bridge.isRemapping = true;
+        this.renderKeymapModal();
+      });
+    });
+  }
+
   populateSandboxSelectors(gameVersion) {
     const routeSelect = document.getElementById('sim-route');
     const routes = getRoutesForGame(gameVersion);
@@ -293,7 +462,7 @@ class SoulLinkApp {
   onRomReady(info) {
     document.getElementById('rom-overlay').classList.add('hidden');
     document.getElementById('rom-status-pill').textContent = `ROM: ${info.romName} (${info.mode})`;
-    this.canvas.focus();
+    this.bridge.canvas?.focus();
     this.socket.send({
       type: 'ROM_LOADED',
       romHash: info.romHash
