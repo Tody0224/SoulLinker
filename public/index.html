@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GBA Soul Link Online — Emulador WebAssembly & Monitor Multiplayer</title>
+  <title>Pokémon Emerald Soul Link — Emulador GBA Open-Source & Monitor Multiplayer</title>
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -12,10 +12,10 @@
       <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">☰ Rotas</button>
       <div class="brand">
         <span class="brand-dot"></span>
-        <strong>GBA Soul Link</strong>
+        <strong>Emerald Soul Link</strong>
       </div>
       <span id="header-room-title" class="pill">Sem Sala</span>
-      <span id="header-format-badge" class="pill pill-accent">2v2 / 2v2v2 / 3v3</span>
+      <span id="header-format-badge" class="pill pill-accent">EMERALD • 2v2 / 2v2v2 / 3v3</span>
       <span id="header-team-badge" class="pill">Time -</span>
     </div>
 
@@ -37,7 +37,7 @@
       </div>
 
       <div class="route-controls">
-        <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 1, Viridian)..." />
+        <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." />
         <div class="filter-pills">
           <button class="filter-btn active" data-route-filter="ALL">Todas</button>
           <button class="filter-btn" data-route-filter="AVAILABLE">Disponíveis</button>
@@ -56,11 +56,12 @@
 
         <div id="rom-overlay" class="rom-overlay">
           <div class="rom-card">
-            <h2>Carregar ROM de GBA (.gba)</h2>
-            <p>O emulador mGBA WebAssembly já está embutido neste servidor. Selecione seu arquivo <strong>.gba</strong> local para iniciar.</p>
+            <h2>Carregar ROM de Pokémon Emerald (.gba)</h2>
+            <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado neste servidor. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM.</p>
             <input id="rom-file-input" type="file" accept=".gba" hidden />
+            <input id="sav-file-input" type="file" accept=".sav" hidden />
             <div class="rom-actions">
-              <button id="select-rom-btn" class="btn-primary">Selecionar Arquivo .gba</button>
+              <button id="select-rom-btn" class="btn-primary">Selecionar ROM .gba</button>
               <button id="demo-rom-btn" class="btn-secondary">Modo Sandbox (Sem ROM)</button>
             </div>
           </div>
@@ -69,13 +70,16 @@
 
       <!-- Barra de Controles Rápidos do Emulador -->
       <div class="emu-toolbar">
-        <div class="keys-hint">Teclado: Setas (D-Pad) • Z (A) • X (B) • Enter (Start) • Backspace (Select)</div>
+        <div class="keys-hint">Teclado: Setas (D-Pad) • Z (A) • X (B) • A (L) • S (R) • Enter (Start) • Backspace (Select)</div>
         <div class="emu-toolbar-actions">
           <button class="btn-xs" data-gba-key="z" data-gba-code="KeyZ">A</button>
           <button class="btn-xs" data-gba-key="x" data-gba-code="KeyX">B</button>
+          <button class="btn-xs" data-gba-key="a" data-gba-code="KeyA">L</button>
+          <button class="btn-xs" data-gba-key="s" data-gba-code="KeyS">R</button>
           <button class="btn-xs" data-gba-key="Enter" data-gba-code="Enter">Start</button>
           <button class="btn-xs" data-gba-key="Backspace" data-gba-code="Backspace">Select</button>
-          <button id="export-sav-btn" class="btn-xs">Exportar .sav</button>
+          <button id="import-sav-btn" class="btn-xs" title="Carregar arquivo .sav existente">Importar .sav</button>
+          <button id="export-sav-btn" class="btn-xs" title="Baixar arquivo .sav atual">Exportar .sav</button>
         </div>
       </div>
 
@@ -121,7 +125,7 @@
         </label>
         <label>
           Código da Sala
-          <input id="input-room-id" type="text" required value="kanto-link" maxlength="32" />
+          <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
         </label>
         <label>
           Formato da Disputa (até 6 jogadores)
@@ -134,8 +138,8 @@
         <label>
           Jogo Base (Mapa de Rotas & Offsets)
           <select id="input-game-version">
+            <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
             <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-            <option value="emerald">Pokémon Emerald (Hoenn)</option>
           </select>
         </label>
         <label>

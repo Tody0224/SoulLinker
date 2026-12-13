@@ -6,7 +6,8 @@ const { WebSocketServer } = require('ws');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const MGBA_DIST_DIR = path.join(__dirname, 'node_modules', '@thenick775', 'mgba-wasm', 'dist');
+const MGBA_PKG_ROOT = path.join(__dirname, 'node_modules', '@thenick775', 'mgba-wasm');
+const MGBA_DIST_DIR = path.join(MGBA_PKG_ROOT, 'dist');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -20,7 +21,6 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-// Estrutura em memória das salas ativas
 const rooms = new Map();
 
 const FORMAT_CONFIG = {
@@ -40,7 +40,7 @@ const DEFAULT_RULES = {
 
 function createRoom(roomId, hostName, options = {}) {
   const format = FORMAT_CONFIG[options.format] ? options.format : '2v2';
-  const gameVersion = options.gameVersion === 'emerald' ? 'emerald' : 'firered';
+  const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
   const rules = { ...DEFAULT_RULES, ...(options.rules || {}) };
 
   const room = {
@@ -61,7 +61,7 @@ function createRoom(roomId, hostName, options = {}) {
   }
 
   rooms.set(roomId, room);
-  appendAudit(room, 'SYSTEM', `Sala "${roomId}" criada (${FORMAT_CONFIG[format].label}) por ${hostName}.`);
+  appendAudit(room, 'SYSTEM', `Sala "${roomId}" criada (${FORMAT_CONFIG[format].label} • ${gameVersion.toUpperCase()}) por ${hostName}.`);
   return room;
 }
 
@@ -104,7 +104,7 @@ function serializeRoom(room) {
     rules: room.rules,
     players: playersList,
     teamRoutes: room.teamRoutes,
-    auditLog: room.auditLog.slice(0, 50)
+    auditLog: room.auditLog.slice(0, 60)
   };
 }
 
@@ -137,9 +137,8 @@ function evaluateRouteLinkStatus(room, teamId, routeId) {
   }
 
   if (room.rules.permadeathSyncRelease && entries.some((e) => e.status === 'DEAD' || e.status === 'RELEASED')) {
-    const allReleased = entries
-      .filter((e) => e.status !== 'NONE')
-      .every((e) => e.status === 'RELEASED');
+    const relevant = entries.filter((e) => e.status !== 'NONE');
+    const allReleased = relevant.length > 0 && relevant.every((e) => e.status === 'RELEASED');
     routeRecord.linkStatus = allReleased ? 'RELEASED' : 'DEAD_PENDING_RELEASE';
     return;
   }
@@ -154,6 +153,33 @@ function evaluateRouteLinkStatus(room, teamId, routeId) {
   }
 }
 
+function teamHasSpecies(room, teamId, speciesId, excludeRouteId) {
+  const routes = room.teamRoutes[teamId] || {};
+  for (const [rId, rec] of Object.entries(routes)) {
+    if (Number(rId) === Number(excludeRouteId)) continue;
+    for (const member of Object.values(rec.members || {})) {
+      if (member.pokemon && member.pokemon.speciesId === speciesId) {
+        return rec.routeName || `Rota #${rId}`;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveMgbaAsset(relName) {
+  const candidates = [
+    path.join(PUBLIC_DIR, 'vendor', 'mgba', relName),
+    path.join(MGBA_DIST_DIR, relName),
+    path.join(MGBA_PKG_ROOT, relName)
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 const server = http.createServer((req, res) => {
   // Cabeçalhos obrigatórios para SharedArrayBuffer / mGBA WebAssembly pthreads
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -163,13 +189,11 @@ const server = http.createServer((req, res) => {
   const cleanUrl = req.url.split('?')[0];
 
   if (cleanUrl === '/api/health') {
-    const wasmReady =
-      fs.existsSync(path.join(PUBLIC_DIR, 'vendor', 'mgba', 'mgba.wasm')) ||
-      fs.existsSync(path.join(MGBA_DIST_DIR, 'mgba.wasm'));
-
+    const wasmReady = Boolean(resolveMgbaAsset('mgba.wasm'));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
+      defaultGame: 'emerald',
       wasmCoreAvailable: wasmReady,
       activeRooms: rooms.size,
       uptimeSec: Math.floor(process.uptime())
@@ -177,14 +201,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Serve os binários do mGBA WASM direto de public/vendor/mgba ou node_modules/@thenick775/mgba-wasm/dist
   if (cleanUrl.startsWith('/vendor/mgba/')) {
     const relName = path.basename(cleanUrl);
-    const vendorCandidate = path.join(PUBLIC_DIR, 'vendor', 'mgba', relName);
-    const nodeModCandidate = path.join(MGBA_DIST_DIR, relName);
-    const target = fs.existsSync(vendorCandidate) ? vendorCandidate : nodeModCandidate;
+    const target = resolveMgbaAsset(relName);
 
-    if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+    if (target) {
       const ext = path.extname(target).toLowerCase();
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
@@ -195,7 +216,7 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  let filePath = path.join(PUBLIC_DIR, cleanUrl === '/' ? 'index.html' : cleanUrl);
+  const filePath = path.join(PUBLIC_DIR, cleanUrl === '/' ? 'index.html' : cleanUrl);
 
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);
@@ -218,7 +239,23 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 
+// Heartbeat para evitar queda de conexão WebSocket no proxy do Render
+const heartbeatInterval = setInterval(() => {
+  wss.clients.forEach((client) => {
+    if (client.isAlive === false) return client.terminate();
+    client.isAlive = false;
+    client.ping();
+  });
+}, 30000);
+
+wss.on('close', () => clearInterval(heartbeatInterval));
+
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
   let boundRoomId = null;
   let boundPlayerId = null;
 
@@ -231,7 +268,7 @@ wss.on('connection', (ws) => {
     }
 
     if (data.type === 'JOIN_ROOM') {
-      const roomId = String(data.roomId || 'sala-principal').trim().toLowerCase().slice(0, 32);
+      const roomId = String(data.roomId || 'emerald-link').trim().toLowerCase().slice(0, 32);
       const playerName = String(data.playerName || 'Treinador').trim().slice(0, 20);
       const playerId = String(data.playerId || `p-${Math.random().toString(36).slice(2, 9)}`);
 
@@ -338,7 +375,7 @@ wss.on('connection', (ws) => {
     if (data.type === 'RAM_SYNC') {
       player.currentRouteId = data.currentRouteId ?? player.currentRouteId;
       if (Array.isArray(data.party)) {
-        player.party = data.party;
+        player.party = data.party.slice(0, 6);
       }
       broadcastRoom(room);
       return;
@@ -372,6 +409,17 @@ wss.on('connection', (ws) => {
       };
 
       if (status === 'CAPTURED' && pokemon) {
+        if (room.rules.dupesClause) {
+          const prevRoute = teamHasSpecies(room, teamId, pokemon.speciesId, routeId);
+          if (prevRoute) {
+            appendAudit(
+              room,
+              'VIOLATION',
+              `[Time ${teamId}] Dupes Clause: ${player.name} capturou ${pokemon.speciesName}, já registrado pelo time em ${prevRoute}.`
+            );
+          }
+        }
+
         const hasCustomNickname = pokemon.nickname && pokemon.nickname.toUpperCase() !== pokemon.speciesName?.toUpperCase();
         if (room.rules.syncNicknames) {
           if (!routeEntry.syncedNickname && hasCustomNickname) {
@@ -537,7 +585,7 @@ wss.on('connection', (ws) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`=========================================================`);
-  console.log(` GBA Soul Link Online rodando em http://${HOST}:${PORT}`);
+  console.log(` Pokémon Emerald Soul Link Online em http://${HOST}:${PORT}`);
   console.log(` Core mGBA WebAssembly + WebSocket prontos para Render`);
   console.log(`=========================================================`);
 });

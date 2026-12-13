@@ -1,15 +1,6 @@
 import { decodeGbaString, encodeGbaString, getSpeciesName } from '../data/routes-gen3.js';
 
 export const GEN3_OFFSETS = {
-  firered: {
-    partyCount: 0x02024029,
-    partyBase: 0x02024284,        // 6 slots x 100 bytes
-    battleTypeFlags: 0x02022B4C,  // != 0 indica batalha ativa
-    saveBlock1Ptr: 0x03005008,
-    saveBlock2Ptr: 0x0300500C,
-    pokemonStoragePtr: 0x03005010,
-    optionsOffset: 0x13           // Bit 0: 0 = SHIFT, 1 = SET
-  },
   emerald: {
     partyCount: 0x020244E9,
     partyBase: 0x020244EC,        // 6 slots x 100 bytes
@@ -17,6 +8,15 @@ export const GEN3_OFFSETS = {
     saveBlock1Ptr: 0x03005D8C,
     saveBlock2Ptr: 0x03005D90,
     pokemonStoragePtr: 0x03005D94,
+    optionsOffset: 0x13           // Bit 0: 0 = SHIFT, 1 = SET
+  },
+  firered: {
+    partyCount: 0x02024029,
+    partyBase: 0x02024284,        // 6 slots x 100 bytes
+    battleTypeFlags: 0x02022B4C,  // != 0 indica batalha ativa
+    saveBlock1Ptr: 0x03005008,
+    saveBlock2Ptr: 0x0300500C,
+    pokemonStoragePtr: 0x03005010,
     optionsOffset: 0x13           // Bit 0: 0 = SHIFT, 1 = SET
   }
 };
@@ -29,10 +29,10 @@ const SUBSTRUCTURE_ORDERS = [
 ];
 
 export class Gen3MemoryMonitor {
-  constructor(bridge, gameVersion = 'firered') {
+  constructor(bridge, gameVersion = 'emerald') {
     this.bridge = bridge;
     this.gameVersion = gameVersion;
-    this.offsets = GEN3_OFFSETS[gameVersion] || GEN3_OFFSETS.firered;
+    this.offsets = GEN3_OFFSETS[gameVersion] || GEN3_OFFSETS.emerald;
 
     this.knownPartyPids = new Map();
     this.lastBattleState = false;
@@ -42,7 +42,7 @@ export class Gen3MemoryMonitor {
 
   setGameVersion(version) {
     this.gameVersion = version;
-    this.offsets = GEN3_OFFSETS[version] || GEN3_OFFSETS.firered;
+    this.offsets = GEN3_OFFSETS[version] || GEN3_OFFSETS.emerald;
   }
 
   readU32(addr) {
@@ -64,6 +64,12 @@ export class Gen3MemoryMonitor {
     const otId = view.getUint32(0x04, true);
     if (pid === 0 && otId === 0) return null;
 
+    const miscFlags = bytes[0x13];
+    const isBadEgg = (miscFlags & 0x01) !== 0;
+    const hasSpecies = (miscFlags & 0x02) !== 0;
+    if (isBadEgg || !hasSpecies) return null;
+
+    const storedChecksum = view.getUint16(0x1C, true);
     const nicknameBytes = bytes.slice(0x08, 0x12);
     const nickname = decodeGbaString(nicknameBytes);
 
@@ -76,12 +82,24 @@ export class Gen3MemoryMonitor {
       decView.setUint32(i, (encWord ^ key) >>> 0, true);
     }
 
+    // Validação matemática do checksum oficial da estrutura de 48 bytes da Gen 3
+    let computedChecksum = 0;
+    for (let i = 0; i < 48; i += 2) {
+      computedChecksum = (computedChecksum + decView.getUint16(i, true)) & 0xFFFF;
+    }
+    if (computedChecksum !== storedChecksum) return null;
+
     const order = SUBSTRUCTURE_ORDERS[pid % 24];
     const growthIndex = order.indexOf('G') * 12;
     const miscIndex = order.indexOf('M') * 12;
 
     const speciesId = decView.getUint16(growthIndex + 0x00, true);
-    if (speciesId === 0 || speciesId > 440) return null;
+    if (speciesId === 0 || speciesId > 411) return null;
+
+    // Ignora ovos ainda não chocados
+    const ivEggAbility = decView.getUint32(miscIndex + 0x04, true);
+    const isEgg = ((ivEggAbility >>> 30) & 0x01) === 1;
+    if (isEgg) return null;
 
     const metLocation = decrypted[miscIndex + 0x01];
 

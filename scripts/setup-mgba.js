@@ -1,24 +1,31 @@
 const fs = require('fs');
 const path = require('path');
 
-const srcDir = path.join(__dirname, '..', 'node_modules', '@thenick775', 'mgba-wasm', 'dist');
+const pkgRoot = path.join(__dirname, '..', 'node_modules', '@thenick775', 'mgba-wasm');
+const candidates = [path.join(pkgRoot, 'dist'), pkgRoot];
 const destDir = path.join(__dirname, '..', 'public', 'vendor', 'mgba');
 
 fs.mkdirSync(destDir, { recursive: true });
 
-if (!fs.existsSync(srcDir)) {
-  console.warn('[setup-mgba] Pacote @thenick775/mgba-wasm ainda não encontrado em node_modules.');
-  process.exit(0);
-}
-
-const entries = fs.readdirSync(srcDir);
 let copied = 0;
 
-for (const file of entries) {
-  if (file.endsWith('.js') || file.endsWith('.wasm') || file.endsWith('.worker.js')) {
-    fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
-    copied++;
+for (const srcDir of candidates) {
+  if (!fs.existsSync(srcDir)) continue;
+  const entries = fs.readdirSync(srcDir);
+  for (const file of entries) {
+    if (
+      file.startsWith('mgba') &&
+      (file.endsWith('.js') || file.endsWith('.mjs') || file.endsWith('.wasm') || file.endsWith('.worker.js'))
+    ) {
+      fs.copyFileSync(path.join(srcDir, file), path.join(destDir, file));
+      copied++;
+    }
   }
+  if (copied > 0) break;
 }
 
-console.log(`[setup-mgba] ${copied} arquivo(s) do core mGBA WebAssembly preparados em public/vendor/mgba.`);
+if (copied === 0) {
+  console.warn('[setup-mgba] Aviso: artefatos mgba.js / mgba.wasm não encontrados em node_modules/@thenick775/mgba-wasm.');
+} else {
+  console.log(`[setup-mgba] ${copied} arquivo(s) do core mGBA WebAssembly preparados em public/vendor/mgba.`);
+}

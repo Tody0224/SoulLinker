@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: gba-soul-link-online
+    name: pokemon-emerald-soullink-web
     runtime: node
     plan: free
     buildCommand: npm install
@@ -10,3 +10,5 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 22.14.0

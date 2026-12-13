@@ -1,7 +1,7 @@
 {
-  "name": "gba-soul-link-online",
-  "version": "2.0.0",
-  "description": "Web Server Full-Stack com Emulador GBA (mGBA WebAssembly) integrado e Monitor Multiplayer de Nuzlocke Soul Link pronto para deploy no Render.",
+  "name": "pokemon-emerald-soullink-web",
+  "version": "2.1.0",
+  "description": "Web Server Full-Stack com Emulador GBA Open-Source (mGBA WebAssembly) integrado e Monitor Multiplayer de Nuzlocke Soul Link para Pokémon Emerald.",
   "main": "server.js",
   "scripts": {
     "postinstall": "node scripts/setup-mgba.js",
@@ -9,10 +9,10 @@
     "dev": "node --watch server.js"
   },
   "dependencies": {
-    "@thenick775/mgba-wasm": "^0.10.3",
+    "@thenick775/mgba-wasm": "*",
     "ws": "^8.18.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=18.0.0 <25.0.0"
   }
 }

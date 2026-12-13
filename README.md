@@ -1,22 +1,20 @@
-# GBA Soul Link Online — Web Server + Emulador mGBA Integrado (Pronto para Render)
+# Pokémon Emerald Soul Link Online — Emulador mGBA Open-Source + Monitor Multiplayer
 
-Servidor web full-stack (`Node.js` + `WebSocket`) que hospeda o **emulador mGBA WebAssembly** diretamente na aplicação e sincroniza em tempo real o **Monitor de Nuzlocke Soul Link** para até **6 jogadores** (`2v2`, `2v2v2` ou `3v3`).
+Servidor web full-stack (`Node.js` + `WebSocket`) que hospeda o emulador open-source **mGBA (WebAssembly)** diretamente no navegador e sincroniza em tempo real o **Monitor de Nuzlocke Soul Link** para **Pokémon Emerald** (e suporte opcional a FireRed/LeafGreen) para até **6 jogadores** (`2v2`, `2v2v2` ou `3v3`).
 
-## Arquitetura do Web Server
+## Destaques Técnicos
 
-- **Emulador embutido no servidor (`@thenick775/mgba-wasm`):** Durante o `npm install`, o script `scripts/setup-mgba.js` prepara automaticamente o `mgba.js` e `mgba.wasm`, e o `server.js` os entrega na rota `/vendor/mgba/` com os cabeçalhos obrigatórios `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Embedder-Policy: require-corp`.
-- **Upload local da ROM (`.gba`):** O jogador seleciona sua própria ROM `.gba` no navegador; o arquivo roda localmente no canvas WebAssembly e envia apenas o hash **SHA-1** e os eventos lidos da RAM para a sala WebSocket.
-- **Regras Ativáveis e Desativáveis:** Modo `SET` forçado na RAM, proibição de itens em batalha, morte sincronizada com *Release* obrigatório, apelidos obrigatórios sincronizados entre o Soul Link, 1º encontro por rota e *Dupes Clause*.
+- **Emulador mGBA Open-Source Integrado (`@thenick775/mgba-wasm`):** Durante o `npm install`, o script `scripts/setup-mgba.js` prepara automaticamente os artefatos `mgba.js` e `mgba.wasm`, e o `server.js` os serve em `/vendor/mgba/` com os headers obrigatórios `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Embedder-Policy: require-corp` para `SharedArrayBuffer`.
+- **Leitura e Escrita Direta na RAM do GBA:** Valida checksum da estrutura de 80/100 bytes da 3ª geração, detecta capturas por rota oficial de Hoenn, força o modo `SET`, audita itens em batalha, injeta apelidos sincronizados na party e alerta mortes com *Release* obrigatório.
+- **Privacidade & Performance:** Sua ROM `.gba` roda 100% localmente no navegador; apenas o hash SHA-1 e os eventos da partida são sincronizados via WebSocket. Também permite exportar e importar arquivos de save (`.sav`).
 
-## Deploy no Render (Passo a Passo)
+## Deploy no Render
 
-1. Suba esta pasta para um repositório no **GitHub** ou **GitLab**.
-2. No painel do **Render** (`dashboard.render.com`), clique em **New + → Blueprint** (ou **Web Service**):
-   - **Runtime:** `Node`
+1. Suba os arquivos deste pacote para o repositório no GitHub (`Tody0224/pokemon-ultramoon-soullink-web`).
+2. No painel do **Render**, clique em **Manual Deploy → Deploy latest commit** (ou crie um **Web Service** usando `render.yaml`):
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
    - **Health Check Path:** `/api/health`
-3. O arquivo `render.yaml` já está incluído na raiz do projeto para configurar tudo automaticamente.
 
 ## Rodando Localmente
 
@@ -25,4 +23,4 @@ npm install
 npm start
 ```
 
-Abra `http://localhost:3000` no navegador.
+Acesse `http://localhost:3000` e carregue sua ROM `.gba` de Pokémon Emerald.

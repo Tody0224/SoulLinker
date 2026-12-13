@@ -1,6 +1,7 @@
 /**
- * Ponte direta com o core mGBA WebAssembly servido pelo próprio Web Server (/vendor/mgba/mgba.js).
- * Localiza automaticamente o bloco de EWRAM/IWRAM dentro do HEAPU8 do Emscripten para leitura/escrita em tempo real.
+ * Ponte direta com o core open-source mGBA WebAssembly (/vendor/mgba/mgba.js).
+ * Mapeia EWRAM (0x02000000) e IWRAM (0x03000000) dentro do HEAPU8 do Emscripten
+ * para leitura/escrita em tempo real sem depender do idioma da ROM.
  */
 export class MgbaBridge {
   constructor(canvasElement) {
@@ -14,6 +15,8 @@ export class MgbaBridge {
     this.virtualRam = new Uint8Array(0x04000000);
     this.sandboxParty = [];
     this.cachedEwramBase = null;
+    this.cachedIwramBase = null;
+    this.lastScanAt = 0;
   }
 
   async computeSha1(arrayBuffer) {
@@ -45,6 +48,7 @@ export class MgbaBridge {
     this.romName = file.name;
     this.romHash = await this.computeSha1(buffer);
     this.cachedEwramBase = null;
+    this.cachedIwramBase = null;
 
     const mGBAFactory = await this.ensureMgbaFactory();
 
@@ -55,10 +59,12 @@ export class MgbaBridge {
           locateFile: (path) => `/vendor/mgba/${path}`
         });
 
-        try {
-          this.module.FS.mkdir('/roms');
-        } catch {
-          // Diretório já existe
+        for (const dir of ['/roms', '/data', '/data/saves']) {
+          try {
+            this.module.FS.mkdir(dir);
+          } catch {
+            // Diretório já existe
+          }
         }
 
         const romPath = `/roms/${file.name}`;
@@ -83,9 +89,9 @@ export class MgbaBridge {
     return { mode: 'SANDBOX', romName: this.romName, romHash: this.romHash };
   }
 
-  activateSandboxDemo(romLabel = 'Pokemon_FireRed_PTBR.gba') {
+  activateSandboxDemo(romLabel = 'Pokemon_Emerald.gba') {
     this.romName = romLabel;
-    this.romHash = 'demo-sha1-9f84c2a1b7e0';
+    this.romHash = 'demo-emerald-sha1-9f84c2a1b7e0';
     this.mode = 'SANDBOX';
     this.romLoaded = true;
     this.renderSandboxScreen();
@@ -94,6 +100,37 @@ export class MgbaBridge {
 
   isReady() {
     return this.romLoaded;
+  }
+
+  async importSaveFile(file) {
+    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return false;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const savName = this.romName
+        ? this.romName.replace(/\.gba$/i, '.sav')
+        : file.name;
+
+      for (const dir of ['/data', '/data/saves', '/roms']) {
+        try {
+          this.module.FS.mkdir(dir);
+        } catch {
+          // Já existe
+        }
+      }
+
+      this.module.FS.writeFile(`/data/saves/${savName}`, bytes);
+      this.module.FS.writeFile(`/roms/${savName}`, bytes);
+      if (this.romName) {
+        this.module.loadGame(`/roms/${this.romName}`);
+        this.cachedEwramBase = null;
+        this.cachedIwramBase = null;
+      }
+      return true;
+    } catch (err) {
+      console.warn('[mGBA Bridge] Erro ao importar .sav:', err);
+      return false;
+    }
   }
 
   exportSaveFile() {
@@ -126,6 +163,7 @@ export class MgbaBridge {
   }
 
   sendButtonInput(keyCode, keyName) {
+    this.canvas.focus();
     const down = new KeyboardEvent('keydown', { key: keyName, code: keyCode, bubbles: true });
     const up = new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true });
     this.canvas.dispatchEvent(down);
@@ -137,46 +175,84 @@ export class MgbaBridge {
   }
 
   /**
-   * Localiza a base da EWRAM (0x02000000) dentro de module.HEAPU8
-   * usando assinatura estrutural da 3ª geração (gPlayerParty) ou símbolos exportados.
+   * Localiza dinamicamente EWRAM (0x02000000) e IWRAM (0x03000000) no HEAPU8
+   * usando assinatura estrutural da 3ª geração independente de idioma.
    */
+  scanHeapRegions() {
+    const now = Date.now();
+    if (now - this.lastScanAt < 1800) return;
+    this.lastScanAt = now;
+
+    if (!this.module || !this.module.HEAPU8) return;
+    const heap = this.module.HEAPU8;
+
+    // 1) Localiza EWRAM (256 KB) pela assinatura do Slot 0 de gPlayerParty + gPlayerPartyCount
+    if (this.cachedEwramBase === null) {
+      const layouts = [
+        { countOff: 0x0244E9, partyOff: 0x0244EC }, // Pokémon Emerald
+        { countOff: 0x024029, partyOff: 0x024284 }  // FireRed / LeafGreen
+      ];
+
+      for (const { countOff, partyOff } of layouts) {
+        for (let base = 0; base < heap.length - 0x40000; base += 16) {
+          const count = heap[base + countOff];
+          if (count < 1 || count > 6) continue;
+
+          const slotAddr = base + partyOff;
+          const miscFlags = heap[slotAddr + 0x13];
+          // Bit 1 (hasSpecies) deve estar ativo em qualquer Pokémon válido
+          if ((miscFlags & 0x02) === 0) continue;
+
+          const level = heap[slotAddr + 0x54];
+          const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
+          const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
+
+          if (level >= 1 && level <= 100 && maxHp >= 10 && maxHp <= 999 && hp <= maxHp) {
+            this.cachedEwramBase = base;
+            break;
+          }
+        }
+        if (this.cachedEwramBase !== null) break;
+      }
+    }
+
+    // 2) Localiza IWRAM (32 KB) pela assinatura do ponteiro gSaveBlock2Ptr (0x03005D90 / 0x0300500C)
+    if (this.cachedIwramBase === null) {
+      const sb2PtrOffsets = [0x005D90, 0x00500C];
+      for (const ptrOff of sb2PtrOffsets) {
+        for (let base = 0; base < heap.length - 0x8000; base += 16) {
+          const addr = base + ptrOff;
+          const ptrVal = (heap[addr] | (heap[addr + 1] << 8) | (heap[addr + 2] << 16) | (heap[addr + 3] << 24)) >>> 0;
+          // gSaveBlock2Ptr sempre aponta para a EWRAM (0x02020000..0x0203F000) alinhado em 4 bytes
+          if (ptrVal >= 0x02020000 && ptrVal <= 0x0203F000 && (ptrVal & 0x3) === 0) {
+            this.cachedIwramBase = base;
+            break;
+          }
+        }
+        if (this.cachedIwramBase !== null) break;
+      }
+    }
+  }
+
   resolveWasmPointer(gbaAddress) {
     if (!this.module || !this.module.HEAPU8) return 0;
     const region = (gbaAddress >>> 24) & 0xFF;
     const offset = gbaAddress & 0x00FFFFFF;
 
-    if (region === 0x02 && typeof this.module._getEwramPtr === 'function') {
-      return this.module._getEwramPtr() + offset;
-    }
-    if (region === 0x03 && typeof this.module._getIwramPtr === 'function') {
-      return this.module._getIwramPtr() + offset;
-    }
-
-    // Descoberta dinâmica da EWRAM no HEAPU8 pela assinatura do Slot 0 da Party Gen 3
     if (region === 0x02) {
-      if (this.cachedEwramBase !== null) {
-        return this.cachedEwramBase + offset;
+      if (typeof this.module._getEwramPtr === 'function') {
+        return this.module._getEwramPtr() + offset;
       }
+      if (this.cachedEwramBase === null) this.scanHeapRegions();
+      if (this.cachedEwramBase !== null) return this.cachedEwramBase + offset;
+    }
 
-      const heap = this.module.HEAPU8;
-      const partyOffsets = [0x024284, 0x0244EC]; // FireRed & Emerald
-
-      for (const partyOff of partyOffsets) {
-        for (let base = 0; base < heap.length - 0x40000; base += 4) {
-          const slotAddr = base + partyOff;
-          // Idioma (0x0202) no offset +0x12 e terminator 0xFF no apelido (+0x11)
-          const lang = heap[slotAddr + 0x12] | (heap[slotAddr + 0x13] << 8);
-          if (lang === 0x0202) {
-            const level = heap[slotAddr + 0x54];
-            const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
-            const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
-            if (level >= 1 && level <= 100 && maxHp >= 10 && maxHp <= 999 && hp <= maxHp) {
-              this.cachedEwramBase = base;
-              return base + offset;
-            }
-          }
-        }
+    if (region === 0x03) {
+      if (typeof this.module._getIwramPtr === 'function') {
+        return this.module._getIwramPtr() + offset;
       }
+      if (this.cachedIwramBase === null) this.scanHeapRegions();
+      if (this.cachedIwramBase !== null) return this.cachedIwramBase + offset;
     }
 
     return 0;
@@ -208,24 +284,24 @@ export class MgbaBridge {
   renderSandboxScreen(statusLine = 'Monitor de RAM & Soul Link Ativo') {
     if (!this.ctx) return;
     const { width, height } = this.canvas;
-    this.ctx.fillStyle = '#0f172a';
+    this.ctx.fillStyle = '#07110e';
     this.ctx.fillRect(0, 0, width, height);
 
-    this.ctx.strokeStyle = '#38bdf8';
+    this.ctx.strokeStyle = '#10b981';
     this.ctx.lineWidth = 2;
     this.ctx.strokeRect(6, 6, width - 12, height - 12);
 
-    this.ctx.fillStyle = '#38bdf8';
+    this.ctx.fillStyle = '#10b981';
     this.ctx.font = 'bold 11px monospace';
-    this.ctx.fillText('GBA SOUL LINK ENGINE', 16, 28);
+    this.ctx.fillText('EMERALD SOUL LINK ENGINE', 16, 28);
 
-    this.ctx.fillStyle = '#e2e8f0';
+    this.ctx.fillStyle = '#ecfdf5';
     this.ctx.font = '9px monospace';
     this.ctx.fillText(`ROM: ${this.romName.slice(0, 26)}`, 16, 48);
     this.ctx.fillStyle = '#4ade80';
     this.ctx.fillText(`MODO: ${this.mode}`, 16, 64);
 
-    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.fillStyle = '#94b8aa';
     this.ctx.fillText(statusLine.slice(0, 32), 16, 86);
 
     this.ctx.fillStyle = '#facc15';

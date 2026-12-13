@@ -5,13 +5,13 @@
 }
 
 :root {
-  --bg-app: #0b0f19;
-  --bg-panel: #111827;
-  --bg-card: #1e293b;
-  --border: #283548;
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --accent: #38bdf8;
+  --bg-app: #07110e;
+  --bg-panel: #0d1b16;
+  --bg-card: #142821;
+  --border: #1f3d33;
+  --text-main: #ecfdf5;
+  --text-muted: #94b8aa;
+  --accent: #10b981;
   --success: #22c55e;
   --warning: #f59e0b;
   --danger: #ef4444;
@@ -72,7 +72,7 @@ html, body {
 
 .pill-accent {
   color: var(--accent);
-  border-color: rgba(56, 189, 248, 0.35);
+  border-color: rgba(16, 185, 129, 0.4);
 }
 
 .badge {
@@ -157,7 +157,7 @@ input, select {
 
 .filter-btn.active {
   background: var(--accent);
-  color: #0b0f19;
+  color: #052e16;
   font-weight: 700;
   border-color: var(--accent);
 }
@@ -198,14 +198,14 @@ input, select {
   font-size: 10px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(15, 23, 42, 0.7);
+  background: rgba(7, 17, 14, 0.7);
 }
 
 .nick-pill {
   display: inline-block;
   margin-top: 4px;
   font-size: 10px;
-  background: rgba(56, 189, 248, 0.14);
+  background: rgba(16, 185, 129, 0.16);
   color: var(--accent);
   padding: 1px 6px;
   border-radius: 4px;
@@ -234,7 +234,7 @@ input, select {
 .screen-wrapper {
   position: relative;
   flex: 1;
-  background: #050811;
+  background: #040a08;
   border: 1px solid var(--border);
   border-radius: 8px;
   display: flex;
@@ -255,7 +255,7 @@ input, select {
 .rom-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(11, 15, 25, 0.92);
+  background: rgba(7, 17, 14, 0.92);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -267,7 +267,7 @@ input, select {
 }
 
 .rom-card {
-  max-width: 420px;
+  max-width: 440px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -303,6 +303,7 @@ input, select {
 .emu-toolbar-actions {
   display: flex;
   gap: 4px;
+  flex-wrap: wrap;
 }
 
 .sandbox-drawer {
@@ -355,7 +356,7 @@ input, select {
   padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .team-box-header {
@@ -364,11 +365,39 @@ input, select {
   align-items: center;
 }
 
+.player-block {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(31, 61, 51, 0.6);
+}
+
 .player-row {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
-  padding: 2px 0;
+}
+
+.party-mini-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.party-chip {
+  font-size: 10px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--text-main);
+}
+
+.party-chip.fainted {
+  border-color: var(--danger);
+  color: #fca5a5;
+  text-decoration: line-through;
 }
 
 .release-warning {
@@ -387,6 +416,12 @@ input, select {
   border-radius: 4px;
   font-size: 11px;
   margin-top: 3px;
+}
+
+.sub-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .rule-toggle-card {
@@ -438,7 +473,7 @@ button {
   color: var(--text-main);
 }
 
-.btn-primary { background: var(--accent); color: #0b0f19; }
+.btn-primary { background: var(--accent); color: #052e16; }
 .btn-secondary { background: var(--bg-card); border-color: var(--border); color: var(--text-main); }
 .btn-success { background: var(--success); color: #052e16; }
 .btn-warning { background: var(--warning); color: #451a03; }
@@ -450,7 +485,7 @@ button {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 8, 17, 0.85);
+  background: rgba(4, 10, 8, 0.85);
   display: flex;
   align-items: center;
   justify-content: center;

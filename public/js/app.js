@@ -21,10 +21,11 @@ class SoulLinkApp {
     this.routeFilter = 'ALL';
     this.routeSearch = '';
     this.activeRightTab = 'teams';
+    this.lastPartySignature = '';
 
     this.canvas = document.getElementById('gba-screen');
     this.bridge = new MgbaBridge(this.canvas);
-    this.monitor = new Gen3MemoryMonitor(this.bridge, 'firered');
+    this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
     this.socket = new SoulLinkSocketClient({
       onConnectionChange: (ok) => this.updateConnBadge(ok),
@@ -35,7 +36,7 @@ class SoulLinkApp {
     });
 
     this.bindUiEvents();
-    this.populateSandboxSelectors('firered');
+    this.populateSandboxSelectors('emerald');
     this.checkServerHealth();
     this.socket.connect();
 
@@ -70,6 +71,11 @@ class SoulLinkApp {
     });
 
     document.getElementById('open-lobby-btn').addEventListener('click', () => {
+      if (this.room) {
+        document.getElementById('input-room-id').value = this.room.id;
+        document.getElementById('input-format').value = this.room.format;
+        document.getElementById('input-game-version').value = this.room.gameVersion;
+      }
       document.getElementById('lobby-modal').classList.remove('hidden');
     });
     document.getElementById('close-lobby-btn').addEventListener('click', () => {
@@ -88,7 +94,7 @@ class SoulLinkApp {
         type: 'JOIN_ROOM',
         playerId: this.playerId,
         playerName: document.getElementById('input-player-name').value || 'Treinador',
-        roomId: document.getElementById('input-room-id').value || 'kanto-link',
+        roomId: document.getElementById('input-room-id').value || 'emerald-link',
         format: document.getElementById('input-format').value,
         gameVersion: document.getElementById('input-game-version').value,
         team: document.getElementById('input-team').value,
@@ -107,9 +113,26 @@ class SoulLinkApp {
       this.onRomReady(info);
     });
 
+    const savInput = document.getElementById('sav-file-input');
+    document.getElementById('import-sav-btn').addEventListener('click', () => {
+      if (this.bridge.mode !== 'WASM') {
+        return this.showToast('Carregue primeiro uma ROM .gba no emulador para importar o .sav.', 'warning');
+      }
+      savInput.click();
+    });
+    savInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const ok = await this.bridge.importSaveFile(file);
+      this.showToast(
+        ok ? 'Arquivo .sav carregado e emulador reiniciado!' : 'Não foi possível importar o arquivo .sav.',
+        ok ? 'info' : 'danger'
+      );
+    });
+
     document.getElementById('demo-rom-btn').addEventListener('click', () => {
       const info = this.bridge.activateSandboxDemo(
-        this.room?.gameVersion === 'emerald' ? 'Pokemon_Emerald_PTBR.gba' : 'Pokemon_FireRed_PTBR.gba'
+        this.room?.gameVersion === 'firered' ? 'Pokemon_FireRed.gba' : 'Pokemon_Emerald.gba'
       );
       this.onRomReady(info);
     });
@@ -173,6 +196,7 @@ class SoulLinkApp {
 
       this.bridge.sandboxParty.push(pokemon);
       this.bridge.renderSandboxScreen(`Capturado: ${pokemon.nickname} (${routeObj?.name})`);
+      this.syncPartyIfChanged(this.bridge.sandboxParty);
 
       this.socket.send({
         type: 'ROUTE_ENCOUNTER',
@@ -209,6 +233,10 @@ class SoulLinkApp {
         return this.showToast('Você não tem Pokémon capturado nessa rota para simular morte.', 'warning');
       }
 
+      const sbMon = this.bridge.sandboxParty.find((p) => p.pid === myMon.pid);
+      if (sbMon) sbMon.hp = 0;
+      this.syncPartyIfChanged(this.bridge.sandboxParty);
+
       this.socket.send({
         type: 'POKEMON_FAINTED',
         routeId,
@@ -227,6 +255,8 @@ class SoulLinkApp {
 
       if (!myMon) return;
       this.bridge.sandboxParty = this.bridge.sandboxParty.filter((p) => p.pid !== myMon.pid);
+      this.syncPartyIfChanged(this.bridge.sandboxParty);
+
       this.socket.send({
         type: 'POKEMON_RELEASED',
         routeId,
@@ -256,7 +286,7 @@ class SoulLinkApp {
 
     const speciesSelect = document.getElementById('sim-species');
     speciesSelect.innerHTML = Object.entries(SPECIES_NAMES)
-      .map(([id, name]) => `<option value="${id}">${name}</option>`)
+      .map(([id, name]) => `<option value="${id}" ${Number(id) === 277 ? 'selected' : ''}>${name}</option>`)
       .join('');
   }
 
@@ -276,11 +306,30 @@ class SoulLinkApp {
     el.className = `badge ${ok ? 'badge-success' : 'badge-danger'}`;
   }
 
+  syncPartyIfChanged(party) {
+    const compact = party.map((m) => ({
+      pid: m.pid,
+      speciesName: m.speciesName,
+      nickname: m.nickname,
+      level: m.level,
+      hp: m.hp,
+      maxHp: m.maxHp
+    }));
+    const sig = JSON.stringify(compact);
+    if (sig !== this.lastPartySignature) {
+      this.lastPartySignature = sig;
+      this.socket.send({
+        type: 'RAM_SYNC',
+        party: compact
+      });
+    }
+  }
+
   pollRam() {
     if (!this.room || !this.bridge.isReady()) return;
     const routes = getRoutesForGame(this.room.gameVersion);
 
-    this.monitor.tick(this.room.rules, {
+    const state = this.monitor.tick(this.room.rules, {
       onViolation: (detail) => {
         this.socket.send({ type: 'RULE_VIOLATION', detail });
       },
@@ -320,6 +369,10 @@ class SoulLinkApp {
         });
       }
     });
+
+    if (state && this.bridge.mode === 'WASM') {
+      this.syncPartyIfChanged(state.party);
+    }
   }
 
   handleRoomState(room, evt) {
@@ -459,13 +512,25 @@ class SoulLinkApp {
                 ${
                   members.length
                     ? members
-                        .map(
-                          (m) => `
-                        <div class="player-row">
-                          <span>${m.connected ? '🟢' : '🔴'} ${m.name} ${m.isHost ? '👑' : ''}</span>
-                          <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
-                        </div>`
-                        )
+                        .map((m) => {
+                          const partyHtml = Array.isArray(m.party) && m.party.length
+                            ? `<div class="party-mini-list">${m.party
+                                .map(
+                                  (p) =>
+                                    `<span class="party-chip ${p.hp === 0 ? 'fainted' : ''}">${p.nickname || p.speciesName} Lv.${p.level} (${p.hp}/${p.maxHp})</span>`
+                                )
+                                .join('')}</div>`
+                            : '';
+
+                          return `
+                            <div class="player-block">
+                              <div class="player-row">
+                                <span>${m.connected ? '🟢' : '🔴'} ${m.name} ${m.isHost ? '👑' : ''}</span>
+                                <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
+                              </div>
+                              ${partyHtml}
+                            </div>`;
+                        })
                         .join('')
                     : '<div class="muted">Nenhuma dupla/trio neste time ainda.</div>'
                 }
