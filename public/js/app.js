@@ -107,6 +107,7 @@ class SoulLinkApp {
     });
 
     this.bindUiEvents();
+    this.updateAuthUi();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
     this.checkServerHealth();
@@ -136,10 +137,16 @@ class SoulLinkApp {
 
   bindUiEvents() {
     document.getElementById('toggle-left-btn').addEventListener('click', () => {
-      document.getElementById('workspace').classList.toggle('left-collapsed');
+      const ws = document.getElementById('workspace');
+      ws.classList.toggle('left-collapsed');
+      const collapsed = ws.classList.contains('left-collapsed');
+      document.getElementById('toggle-left-btn').textContent = collapsed ? 'Rotas ▶' : '◀ Rotas';
     });
     document.getElementById('toggle-right-btn').addEventListener('click', () => {
-      document.getElementById('workspace').classList.toggle('right-collapsed');
+      const ws = document.getElementById('workspace');
+      ws.classList.toggle('right-collapsed');
+      const collapsed = ws.classList.contains('right-collapsed');
+      document.getElementById('toggle-right-btn').textContent = collapsed ? '◀ Painel' : 'Painel ▶';
     });
 
     document.getElementById('open-lobby-btn').addEventListener('click', () => {

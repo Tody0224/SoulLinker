@@ -12,7 +12,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">Rotas</button>
+      <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">◀ Rotas</button>
       <div class="brand">
         <span class="brand-dot"></span>
         <strong>Nuzlocke SoulLink</strong>
@@ -26,7 +26,7 @@
       <span id="conn-status" class="badge badge-danger">Conectando...</span>
       <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
       <button id="open-lobby-btn" class="btn-primary">Sala</button>
-      <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel</button>
+      <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel ▶</button>
     </div>
   </header>
 
@@ -126,6 +126,24 @@
       <div class="modal-header">
         <h2>Criar ou Entrar em Sala Soul Link</h2>
         <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
+      </div>
+
+      <div id="auth-section" class="auth-section" style="background:var(--bg-card); padding:10px; border-radius:6px; margin-bottom:12px; border:1px solid var(--border);">
+        <div id="auth-logged-view" class="hidden" style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
+          <span>Logado como: <strong id="logged-username-text">Treinador</strong></span>
+          <button type="button" id="logout-btn" class="btn-xs">Sair</button>
+        </div>
+        <div id="auth-form-view" style="display:flex; flex-direction:column; gap:6px;">
+          <div style="font-weight:600; font-size:11px; color:var(--text-muted);">Conta de Treinador (Login / Registro)</div>
+          <div style="display:flex; gap:6px;">
+            <input id="auth-username" type="text" placeholder="Usuário" maxlength="20" style="flex:1;" />
+            <input id="auth-password" type="password" placeholder="Senha" maxlength="32" style="flex:1;" />
+          </div>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="login-btn" class="btn-xs btn-primary" style="flex:1;">Entrar</button>
+            <button type="button" id="register-btn" class="btn-xs btn-secondary" style="flex:1;">Criar Conta</button>
+          </div>
+        </div>
       </div>
 
       <div class="form-grid">

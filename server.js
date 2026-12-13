@@ -101,6 +101,23 @@ function applyIsolationHeaders(res) {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
+const USERS_FILE = path.join(__dirname, 'users_storage.json');
+
+function getUsers() {
+  try {
+    if (fs.existsSync(USERS_FILE)) {
+      return JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
+    }
+  } catch {}
+  return {};
+}
+
+function saveUsers(users) {
+  try {
+    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf-8');
+  } catch {}
+}
+
 const server = http.createServer((req, res) => {
   applyIsolationHeaders(res);
 
@@ -117,6 +134,72 @@ const server = http.createServer((req, res) => {
         timestamp: new Date().toISOString()
       })
     );
+    return;
+  }
+
+  if (pathname === '/api/auth/register' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const { username, password } = JSON.parse(body);
+        if (!username || !password) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Usuário e senha são obrigatórios.' }));
+          return;
+        }
+        const users = getUsers();
+        const cleanUser = String(username).trim().toLowerCase();
+        if (users[cleanUser]) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Usuário já existe.' }));
+          return;
+        }
+        const passwordHash = crypto.createHash('sha256').update(String(password)).digest('hex');
+        users[cleanUser] = {
+          id: `usr-${Date.now()}`,
+          username: String(username).trim(),
+          passwordHash,
+          createdAt: Date.now()
+        };
+        saveUsers(users);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, user: { id: users[cleanUser].id, username: users[cleanUser].username } }));
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Erro interno no cadastro.' }));
+      }
+    });
+    return;
+  }
+
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      try {
+        const { username, password } = JSON.parse(body);
+        const users = getUsers();
+        const cleanUser = String(username || '').trim().toLowerCase();
+        const u = users[cleanUser];
+        if (!u) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Usuário não encontrado.' }));
+          return;
+        }
+        const passwordHash = crypto.createHash('sha256').update(String(password)).digest('hex');
+        if (u.passwordHash !== passwordHash) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Senha incorreta.' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, user: { id: u.id, username: u.username } }));
+      } catch {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Erro interno no login.' }));
+      }
+    });
     return;
   }
 
