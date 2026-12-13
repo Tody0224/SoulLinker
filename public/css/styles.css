@@ -713,13 +713,14 @@ input[type="search"]:focus, input[type="text"]:focus, select:focus {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, 0.85);
   backdrop-filter: blur(5px);
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 100;
-  padding: 16px;
+  padding: 12px;
+  overflow-y: auto;
 }
 
 .modal-backdrop.hidden {
@@ -730,20 +731,22 @@ input[type="search"]:focus, input[type="text"]:focus, select:focus {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 24px;
+  padding: 18px 20px;
   width: 100%;
-  max-width: 500px;
+  max-width: 540px;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.8);
-  max-height: 90vh;
+  max-height: 94vh;
   display: flex;
   flex-direction: column;
+  margin: auto;
 }
 
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
 }
 
 div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of-type(1) > button#close-lobby-btn:nth-of-type(1) {
@@ -751,23 +754,37 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
 }
 
 .modal-header h2 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-main);
 }
 
+.modal-body {
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-bottom: 12px;
+  flex: 1;
+  min-height: 0;
+}
+
 .form-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-bottom: 16px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 520px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of-type(2) > label:nth-of-type(3) > input#input-room-password:nth-of-type(1) {
   background: var(--bg-app);
   border: 1px solid var(--border);
   color: var(--text-main);
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: 7px;
   font-size: 12px;
   outline: none;
@@ -776,7 +793,7 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
 .form-grid label {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   font-size: 11px;
   color: var(--text-muted);
   font-weight: 500;
@@ -785,8 +802,7 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
 .rules-fieldset {
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 16px;
+  padding: 8px 12px;
   background: var(--bg-app);
 }
 
@@ -797,19 +813,34 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
   padding: 0 6px;
 }
 
+.rules-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  margin-top: 2px;
+}
+
+@media (max-width: 520px) {
+  .rules-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .chk-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: 11px;
   color: var(--text-muted);
-  margin-top: 6px;
   cursor: pointer;
 }
 .chk-row span strong { color: var(--text-main); }
 
 .modal-footer {
   margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 /* Audit & Rules panel */
