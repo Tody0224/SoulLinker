@@ -177,8 +177,16 @@ GEN1_2_LIST.forEach((name, idx) => {
   SPECIES_NAMES[idx + 1] = name;
 });
 GEN3_INTERNAL_LIST.forEach((name, idx) => {
-  SPECIES_NAMES[277 + idx] = name;
+  SPECIES_NAMES[252 + idx] = name; // National Dex ID (252..386)
+  SPECIES_NAMES[277 + idx] = name; // GBA Internal Species ID (277..411)
 });
+
+export function getNationalDexId(speciesId) {
+  const id = Number(speciesId);
+  if (!id) return 0;
+  if (id >= 277 && id <= 411) return id - 25;
+  return id;
+}
 
 export function getRoutesForGame(gameVersion) {
   return gameVersion === 'firered' ? KANTO_ROUTES : HOENN_ROUTES;

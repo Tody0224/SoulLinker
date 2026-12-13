@@ -1,4 +1,4 @@
-import { decodeGbaString, encodeGbaString, getSpeciesName } from '../data/routes-gen3.js';
+import { decodeGbaString, encodeGbaString, getSpeciesName, getNationalDexId } from '../data/routes-gen3.js';
 
 export const GEN3_OFFSETS = {
   emerald: {
@@ -74,8 +74,7 @@ export class Gen3MemoryMonitor {
 
     const miscFlags = bytes[0x13];
     const isBadEgg = (miscFlags & 0x01) !== 0;
-    const hasSpecies = (miscFlags & 0x02) !== 0;
-    if (isBadEgg || !hasSpecies) return null;
+    if (isBadEgg) return null;
 
     const storedChecksum = view.getUint16(0x1C, true);
     const nicknameBytes = bytes.slice(0x08, 0x12);
@@ -101,8 +100,9 @@ export class Gen3MemoryMonitor {
     const growthIndex = order.indexOf('G') * 12;
     const miscIndex = order.indexOf('M') * 12;
 
-    const speciesId = decView.getUint16(growthIndex + 0x00, true);
-    if (speciesId === 0 || speciesId > 411) return null;
+    const rawSpeciesId = decView.getUint16(growthIndex + 0x00, true);
+    if (rawSpeciesId === 0 || rawSpeciesId > 411) return null;
+    const speciesId = getNationalDexId(rawSpeciesId);
 
     // Ignora ovos ainda não chocados
     const ivEggAbility = decView.getUint32(miscIndex + 0x04, true);
@@ -128,6 +128,7 @@ export class Gen3MemoryMonitor {
       otId,
       slotAddress,
       speciesId,
+      rawSpeciesId,
       speciesName: getSpeciesName(speciesId),
       nickname,
       routeId: metLocation,

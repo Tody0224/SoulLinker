@@ -1,4 +1,4 @@
-import { getRoutesForGame, getSpeciesName, SPECIES_NAMES } from './data/routes-gen3.js';
+import { getRoutesForGame, getSpeciesName, getNationalDexId, SPECIES_NAMES } from './data/routes-gen3.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
@@ -13,8 +13,9 @@ const RULE_LABELS = [
 ];
 
 function getPokeSpriteUrl(speciesId) {
-  if (!speciesId) return '';
-  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${speciesId}.png`;
+  const dexId = getNationalDexId(speciesId);
+  if (!dexId) return '';
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexId}.png`;
 }
 
 class SoulLinkApp {
@@ -515,11 +516,17 @@ class SoulLinkApp {
         this.socket.send({ type: 'RULE_VIOLATION', detail });
       },
       onNewCapture: (mon) => {
-        const routeObj = routes.find((r) => r.id === mon.routeId);
+        let targetRouteId = mon.routeId;
+        const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
+        if (this.room.gameVersion === 'emerald' && (mon.routeId === 16 || mon.routeId === 0) && starterSpecies.includes(mon.speciesId)) {
+          targetRouteId = 0;
+          mon.routeId = 0;
+        }
+        const routeObj = routes.find((r) => r.id === targetRouteId);
         this.socket.send({
           type: 'ROUTE_ENCOUNTER',
-          routeId: mon.routeId,
-          routeName: routeObj?.name || `Rota #${mon.routeId}`,
+          routeId: targetRouteId,
+          routeName: routeObj?.name || `Rota #${targetRouteId}`,
           status: 'CAPTURED',
           pokemon: mon
         });
@@ -551,8 +558,33 @@ class SoulLinkApp {
       }
     });
 
-    if (state && this.bridge.mode === 'WASM') {
+    if (state && Array.isArray(state.party)) {
       this.syncPartyIfChanged(state.party);
+
+      // Sincronização retroativa segura: caso o jogador já estivesse com o inicial antes de entrar na sala
+      const me = this.getMe();
+      if (me && state.party.length > 0) {
+        const teamRoutes = this.room.teamRoutes?.[me.team] || {};
+        for (const mon of state.party) {
+          let routeId = mon.routeId;
+          const starterSpecies = [252, 253, 254, 255, 256, 257, 258, 259, 260, 277, 278, 279, 280, 281, 282, 283, 284, 285];
+          if (this.room.gameVersion === 'emerald' && (routeId === 16 || routeId === 0) && starterSpecies.includes(mon.speciesId)) {
+            routeId = 0;
+            mon.routeId = 0;
+          }
+          const record = teamRoutes[routeId];
+          if (!record || !record.members?.[me.id]) {
+            const routeObj = routes.find((r) => r.id === routeId);
+            this.socket.send({
+              type: 'ROUTE_ENCOUNTER',
+              routeId,
+              routeName: routeObj?.name || `Rota #${routeId}`,
+              status: 'CAPTURED',
+              pokemon: { ...mon, routeId }
+            });
+          }
+        }
+      }
     }
   }
 

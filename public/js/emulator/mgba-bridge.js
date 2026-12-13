@@ -89,8 +89,7 @@ function isValidGen3PokemonAt(heap, slotAddr) {
 
   const miscFlags = heap[slotAddr + 0x13];
   const isBadEgg = (miscFlags & 0x01) !== 0;
-  const hasSpecies = (miscFlags & 0x02) !== 0;
-  if (isBadEgg || !hasSpecies) return false;
+  if (isBadEgg) return false;
 
   const storedChecksum = heap[slotAddr + 0x1c] | (heap[slotAddr + 0x1d] << 8);
   const key = (pid ^ otId) >>> 0;
@@ -646,20 +645,6 @@ export class MgbaBridge {
           // Validação rigorosa pelo checksum oficial da Gen 3 no slot 0
           if (!isValidGen3PokemonAt(heap, base + partyOff)) continue;
 
-          // Se houver 2+ Pokémon na equipe, valida o slot 1 também para eliminar 100% de falsos positivos
-          if (count >= 2 && !isValidGen3PokemonAt(heap, base + partyOff + 100)) continue;
-
-          // Garante que o slot após `count` esteja zerado (quando count < 6)
-          if (count < 6) {
-            const emptySlot = base + partyOff + count * 100;
-            const nextPid =
-              heap[emptySlot] |
-              (heap[emptySlot + 1] << 8) |
-              (heap[emptySlot + 2] << 16) |
-              (heap[emptySlot + 3] << 24);
-            if (nextPid !== 0) continue;
-          }
-
           this.cachedEwramBase = base;
           this.detectedLayout = layout;
           break;
@@ -676,7 +661,7 @@ export class MgbaBridge {
           const addr = base + ptrOff;
           const ptrVal =
             (heap[addr] | (heap[addr + 1] << 8) | (heap[addr + 2] << 16) | (heap[addr + 3] << 24)) >>> 0;
-          if (ptrVal >= 0x02020000 && ptrVal <= 0x0203F000 && (ptrVal & 0x3) === 0) {
+          if (ptrVal >= 0x02000000 && ptrVal <= 0x0203F000 && (ptrVal & 0x3) === 0) {
             this.cachedIwramBase = base;
             break;
           }
