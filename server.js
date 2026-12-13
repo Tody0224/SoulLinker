@@ -1,459 +1,543 @@
-const fs = require("fs");
-const path = require("path");
-const http = require("http");
-const express = require("express");
-const { Server } = require("socket.io");
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
 
-const PORT = process.env.PORT || 3000;
-const ROUTES_FILE = path.join(__dirname, "data", "routes_ultramoon.json");
-const STATE_FILE = path.join(__dirname, "data", "run_state.json");
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MGBA_DIST_DIR = path.join(__dirname, 'node_modules', '@thenick775', 'mgba-wasm', 'dist');
 
-const routesCatalog = JSON.parse(fs.readFileSync(ROUTES_FILE, "utf-8"));
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon'
+};
 
-const locationIdToRoute = new Map();
-const routeKeyToRoute = new Map();
-const speciesMeta = new Map();
+// Estrutura em memória das salas ativas
+const rooms = new Map();
 
-for (const route of routesCatalog.routes) {
-  routeKeyToRoute.set(route.key, route);
-  for (const locId of route.location_ids) {
-    locationIdToRoute.set(Number(locId), route);
+const FORMAT_CONFIG = {
+  '2v2': { maxPlayers: 4, teams: ['A', 'B'], perTeam: 2, label: '2v2 (2 Duplas)' },
+  '2v2v2': { maxPlayers: 6, teams: ['A', 'B', 'C'], perTeam: 2, label: '2v2v2 (3 Duplas)' },
+  '3v3': { maxPlayers: 6, teams: ['A', 'B'], perTeam: 3, label: '3v3 (2 Trios)' }
+};
+
+const DEFAULT_RULES = {
+  forceSetMode: true,          // Modo SET obrigatório
+  noItemsInBattle: true,       // Proibir itens em batalha (exceto Pokébolas)
+  permadeathSyncRelease: true, // Morreu = release seu e do seu Soul Link
+  syncNicknames: true,         // Apelidos obrigatórios e sincronizados
+  firstEncounterOnly: true,    // Apenas 1º encontro por rota
+  dupesClause: true            // Cláusula de espécies repetidas por time
+};
+
+function createRoom(roomId, hostName, options = {}) {
+  const format = FORMAT_CONFIG[options.format] ? options.format : '2v2';
+  const gameVersion = options.gameVersion === 'emerald' ? 'emerald' : 'firered';
+  const rules = { ...DEFAULT_RULES, ...(options.rules || {}) };
+
+  const room = {
+    id: roomId,
+    format,
+    formatMeta: FORMAT_CONFIG[format],
+    gameVersion,
+    romHash: null,
+    rules,
+    createdAt: Date.now(),
+    players: new Map(),
+    teamRoutes: {},
+    auditLog: []
+  };
+
+  for (const teamId of FORMAT_CONFIG[format].teams) {
+    room.teamRoutes[teamId] = {};
   }
-  for (const enc of route.encounters || []) {
-    if (!speciesMeta.has(enc.id)) {
-      speciesMeta.set(enc.id, { name: enc.name, types: enc.types });
-    }
-  }
+
+  rooms.set(roomId, room);
+  appendAudit(room, 'SYSTEM', `Sala "${roomId}" criada (${FORMAT_CONFIG[format].label}) por ${hostName}.`);
+  return room;
 }
 
-function loadState() {
-  if (fs.existsSync(STATE_FILE)) {
-    try {
-      return JSON.parse(fs.readFileSync(STATE_FILE, "utf-8"));
-    } catch (err) {
-      console.error("Erro ao ler run_state.json, iniciando estado limpo:", err);
-    }
+function appendAudit(room, severity, message, extra = {}) {
+  const entry = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    severity,
+    message,
+    ...extra
+  };
+  room.auditLog.unshift(entry);
+  if (room.auditLog.length > 120) {
+    room.auditLog.length = 120;
   }
-  return { rooms: {} };
+  return entry;
 }
 
-let state = loadState();
-
-function saveState() {
-  try {
-    const tmp = STATE_FILE + ".tmp";
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2), "utf-8");
-    fs.renameSync(tmp, STATE_FILE);
-  } catch (err) {
-    console.error("Aviso ao salvar run_state.json:", err.message);
+function serializeRoom(room) {
+  const playersList = [];
+  for (const [, p] of room.players) {
+    playersList.push({
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      isHost: p.isHost,
+      connected: p.connected,
+      romHash: p.romHash,
+      currentRouteId: p.currentRouteId,
+      party: p.party || []
+    });
   }
-}
-
-function getOrCreateRoom(roomId) {
-  const cleanId = (roomId || "alola-squad").trim().toLowerCase();
-  if (!state.rooms[cleanId]) {
-    state.rooms[cleanId] = {
-      room_id: cleanId,
-      graveyard_box: routesCatalog.graveyard_box_default || 32,
-      pinwheel_route1: false,
-      players: {},
-      dead_uids: {},
-      updated_at: new Date().toISOString(),
-    };
-  }
-  return state.rooms[cleanId];
-}
-
-function ensurePlayer(room, playerName) {
-  const clean = playerName.trim();
-  if (!room.players[clean]) {
-    room.players[clean] = {
-      name: clean,
-      last_sync: null,
-      sync_mode: "manual",
-      pokemons: {},
-      failed_routes: [],
-    };
-  }
-  return room.players[clean];
-}
-
-function resolveRouteForLocation(metLocationId, pinwheelRoute1) {
-  const id = Number(metLocationId);
-  if (pinwheelRoute1 && [4, 6, 8].includes(id)) {
-    return {
-      key: "route-1",
-      name: "Route 1 (Agrupada)",
-      island: "Melemele",
-      location_ids: [4, 6, 8],
-    };
-  }
-  const found = locationIdToRoute.get(id);
-  if (found) return found;
 
   return {
-    key: `loc-${id}`,
-    name: `Local #${id}`,
-    island: "Alola",
-    location_ids: [id],
-    encounters: [],
+    id: room.id,
+    format: room.format,
+    formatMeta: room.formatMeta,
+    gameVersion: room.gameVersion,
+    romHash: room.romHash,
+    rules: room.rules,
+    players: playersList,
+    teamRoutes: room.teamRoutes,
+    auditLog: room.auditLog.slice(0, 50)
   };
 }
 
-function buildRoomSnapshot(room, onlineSockets) {
-  const playerNames = Object.keys(room.players);
-  const caughtSpeciesIds = new Set();
-  const routeCaptures = {};
-
-  for (const pName of playerNames) {
-    const pData = room.players[pName];
-    const pokeList = Object.values(pData.pokemons || {});
-
-    for (const pk of pokeList) {
-      if (pk.is_egg) continue;
-      caughtSpeciesIds.add(pk.species_id);
-
-      const route = resolveRouteForLocation(pk.met_location, room.pinwheel_route1);
-      if (!routeCaptures[route.key]) {
-        routeCaptures[route.key] = {
-          route,
-          by_player: {},
-        };
-      }
-      if (!routeCaptures[route.key].by_player[pName]) {
-        routeCaptures[route.key].by_player[pName] = pk;
-      }
-    }
-  }
-
-  const links = [];
-  const allRouteKeys = new Set([
-    ...routesCatalog.routes.map((r) => r.key),
-    ...Object.keys(routeCaptures),
-  ]);
-
-  for (const rKey of allRouteKeys) {
-    const entry = routeCaptures[rKey];
-    if (!entry) continue;
-
-    const participants = Object.entries(entry.by_player);
-    if (participants.length === 0) continue;
-
-    let isDead = false;
-    let deathCause = null;
-
-    for (const [pName, pk] of participants) {
-      const inGraveyardBox =
-        pk.location_type === "box" && Number(pk.box_number) === Number(room.graveyard_box);
-      const manuallyDead = Boolean(room.dead_uids[pk.uid]?.dead);
-      if (inGraveyardBox || manuallyDead) {
-        isDead = true;
-        deathCause = room.dead_uids[pk.uid]?.reason || `${pName} (Box ${room.graveyard_box})`;
-        room.dead_uids[pk.uid] = {
-          dead: true,
-          reason: deathCause,
-          timestamp: room.dead_uids[pk.uid]?.timestamp || new Date().toISOString(),
-        };
-      }
-    }
-
-    if (isDead) {
-      for (const [, pk] of participants) {
-        if (!room.dead_uids[pk.uid]?.dead) {
-          room.dead_uids[pk.uid] = {
-            dead: true,
-            reason: `Soul Link: ${deathCause}`,
-            timestamp: new Date().toISOString(),
-          };
-        }
-      }
-    }
-
-    const enrichedMembers = participants.map(([pName, pk]) => {
-      const meta = speciesMeta.get(pk.species_id) || {
-        name: pk.species_name || `Pokémon #${pk.species_id}`,
-        types: pk.types || [],
-      };
-      return {
-        player: pName,
-        ...pk,
-        species_name: meta.name,
-        types: meta.types,
-        dead: isDead,
-      };
-    });
-
-    links.push({
-      route_key: rKey,
-      route_name: entry.route.name,
-      island: entry.route.island,
-      is_linked: enrichedMembers.length >= 2,
-      dead: isDead,
-      death_cause: deathCause,
-      members: enrichedMembers,
-    });
-  }
-
-  // Validador de tipagem primária na Party
-  const activeAliveLinks = links.filter(
-    (l) => !l.dead && l.members.some((m) => m.location_type === "party")
-  );
-  const primaryTypeCount = {};
-  for (const link of activeAliveLinks) {
-    const primaryTypes = new Set();
-    for (const m of link.members) {
-      if (m.types && m.types[0]) primaryTypes.add(m.types[0]);
-    }
-    for (const t of primaryTypes) {
-      primaryTypeCount[t] = (primaryTypeCount[t] || 0) + 1;
-    }
-  }
-  const typeConflicts = Object.entries(primaryTypeCount)
-    .filter(([, count]) => count > 1)
-    .map(([type]) => type);
-
-  const routesStatus = routesCatalog.routes.map((route) => {
-    const perPlayer = {};
-    for (const pName of playerNames) {
-      const pData = room.players[pName];
-      const captured = routeCaptures[route.key]?.by_player?.[pName] || null;
-      const failed = (pData.failed_routes || []).includes(route.key);
-
-      if (captured) {
-        const meta = speciesMeta.get(captured.species_id) || {
-          name: captured.species_name || `#${captured.species_id}`,
-          types: captured.types || [],
-        };
-        perPlayer[pName] = {
-          status: room.dead_uids[captured.uid]?.dead ? "dead" : "caught",
-          pokemon: {
-            ...captured,
-            species_name: meta.name,
-            types: meta.types,
-          },
-        };
-      } else if (failed) {
-        perPlayer[pName] = { status: "failed", pokemon: null };
-      } else {
-        perPlayer[pName] = { status: "pending", pokemon: null };
-      }
-    }
-
-    const encountersWithDupes = (route.encounters || []).map((enc) => ({
-      ...enc,
-      is_dupe: caughtSpeciesIds.has(enc.id),
-    }));
-
-    return {
-      key: route.key,
-      name: route.name,
-      island: route.island,
-      location_ids: route.location_ids,
-      per_player: perPlayer,
-      encounters: encountersWithDupes,
-    };
+function broadcastRoom(room, extraPayload = null) {
+  const snapshot = serializeRoom(room);
+  const msg = JSON.stringify({
+    type: 'ROOM_STATE',
+    room: snapshot,
+    event: extraPayload
   });
 
-  return {
-    room_id: room.room_id,
-    graveyard_box: room.graveyard_box,
-    pinwheel_route1: room.pinwheel_route1,
-    players: playerNames.map((name) => ({
-      name,
-      last_sync: room.players[name].last_sync,
-      sync_mode: room.players[name].sync_mode || "manual",
-      online: onlineSockets.has(name),
-      total_pokemon: Object.keys(room.players[name].pokemons || {}).length,
-    })),
-    links,
-    routes: routesStatus,
-    caught_species_ids: Array.from(caughtSpeciesIds),
-    type_conflicts: typeConflicts,
-    updated_at: room.updated_at,
-  };
+  for (const [, player] of room.players) {
+    if (player.ws && player.ws.readyState === 1) {
+      player.ws.send(msg);
+    }
+  }
 }
 
-const app = express();
-const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
+function evaluateRouteLinkStatus(room, teamId, routeId) {
+  const routeRecord = room.teamRoutes[teamId]?.[routeId];
+  if (!routeRecord) return;
 
-app.use(express.json({ limit: "2mb" }));
-app.use(express.static(path.join(__dirname, "public")));
+  const teamMembers = Array.from(room.players.values()).filter((p) => p.team === teamId);
+  const expectedCount = room.formatMeta.perTeam;
+  const entries = Object.values(routeRecord.members);
 
-app.get("/health", (_req, res) => {
-  res.json({ status: "ok", game: "Pokémon Ultra Moon Soul Link" });
+  if (room.rules.firstEncounterOnly && entries.some((e) => e.status === 'FAILED')) {
+    routeRecord.linkStatus = 'FAILED';
+    return;
+  }
+
+  if (room.rules.permadeathSyncRelease && entries.some((e) => e.status === 'DEAD' || e.status === 'RELEASED')) {
+    const allReleased = entries
+      .filter((e) => e.status !== 'NONE')
+      .every((e) => e.status === 'RELEASED');
+    routeRecord.linkStatus = allReleased ? 'RELEASED' : 'DEAD_PENDING_RELEASE';
+    return;
+  }
+
+  const capturedCount = entries.filter((e) => e.status === 'CAPTURED').length;
+  if (capturedCount === 0) {
+    routeRecord.linkStatus = 'AVAILABLE';
+  } else if (capturedCount < Math.max(expectedCount, teamMembers.length)) {
+    routeRecord.linkStatus = 'PARTIAL';
+  } else {
+    routeRecord.linkStatus = 'LINKED';
+  }
+}
+
+const server = http.createServer((req, res) => {
+  // Cabeçalhos obrigatórios para SharedArrayBuffer / mGBA WebAssembly pthreads
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+  const cleanUrl = req.url.split('?')[0];
+
+  if (cleanUrl === '/api/health') {
+    const wasmReady =
+      fs.existsSync(path.join(PUBLIC_DIR, 'vendor', 'mgba', 'mgba.wasm')) ||
+      fs.existsSync(path.join(MGBA_DIST_DIR, 'mgba.wasm'));
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      wasmCoreAvailable: wasmReady,
+      activeRooms: rooms.size,
+      uptimeSec: Math.floor(process.uptime())
+    }));
+    return;
+  }
+
+  // Serve os binários do mGBA WASM direto de public/vendor/mgba ou node_modules/@thenick775/mgba-wasm/dist
+  if (cleanUrl.startsWith('/vendor/mgba/')) {
+    const relName = path.basename(cleanUrl);
+    const vendorCandidate = path.join(PUBLIC_DIR, 'vendor', 'mgba', relName);
+    const nodeModCandidate = path.join(MGBA_DIST_DIR, relName);
+    const target = fs.existsSync(vendorCandidate) ? vendorCandidate : nodeModCandidate;
+
+    if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+      const ext = path.extname(target).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'public, max-age=86400'
+      });
+      fs.createReadStream(target).pipe(res);
+      return;
+    }
+  }
+
+  let filePath = path.join(PUBLIC_DIR, cleanUrl === '/' ? 'index.html' : cleanUrl);
+
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    res.end('Forbidden');
+    return;
+  }
+
+  fs.stat(filePath, (err, stats) => {
+    if (err || !stats.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Arquivo não encontrado');
+      return;
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    fs.createReadStream(filePath).pipe(res);
+  });
 });
 
-const roomOnlinePlayers = new Map();
+const wss = new WebSocketServer({ server });
 
-function broadcastRoom(roomId) {
-  const room = getOrCreateRoom(roomId);
-  const onlineMap = roomOnlinePlayers.get(room.room_id) || new Map();
-  const onlineNames = new Set(onlineMap.values());
-  const snapshot = buildRoomSnapshot(room, onlineNames);
-  io.to(room.room_id).emit("room_state", snapshot);
-}
+wss.on('connection', (ws) => {
+  let boundRoomId = null;
+  let boundPlayerId = null;
 
-io.on("connection", (socket) => {
-  let currentRoom = null;
-  let currentPlayer = null;
+  ws.on('message', (raw) => {
+    let data;
+    try {
+      data = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
 
-  socket.on("join_room", ({ room_id, player_name }) => {
-    const room = getOrCreateRoom(room_id);
-    currentRoom = room.room_id;
-    socket.join(currentRoom);
+    if (data.type === 'JOIN_ROOM') {
+      const roomId = String(data.roomId || 'sala-principal').trim().toLowerCase().slice(0, 32);
+      const playerName = String(data.playerName || 'Treinador').trim().slice(0, 20);
+      const playerId = String(data.playerId || `p-${Math.random().toString(36).slice(2, 9)}`);
 
-    if (player_name && player_name.trim()) {
-      const p = ensurePlayer(room, player_name);
-      currentPlayer = p.name;
-      if (!roomOnlinePlayers.has(currentRoom)) {
-        roomOnlinePlayers.set(currentRoom, new Map());
+      let room = rooms.get(roomId);
+      let isHost = false;
+
+      if (!room) {
+        room = createRoom(roomId, playerName, {
+          format: data.format,
+          gameVersion: data.gameVersion,
+          rules: data.rules
+        });
+        isHost = true;
       }
-      roomOnlinePlayers.get(currentRoom).set(socket.id, currentPlayer);
-      saveState();
-    }
 
-    broadcastRoom(currentRoom);
-  });
-
-  // Sincronização automática ou manual do arquivo 'main' do Azahar lido no navegador
-  socket.on("sync_save", (payload) => {
-    const { room_id, player_name, pokemons, sync_mode } = payload || {};
-    if (!player_name || !Array.isArray(pokemons)) return;
-
-    const room = getOrCreateRoom(room_id || currentRoom || "alola-squad");
-    const player = ensurePlayer(room, player_name);
-
-    const updatedMap = {};
-    for (const pk of pokemons) {
-      if (!pk.uid) continue;
-      updatedMap[pk.uid] = pk;
-    }
-
-    player.pokemons = updatedMap;
-    player.last_sync = new Date().toISOString();
-    player.sync_mode = sync_mode || "browser-auto";
-    room.updated_at = new Date().toISOString();
-
-    saveState();
-    broadcastRoom(room.room_id);
-  });
-
-  // Registro rápido manual de captura pela aba de Rotas (caso o jogador não esteja com o save vinculado)
-  socket.on("manual_capture", ({ room_id, player_name, route_key, species_id, nickname }) => {
-    const room = getOrCreateRoom(room_id || currentRoom);
-    if (!player_name || !route_key || !species_id) return;
-
-    const route = routeKeyToRoute.get(route_key);
-    if (!route) return;
-
-    const player = ensurePlayer(room, player_name);
-    const locId = route.location_ids[0];
-
-    // Remove captura manual anterior nesta mesma rota, se houver
-    for (const [uid, pk] of Object.entries(player.pokemons)) {
-      if (pk.manual && Number(pk.met_location) === Number(locId)) {
-        delete player.pokemons[uid];
+      if (!room.players.has(playerId) && room.players.size >= room.formatMeta.maxPlayers) {
+        ws.send(JSON.stringify({
+          type: 'ERROR',
+          message: `A sala "${roomId}" atingiu o limite máximo de ${room.formatMeta.maxPlayers} jogadores (${room.formatMeta.label}).`
+        }));
+        return;
       }
-    }
 
-    const uid = `manual_${player.name.toLowerCase()}_${route_key}_${Date.now()}`;
-    player.pokemons[uid] = {
-      uid,
-      manual: true,
-      species_id: Number(species_id),
-      nickname: (nickname || "").trim(),
-      met_location: locId,
-      is_egg: false,
-      location_type: "party",
-      box_number: null,
-      slot: 1,
-    };
+      const validTeams = room.formatMeta.teams;
+      let chosenTeam = validTeams.includes(data.team) ? data.team : validTeams[0];
+      const countInChosen = Array.from(room.players.values()).filter(
+        (p) => p.team === chosenTeam && p.id !== playerId
+      ).length;
 
-    // Remove de failed_routes se estava marcada como falha
-    player.failed_routes = (player.failed_routes || []).filter((k) => k !== route_key);
-    player.last_sync = new Date().toISOString();
-    room.updated_at = new Date().toISOString();
+      if (countInChosen >= room.formatMeta.perTeam) {
+        const freeTeam = validTeams.find((t) => {
+          const cnt = Array.from(room.players.values()).filter((p) => p.team === t && p.id !== playerId).length;
+          return cnt < room.formatMeta.perTeam;
+        });
+        if (freeTeam) chosenTeam = freeTeam;
+      }
 
-    saveState();
-    broadcastRoom(room.room_id);
-  });
-
-  socket.on("toggle_dead", ({ room_id, uid, dead, reason }) => {
-    const room = getOrCreateRoom(room_id || currentRoom);
-    if (!uid) return;
-
-    if (dead) {
-      room.dead_uids[uid] = {
-        dead: true,
-        reason: reason || "Marcado manualmente no painel",
-        timestamp: new Date().toISOString(),
+      const existing = room.players.get(playerId);
+      const playerRecord = {
+        id: playerId,
+        name: playerName,
+        team: chosenTeam,
+        isHost: existing ? existing.isHost : isHost,
+        connected: true,
+        romHash: existing?.romHash || null,
+        currentRouteId: existing?.currentRouteId || null,
+        party: existing?.party || [],
+        ws
       };
-    } else {
-      delete room.dead_uids[uid];
-      for (const pData of Object.values(room.players)) {
-        const target = pData.pokemons?.[uid];
-        if (target) {
-          const targetRoute = resolveRouteForLocation(target.met_location, room.pinwheel_route1).key;
-          for (const otherPlayer of Object.values(room.players)) {
-            for (const otherPk of Object.values(otherPlayer.pokemons || {})) {
-              const otherRoute = resolveRouteForLocation(otherPk.met_location, room.pinwheel_route1).key;
-              if (otherRoute === targetRoute) {
-                delete room.dead_uids[otherPk.uid];
-              }
-            }
+
+      room.players.set(playerId, playerRecord);
+      boundRoomId = roomId;
+      boundPlayerId = playerId;
+
+      appendAudit(room, 'INFO', `${playerName} entrou no Time ${chosenTeam}.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    const room = boundRoomId ? rooms.get(boundRoomId) : null;
+    const player = room && boundPlayerId ? room.players.get(boundPlayerId) : null;
+    if (!room || !player) return;
+
+    if (data.type === 'UPDATE_RULES') {
+      if (!player.isHost) return;
+      room.rules = { ...room.rules, ...(data.rules || {}) };
+      appendAudit(room, 'SYSTEM', `${player.name} atualizou as regras ativas da sala.`);
+      broadcastRoom(room, { type: 'RULES_UPDATED', rules: room.rules });
+      return;
+    }
+
+    if (data.type === 'SWITCH_TEAM') {
+      const targetTeam = data.team;
+      if (!room.formatMeta.teams.includes(targetTeam)) return;
+      const currentCount = Array.from(room.players.values()).filter((p) => p.team === targetTeam).length;
+      if (currentCount >= room.formatMeta.perTeam) {
+        ws.send(JSON.stringify({ type: 'ERROR', message: `O Time ${targetTeam} já está completo.` }));
+        return;
+      }
+      player.team = targetTeam;
+      appendAudit(room, 'INFO', `${player.name} mudou para o Time ${targetTeam}.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (data.type === 'ROM_LOADED') {
+      player.romHash = data.romHash;
+      if (!room.romHash) {
+        room.romHash = data.romHash;
+        appendAudit(room, 'SYSTEM', `Hash oficial da ROM definido por ${player.name}: ${data.romHash.slice(0, 12)}...`);
+      } else if (room.romHash !== data.romHash) {
+        appendAudit(
+          room,
+          'VIOLATION',
+          `ALERTA DE ROM: ${player.name} carregou uma ROM com hash diferente (${data.romHash.slice(0, 10)}...)!`
+        );
+      } else {
+        appendAudit(room, 'INFO', `${player.name} carregou a ROM verificada.`);
+      }
+      broadcastRoom(room);
+      return;
+    }
+
+    if (data.type === 'RAM_SYNC') {
+      player.currentRouteId = data.currentRouteId ?? player.currentRouteId;
+      if (Array.isArray(data.party)) {
+        player.party = data.party;
+      }
+      broadcastRoom(room);
+      return;
+    }
+
+    if (data.type === 'ROUTE_ENCOUNTER') {
+      const { routeId, routeName, status, pokemon } = data;
+      const teamId = player.team;
+      if (!room.teamRoutes[teamId][routeId]) {
+        room.teamRoutes[teamId][routeId] = {
+          routeId,
+          routeName: routeName || `Rota #${routeId}`,
+          linkStatus: 'AVAILABLE',
+          syncedNickname: null,
+          members: {}
+        };
+      }
+
+      const routeEntry = room.teamRoutes[teamId][routeId];
+
+      if (room.rules.firstEncounterOnly && routeEntry.members[player.id] && routeEntry.members[player.id].status !== 'NONE') {
+        return;
+      }
+
+      routeEntry.members[player.id] = {
+        playerId: player.id,
+        playerName: player.name,
+        status,
+        pokemon: pokemon || null,
+        updatedAt: Date.now()
+      };
+
+      if (status === 'CAPTURED' && pokemon) {
+        const hasCustomNickname = pokemon.nickname && pokemon.nickname.toUpperCase() !== pokemon.speciesName?.toUpperCase();
+        if (room.rules.syncNicknames) {
+          if (!routeEntry.syncedNickname && hasCustomNickname) {
+            routeEntry.syncedNickname = pokemon.nickname;
+            appendAudit(
+              room,
+              'LINK',
+              `[Time ${teamId}] Apelido "${pokemon.nickname}" sincronizado para a rota ${routeEntry.routeName}!`
+            );
+          } else if (routeEntry.syncedNickname && pokemon.nickname !== routeEntry.syncedNickname) {
+            ws.send(JSON.stringify({
+              type: 'ENFORCE_NICKNAME',
+              routeId,
+              pid: pokemon.pid,
+              nickname: routeEntry.syncedNickname
+            }));
           }
         }
+
+        appendAudit(
+          room,
+          'CAPTURE',
+          `[Time ${teamId}] ${player.name} capturou ${pokemon.speciesName} (${pokemon.nickname || 'Sem apelido'}) em ${routeEntry.routeName}.`
+        );
+      } else if (status === 'FAILED') {
+        appendAudit(
+          room,
+          'DEATH',
+          `[Time ${teamId}] ${player.name} falhou na captura em ${routeEntry.routeName}!`
+        );
       }
+
+      evaluateRouteLinkStatus(room, teamId, routeId);
+      broadcastRoom(room);
+      return;
     }
 
-    room.updated_at = new Date().toISOString();
-    saveState();
-    broadcastRoom(room.room_id);
+    if (data.type === 'NICKNAME_SET') {
+      const { routeId, nickname } = data;
+      const teamId = player.team;
+      const routeEntry = room.teamRoutes[teamId]?.[routeId];
+      if (!routeEntry || !nickname) return;
+
+      if (room.rules.syncNicknames) {
+        routeEntry.syncedNickname = nickname;
+        if (routeEntry.members[player.id]?.pokemon) {
+          routeEntry.members[player.id].pokemon.nickname = nickname;
+        }
+
+        for (const [, member] of room.players) {
+          if (member.team === teamId && member.id !== player.id && member.ws?.readyState === 1) {
+            const partnerPoke = routeEntry.members[member.id]?.pokemon;
+            member.ws.send(JSON.stringify({
+              type: 'ENFORCE_NICKNAME',
+              routeId,
+              pid: partnerPoke?.pid || null,
+              nickname
+            }));
+          }
+        }
+
+        appendAudit(
+          room,
+          'LINK',
+          `[Time ${teamId}] ${player.name} definiu o apelido "${nickname}" em ${routeEntry.routeName} — sincronizado com o time.`
+        );
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (data.type === 'POKEMON_FAINTED') {
+      const { routeId, speciesName, nickname } = data;
+      const teamId = player.team;
+      const routeEntry = room.teamRoutes[teamId]?.[routeId];
+
+      if (routeEntry && routeEntry.members[player.id]) {
+        routeEntry.members[player.id].status = 'DEAD';
+        if (routeEntry.members[player.id].pokemon) {
+          routeEntry.members[player.id].pokemon.hp = 0;
+        }
+      }
+
+      if (room.rules.permadeathSyncRelease) {
+        if (routeEntry) {
+          for (const mId of Object.keys(routeEntry.members)) {
+            if (routeEntry.members[mId].status === 'CAPTURED') {
+              routeEntry.members[mId].status = 'DEAD';
+            }
+          }
+          evaluateRouteLinkStatus(room, teamId, routeId);
+        }
+
+        appendAudit(
+          room,
+          'DEATH',
+          `💀 [Time ${teamId}] ${nickname || speciesName} de ${player.name} (${routeEntry?.routeName || `Rota #${routeId}`}) morreu! Release obrigatório para todo o vínculo.`
+        );
+
+        for (const [, member] of room.players) {
+          if (member.team === teamId && member.ws?.readyState === 1) {
+            member.ws.send(JSON.stringify({
+              type: 'MANDATORY_RELEASE',
+              routeId,
+              routeName: routeEntry?.routeName || `Rota #${routeId}`,
+              victimName: nickname || speciesName,
+              causedBy: player.name
+            }));
+          }
+        }
+      } else {
+        appendAudit(
+          room,
+          'INFO',
+          `[Time ${teamId}] ${nickname || speciesName} de ${player.name} desmaiou (Regra de Permadeath/Release desativada).`
+        );
+      }
+
+      broadcastRoom(room);
+      return;
+    }
+
+    if (data.type === 'POKEMON_RELEASED') {
+      const { routeId, speciesName, nickname } = data;
+      const teamId = player.team;
+      const routeEntry = room.teamRoutes[teamId]?.[routeId];
+      if (routeEntry && routeEntry.members[player.id]) {
+        routeEntry.members[player.id].status = 'RELEASED';
+        evaluateRouteLinkStatus(room, teamId, routeId);
+      }
+      appendAudit(
+        room,
+        'LINK',
+        `🕊️ [Time ${teamId}] ${player.name} concluiu o Release de ${nickname || speciesName} (${routeEntry?.routeName || `Rota #${routeId}`}).`
+      );
+      broadcastRoom(room);
+      return;
+    }
+
+    if (data.type === 'RULE_VIOLATION') {
+      appendAudit(
+        room,
+        'VIOLATION',
+        `🚨 [Time ${player.team}] ${player.name}: ${data.detail}`
+      );
+      broadcastRoom(room, { type: 'VIOLATION_ALERT', player: player.name, detail: data.detail });
+    }
   });
 
-  socket.on("toggle_route_failed", ({ room_id, player_name, route_key }) => {
-    const room = getOrCreateRoom(room_id || currentRoom);
-    const pData = room.players[player_name];
-    if (!pData || !route_key) return;
-
-    const list = new Set(pData.failed_routes || []);
-    if (list.has(route_key)) {
-      list.delete(route_key);
-    } else {
-      list.add(route_key);
-    }
-    pData.failed_routes = Array.from(list);
-    room.updated_at = new Date().toISOString();
-    saveState();
-    broadcastRoom(room.room_id);
-  });
-
-  socket.on("update_settings", ({ room_id, graveyard_box, pinwheel_route1 }) => {
-    const room = getOrCreateRoom(room_id || currentRoom);
-    if (graveyard_box !== undefined) {
-      room.graveyard_box = Math.max(1, Math.min(32, Number(graveyard_box) || 32));
-    }
-    if (pinwheel_route1 !== undefined) {
-      room.pinwheel_route1 = Boolean(pinwheel_route1);
-    }
-    room.updated_at = new Date().toISOString();
-    saveState();
-    broadcastRoom(room.room_id);
-  });
-
-  socket.on("disconnect", () => {
-    if (currentRoom && roomOnlinePlayers.has(currentRoom)) {
-      roomOnlinePlayers.get(currentRoom).delete(socket.id);
-      broadcastRoom(currentRoom);
+  ws.on('close', () => {
+    if (!boundRoomId || !boundPlayerId) return;
+    const room = rooms.get(boundRoomId);
+    if (!room) return;
+    const player = room.players.get(boundPlayerId);
+    if (player) {
+      player.connected = false;
+      player.ws = null;
+      appendAudit(room, 'INFO', `${player.name} desconectou da sala.`);
+      broadcastRoom(room);
     }
   });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   console.log(`=========================================================`);
-  console.log(`  Pokémon Ultra Moon — Soul Link Web rodando na porta ${PORT}`);
-  console.log(`  Acesse: http://localhost:${PORT}`);
-  console.log(`  Overlay OBS: http://localhost:${PORT}/?overlay=1`);
+  console.log(` GBA Soul Link Online rodando em http://${HOST}:${PORT}`);
+  console.log(` Core mGBA WebAssembly + WebSocket prontos para Render`);
   console.log(`=========================================================`);
 });

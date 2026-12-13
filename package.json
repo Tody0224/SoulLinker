@@ -1,17 +1,18 @@
 {
-  "name": "pokemon-ultramoon-soullink-web",
+  "name": "gba-soul-link-online",
   "version": "2.0.0",
-  "description": "Aplicação 100% Web em tempo real para Nuzlocke Soul Link de Pokémon Ultra Moon no Azahar",
+  "description": "Web Server Full-Stack com Emulador GBA (mGBA WebAssembly) integrado e Monitor Multiplayer de Nuzlocke Soul Link pronto para deploy no Render.",
   "main": "server.js",
-  "engines": {
-    "node": ">=18.0.0"
-  },
   "scripts": {
+    "postinstall": "node scripts/setup-mgba.js",
     "start": "node server.js",
-    "sync-pokeapi": "node scripts/sync_pokeapi.js"
+    "dev": "node --watch server.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "socket.io": "^4.7.5"
+    "@thenick775/mgba-wasm": "^0.10.3",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
   }
 }

@@ -3,119 +3,187 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Pokémon Ultra Moon — Soul Link Web</title>
-  <link rel="stylesheet" href="styles.css" />
+  <title>GBA Soul Link Online — Emulador WebAssembly & Monitor Multiplayer</title>
+  <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <header class="topbar" id="topbar">
-    <div class="brand">
-      <span class="moon-orb"></span>
-      <div>
-        <h1>Ultra Moon <span class="badge-soul">SOUL LINK WEB</span></h1>
-        <p class="subtitle">Sincronização direta pelo navegador • Sem Python</p>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">☰ Rotas</button>
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <strong>GBA Soul Link</strong>
       </div>
+      <span id="header-room-title" class="pill">Sem Sala</span>
+      <span id="header-format-badge" class="pill pill-accent">2v2 / 2v2v2 / 3v3</span>
+      <span id="header-team-badge" class="pill">Time -</span>
     </div>
 
-    <div class="room-controls">
-      <input type="text" id="roomInput" value="alola-squad" placeholder="ID da Sala" title="ID da Sala" />
-      <input type="text" id="playerInput" placeholder="Seu Nome" title="Seu nome de jogador" />
-      <button id="joinBtn" class="btn btn-primary">Entrar</button>
+    <div class="topbar-right">
+      <span id="wasm-core-badge" class="pill">mGBA WASM</span>
+      <span id="rom-status-pill" class="pill">Nenhuma ROM</span>
+      <span id="conn-status" class="badge badge-danger">○ Conectando...</span>
+      <button id="open-lobby-btn" class="btn-primary">Sala</button>
+      <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel ☰</button>
     </div>
-
-    <div class="players-bar" id="playersBar"></div>
   </header>
 
-  <main class="container">
-    <!-- BARRA DE VÍNCULO COM O SAVE DO AZAHAR -->
-    <section class="save-bar" id="saveBar">
-      <div class="save-status-info">
-        <span class="pulse-dot" id="watchDot"></span>
-        <div>
-          <strong id="watchTitle">Save do Azahar não vinculado</strong>
-          <p class="subtitle" id="watchSubtitle">
-            Selecione o arquivo <code>main</code> do Pokémon Ultra Moon para sincronizar automaticamente ao salvar.
-          </p>
+  <main id="workspace" class="workspace">
+    <!-- Painel Esquerdo: Monitor de Rotas Disponíveis -->
+    <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas Disponíveis">
+      <div class="panel-header">
+        <h3>Rotas Disponíveis</h3>
+        <span id="route-stats-summary" class="sub-caption">Aguardando sala...</span>
+      </div>
+
+      <div class="route-controls">
+        <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 1, Viridian)..." />
+        <div class="filter-pills">
+          <button class="filter-btn active" data-route-filter="ALL">Todas</button>
+          <button class="filter-btn" data-route-filter="AVAILABLE">Disponíveis</button>
+          <button class="filter-btn" data-route-filter="LINKED">Vinculadas</button>
+          <button class="filter-btn" data-route-filter="DEAD">Mortas</button>
         </div>
       </div>
 
-      <div class="save-actions">
-        <button id="reconnectSaveBtn" class="btn btn-ghost hidden" title="Reativar permissão do save usado anteriormente">
-          Reativar Save Anterior
-        </button>
-        <button id="linkSaveBtn" class="btn btn-accent">
-          Vincular Save do Azahar (Auto)
-        </button>
-        <label class="btn btn-ghost" title="Enviar o arquivo 'main' manualmente (para Firefox, celular ou HTTP sem HTTPS)">
-          Enviar Save (Manual)
-          <input type="file" id="manualFileInput" hidden />
-        </label>
-        <button id="copyPathBtn" class="btn btn-ghost" title="Copia %APPDATA%\Azahar\sdmc\Nintendo 3DS para colar na janela de arquivo">
-          Copiar Caminho Azahar
-        </button>
+      <div id="routes-list" class="scroll-area"></div>
+    </aside>
+
+    <!-- Centro: Emulador GBA + Controles + Simulador RAM -->
+    <section class="emulator-stage">
+      <div class="screen-wrapper">
+        <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
+
+        <div id="rom-overlay" class="rom-overlay">
+          <div class="rom-card">
+            <h2>Carregar ROM de GBA (.gba)</h2>
+            <p>O emulador mGBA WebAssembly já está embutido neste servidor. Selecione seu arquivo <strong>.gba</strong> local para iniciar.</p>
+            <input id="rom-file-input" type="file" accept=".gba" hidden />
+            <div class="rom-actions">
+              <button id="select-rom-btn" class="btn-primary">Selecionar Arquivo .gba</button>
+              <button id="demo-rom-btn" class="btn-secondary">Modo Sandbox (Sem ROM)</button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <!-- Barra de Controles Rápidos do Emulador -->
+      <div class="emu-toolbar">
+        <div class="keys-hint">Teclado: Setas (D-Pad) • Z (A) • X (B) • Enter (Start) • Backspace (Select)</div>
+        <div class="emu-toolbar-actions">
+          <button class="btn-xs" data-gba-key="z" data-gba-code="KeyZ">A</button>
+          <button class="btn-xs" data-gba-key="x" data-gba-code="KeyX">B</button>
+          <button class="btn-xs" data-gba-key="Enter" data-gba-code="Enter">Start</button>
+          <button class="btn-xs" data-gba-key="Backspace" data-gba-code="Backspace">Select</button>
+          <button id="export-sav-btn" class="btn-xs">Exportar .sav</button>
+        </div>
+      </div>
+
+      <!-- Drawer Recolhível de Simulação de RAM -->
+      <details class="sandbox-drawer">
+        <summary>Simulador de Eventos de RAM (Testar Regras e Soul Link ao Vivo)</summary>
+        <div class="sandbox-grid">
+          <select id="sim-route" title="Rota do Encontro"></select>
+          <select id="sim-species" title="Espécie"></select>
+          <input id="sim-nickname" type="text" maxlength="10" placeholder="Apelido (ex: KIRA)" />
+          <button id="sim-capture-btn" class="btn-success">Capturar</button>
+          <button id="sim-fail-btn" class="btn-secondary">Falhar Rota</button>
+          <button id="sim-faint-btn" class="btn-danger">Morrer (HP=0)</button>
+          <button id="sim-release-btn" class="btn-secondary">Fazer Release</button>
+          <button id="sim-item-violation-btn" class="btn-warning">Testar Item em Batalha</button>
+        </div>
+      </details>
     </section>
 
-    <div class="toolbar" id="toolbar">
-      <nav class="tabs">
-        <button class="tab active" data-tab="links">Links &amp; Times (<span id="countLinks">0</span>)</button>
-        <button class="tab" data-tab="routes">Rotas &amp; Encontros (<span id="countRoutes">0</span>)</button>
-        <button class="tab" data-tab="graveyard">Cemitério (<span id="countDead">0</span>)</button>
-      </nav>
-
-      <div class="settings-inline">
-        <label title="Mover um Pokémon para esta Box no Azahar marca o link como morto">
-          Box Cemitério:
-          <input type="number" id="graveyardBoxInput" min="1" max="32" value="32" />
-        </label>
-        <label class="checkbox-label" title="Agrupa Route 1, Hau'oli Outskirts e Trainers' School em 1 captura">
-          <input type="checkbox" id="pinwheelInput" />
-          Agrupar Route 1
-        </label>
-        <a href="?overlay=1" target="_blank" class="btn btn-ghost" title="Abrir versão limpa para OBS / Discord">Modo OBS</a>
+    <!-- Painel Direito: Times, Regras Ativáveis e Auditoria -->
+    <aside class="sidebar sidebar-right" aria-label="Times e Regras">
+      <div class="tab-bar">
+        <button class="tab-btn active" data-right-tab="teams">Times</button>
+        <button class="tab-btn" data-right-tab="rules">Regras Ativas</button>
+        <button class="tab-btn" data-right-tab="audit">Auditoria</button>
       </div>
-    </div>
-
-    <div id="conflictBanner" class="alert-banner hidden"></div>
-
-    <!-- ABA 1: LINKS ATIVOS -->
-    <section id="tab-links" class="tab-panel active">
-      <div class="filter-row">
-        <label class="checkbox-label">
-          <input type="checkbox" id="onlyPartyCheckbox" />
-          Mostrar apenas pares na Party ativa
-        </label>
-      </div>
-      <div id="linksGrid" class="links-grid"></div>
-    </section>
-
-    <!-- ABA 2: ROTAS & ENCONTROS -->
-    <section id="tab-routes" class="tab-panel">
-      <div class="filter-row">
-        <select id="islandFilter">
-          <option value="ALL">Todas as Ilhas de Alola</option>
-          <option value="Melemele">Melemele Island</option>
-          <option value="Akala">Akala Island</option>
-          <option value="Ula'ula">Ula'ula Island</option>
-          <option value="Poni">Poni Island</option>
-        </select>
-        <select id="statusFilter">
-          <option value="ALL">Todas as Rotas</option>
-          <option value="PENDING">Pendentes (Falta capturar)</option>
-          <option value="CAUGHT">Já Capturadas</option>
-        </select>
-        <input type="text" id="routeSearch" placeholder="Buscar rota ou Pokémon..." />
-      </div>
-      <div id="routesList" class="routes-list"></div>
-    </section>
-
-    <!-- ABA 3: CEMITÉRIO -->
-    <section id="tab-graveyard" class="tab-panel">
-      <div id="graveyardGrid" class="links-grid"></div>
-    </section>
+      <div id="right-panel-content" class="scroll-area"></div>
+    </aside>
   </main>
 
-  <script src="/socket.io/socket.io.js"></script>
-  <script src="pk7_reader.js"></script>
-  <script src="app.js"></script>
+  <!-- Modal de Criação / Entrada na Sala -->
+  <div id="lobby-modal" class="modal-backdrop">
+    <form id="join-room-form" class="modal-card">
+      <div class="modal-header">
+        <h2>Criar ou Entrar em Sala Soul Link</h2>
+        <button type="button" id="close-lobby-btn" class="icon-btn">✕</button>
+      </div>
+
+      <div class="form-grid">
+        <label>
+          Seu Nome
+          <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
+        </label>
+        <label>
+          Código da Sala
+          <input id="input-room-id" type="text" required value="kanto-link" maxlength="32" />
+        </label>
+        <label>
+          Formato da Disputa (até 6 jogadores)
+          <select id="input-format">
+            <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
+            <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
+            <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
+          </select>
+        </label>
+        <label>
+          Jogo Base (Mapa de Rotas & Offsets)
+          <select id="input-game-version">
+            <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
+            <option value="emerald">Pokémon Emerald (Hoenn)</option>
+          </select>
+        </label>
+        <label>
+          Seu Time
+          <select id="input-team">
+            <option value="A">Time A</option>
+            <option value="B">Time B</option>
+            <option value="C">Time C (apenas 2v2v2)</option>
+          </select>
+        </label>
+      </div>
+
+      <fieldset class="rules-fieldset">
+        <legend>Regras da Sala (Ativáveis ou Desativáveis)</legend>
+        <label class="chk-row">
+          <input id="rule-cfg-forceSetMode" type="checkbox" checked />
+          <span><strong>Modo SET Obrigatório</strong> (forçado na RAM)</span>
+        </label>
+        <label class="chk-row">
+          <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
+          <span><strong>Proibir Itens em Batalha</strong> (Pokébolas liberadas)</span>
+        </label>
+        <label class="chk-row">
+          <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+          <span><strong>Pokémon Morreu = Release</strong> (seu e do seu Soul Link)</span>
+        </label>
+        <label class="chk-row">
+          <input id="rule-cfg-syncNicknames" type="checkbox" checked />
+          <span><strong>Apelidos Obrigatórios e Sincronizados</strong> entre o Soul Link</span>
+        </label>
+        <label class="chk-row">
+          <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
+          <span><strong>1º Encontro por Rota</strong> (Nuzlocke padrão)</span>
+        </label>
+        <label class="chk-row">
+          <input id="rule-cfg-dupesClause" type="checkbox" checked />
+          <span><strong>Dupes Clause</strong> (evitar espécies repetidas no time)</span>
+        </label>
+      </fieldset>
+
+      <div class="modal-footer">
+        <button type="submit" class="btn-primary full-width">Entrar na Sala & Iniciar Monitoramento</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toast-stack" class="toast-stack"></div>
+
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>
