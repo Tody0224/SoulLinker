@@ -1,0 +1,18 @@
+# Configuração para hospedagem no Render (Static Site)
+# Habilita SharedArrayBuffer (crossOriginIsolated = true) exigido pelo mGBA WASM
+services:
+  - type: web
+    name: pokemon-ultramoon-soullink-web
+    runtime: static
+    buildCommand: ""
+    staticPublishPath: .
+    headers:
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Embedder-Policy
+        value: require-corp
+      - path: /vendor/mgba/*.wasm
+        name: Content-Type
+        value: application/wasm

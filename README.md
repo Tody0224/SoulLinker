@@ -1,26 +1,23 @@
-# Pokémon Emerald Soul Link Online — Emulador mGBA Open-Source + Monitor Multiplayer
+# Correção Completa para Render Web Service (`emerald-soullink-webserver-fix.zip`)
 
-Servidor web full-stack (`Node.js` + `WebSocket`) que hospeda o emulador open-source **mGBA (WebAssembly)** diretamente no navegador e sincroniza em tempo real o **Monitor de Nuzlocke Soul Link** para **Pokémon Emerald** (e suporte opcional a FireRed/LeafGreen) para até **6 jogadores** (`2v2`, `2v2v2` ou `3v3`).
+No Render, serviços do tipo **Web Service** ignoram `_headers` e blocos `headers:` de Static Sites. Por isso, o próprio servidor Node/Express precisa injetar os headers de isolamento (`COOP` e `COEP`) e servir `.wasm` com o MIME type correto.
 
-## Destaques Técnicos
+## Conteúdo do ZIP
 
-- **Emulador mGBA Open-Source Integrado (`@thenick775/mgba-wasm`):** Durante o `npm install`, o script `scripts/setup-mgba.js` prepara automaticamente os artefatos `mgba.js` e `mgba.wasm`, e o `server.js` os serve em `/vendor/mgba/` com os headers obrigatórios `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Embedder-Policy: require-corp` para `SharedArrayBuffer`.
-- **Leitura e Escrita Direta na RAM do GBA:** Valida checksum da estrutura de 80/100 bytes da 3ª geração, detecta capturas por rota oficial de Hoenn, força o modo `SET`, audita itens em batalha, injeta apelidos sincronizados na party e alerta mortes com *Release* obrigatório.
-- **Privacidade & Performance:** Sua ROM `.gba` roda 100% localmente no navegador; apenas o hash SHA-1 e os eventos da partida são sincronizados via WebSocket. Também permite exportar e importar arquivos de save (`.sav`).
+1. **`server.js`**: Servidor Express pronto para o Render Web Service com:
+   - `Cross-Origin-Opener-Policy: same-origin`
+   - `Cross-Origin-Embedder-Policy: require-corp`
+   - `Cross-Origin-Resource-Policy: cross-origin` (evita bloqueio de `mgba.worker.js` e `.wasm`)
+   - `Content-Type: application/wasm` para arquivos `.wasm`
+   - Rota `/health` para healthcheck do Render
+2. **`express-coop-coep-snippet.js`**: Caso você já tenha um `server.js` / `index.js` com Socket.IO, basta colar esse middleware no topo (antes do `express.static`).
+3. **`render.yaml`**: Blueprint configurado para `runtime: node` (`type: web`).
+4. **`js/emulator/mgba-bridge.js`**: Bridge corrigido com:
+   - Recriação limpa do `<canvas>` antes do boot WebGL (elimina conflito com contexto `2d` da tela Sandbox)
+   - `await instance.FSInit()` obrigatório antes de escrever a ROM ou chamar `loadGame()`
+   - Pausa segura do `MainLoop` no `catch`, eliminando o loop infinito de `RuntimeError: indirect call to null`
+5. **`css/emulator-overlay.css`**: Estilos da camada DOM do Modo Sandbox.
 
-## Deploy no Render
+## Atenção a CDNs externos quando COEP está ativo
 
-1. Suba os arquivos deste pacote para o repositório no GitHub (`Tody0224/pokemon-ultramoon-soullink-web`).
-2. No painel do **Render**, clique em **Manual Deploy → Deploy latest commit** (ou crie um **Web Service** usando `render.yaml`):
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Health Check Path:** `/api/health`
-
-## Rodando Localmente
-
-```bash
-npm install
-npm start
-```
-
-Acesse `http://localhost:3000` e carregue sua ROM `.gba` de Pokémon Emerald.
+Com `Cross-Origin-Embedder-Policy: require-corp`, se o seu `index.html` carregar scripts ou fontes de domínios externos (ex: Google Fonts ou CDN), adicione o atributo `crossorigin="anonymous"` nas tags `<script>` e `<link>`, ou sirva os arquivos localmente.
