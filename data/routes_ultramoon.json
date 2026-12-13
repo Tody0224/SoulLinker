@@ -1,0 +1,2306 @@
+{
+  "game": "Pokémon Ultra Moon",
+  "graveyard_box_default": 32,
+  "pinwheel_groups": {
+    "route-1-all": {
+      "label": "Route 1 (Completa)",
+      "location_ids": [
+        4,
+        6,
+        8
+      ]
+    }
+  },
+  "routes": [
+    {
+      "key": "starter-iki",
+      "name": "Iki Town (Inicial)",
+      "island": "Melemele",
+      "location_ids": [
+        10
+      ],
+      "pokeapi_area": "iki-town-area",
+      "encounters": [
+        {
+          "id": 722,
+          "name": "Rowlet",
+          "types": [
+            "Grass",
+            "Flying"
+          ],
+          "method": "Inicial",
+          "rate": 100
+        },
+        {
+          "id": 725,
+          "name": "Litten",
+          "types": [
+            "Fire"
+          ],
+          "method": "Inicial",
+          "rate": 100
+        },
+        {
+          "id": 728,
+          "name": "Popplio",
+          "types": [
+            "Water"
+          ],
+          "method": "Inicial",
+          "rate": 100
+        }
+      ]
+    },
+    {
+      "key": "route-1",
+      "name": "Route 1",
+      "island": "Melemele",
+      "location_ids": [
+        4
+      ],
+      "pokeapi_area": "alola-route-1-area",
+      "encounters": [
+        {
+          "id": 731,
+          "name": "Pikipek",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 734,
+          "name": "Yungoos",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama (Dia)",
+          "rate": 30
+        },
+        {
+          "id": 19,
+          "name": "Rattata (Alola)",
+          "types": [
+            "Dark",
+            "Normal"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 30
+        },
+        {
+          "id": 10,
+          "name": "Caterpie",
+          "types": [
+            "Bug"
+          ],
+          "method": "Grama",
+          "rate": 15
+        },
+        {
+          "id": 165,
+          "name": "Ledyba",
+          "types": [
+            "Bug",
+            "Flying"
+          ],
+          "method": "Grama (Dia)",
+          "rate": 15
+        },
+        {
+          "id": 167,
+          "name": "Spinarak",
+          "types": [
+            "Bug",
+            "Poison"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 15
+        },
+        {
+          "id": 736,
+          "name": "Grubbin",
+          "types": [
+            "Bug"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 172,
+          "name": "Pichu",
+          "types": [
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 5
+        },
+        {
+          "id": 438,
+          "name": "Bonsly",
+          "types": [
+            "Rock"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-1-outskirts",
+      "name": "Route 1 (Hau'oli Outskirts)",
+      "island": "Melemele",
+      "location_ids": [
+        6
+      ],
+      "pokeapi_area": "alola-route-1-hauoli-outskirts",
+      "encounters": [
+        {
+          "id": 278,
+          "name": "Wingull",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 79,
+          "name": "Slowpoke",
+          "types": [
+            "Water",
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 731,
+          "name": "Pikipek",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 734,
+          "name": "Yungoos",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama (Dia)",
+          "rate": 20
+        },
+        {
+          "id": 19,
+          "name": "Rattata (Alola)",
+          "types": [
+            "Dark",
+            "Normal"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 20
+        },
+        {
+          "id": 686,
+          "name": "Inkay",
+          "types": [
+            "Dark",
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-1-school",
+      "name": "Route 1 (Trainers' School)",
+      "island": "Melemele",
+      "location_ids": [
+        8
+      ],
+      "pokeapi_area": "trainers-school-area",
+      "encounters": [
+        {
+          "id": 81,
+          "name": "Magnemite",
+          "types": [
+            "Electric",
+            "Steel"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 52,
+          "name": "Meowth (Alola)",
+          "types": [
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 88,
+          "name": "Grimer (Alola)",
+          "types": [
+            "Poison",
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 278,
+          "name": "Wingull",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 439,
+          "name": "Mime Jr.",
+          "types": [
+            "Psychic",
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "hauoli-city",
+      "name": "Hau'oli City",
+      "island": "Melemele",
+      "location_ids": [
+        22,
+        24,
+        26,
+        28
+      ],
+      "pokeapi_area": "hauoli-city-shopping-district",
+      "encounters": [
+        {
+          "id": 63,
+          "name": "Abra",
+          "types": [
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 81,
+          "name": "Magnemite",
+          "types": [
+            "Electric",
+            "Steel"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 88,
+          "name": "Grimer (Alola)",
+          "types": [
+            "Poison",
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 52,
+          "name": "Meowth (Alola)",
+          "types": [
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 15
+        },
+        {
+          "id": 172,
+          "name": "Pichu",
+          "types": [
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 676,
+          "name": "Furfrou",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 15
+        }
+      ]
+    },
+    {
+      "key": "route-2",
+      "name": "Route 2",
+      "island": "Melemele",
+      "location_ids": [
+        18,
+        32
+      ],
+      "pokeapi_area": "alola-route-2-main",
+      "encounters": [
+        {
+          "id": 21,
+          "name": "Spearow",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 58,
+          "name": "Growlithe",
+          "types": [
+            "Fire"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 96,
+          "name": "Drowzee",
+          "types": [
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 296,
+          "name": "Makuhita",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 15
+        },
+        {
+          "id": 235,
+          "name": "Smeargle",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 742,
+          "name": "Cutiefly",
+          "types": [
+            "Bug",
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 739,
+          "name": "Crabrawler",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Berry Pile",
+          "rate": 100
+        }
+      ]
+    },
+    {
+      "key": "hauoli-cemetery",
+      "name": "Hau'oli Cemetery",
+      "island": "Melemele",
+      "location_ids": [
+        30
+      ],
+      "pokeapi_area": "hauoli-cemetery-area",
+      "encounters": [
+        {
+          "id": 92,
+          "name": "Gastly",
+          "types": [
+            "Ghost",
+            "Poison"
+          ],
+          "method": "Grama",
+          "rate": 40
+        },
+        {
+          "id": 425,
+          "name": "Drifloon",
+          "types": [
+            "Ghost",
+            "Flying"
+          ],
+          "method": "Grama (Dia)",
+          "rate": 30
+        },
+        {
+          "id": 198,
+          "name": "Murkrow",
+          "types": [
+            "Dark",
+            "Flying"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 30
+        },
+        {
+          "id": 353,
+          "name": "Shuppet",
+          "types": [
+            "Ghost"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 20
+        },
+        {
+          "id": 708,
+          "name": "Phantump",
+          "types": [
+            "Ghost",
+            "Grass"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "verdant-cavern",
+      "name": "Verdant Cavern",
+      "island": "Melemele",
+      "location_ids": [
+        34,
+        36
+      ],
+      "pokeapi_area": "verdant-cavern-trial-site",
+      "encounters": [
+        {
+          "id": 41,
+          "name": "Zubat",
+          "types": [
+            "Poison",
+            "Flying"
+          ],
+          "method": "Caverna",
+          "rate": 50
+        },
+        {
+          "id": 50,
+          "name": "Diglett (Alola)",
+          "types": [
+            "Ground",
+            "Steel"
+          ],
+          "method": "Caverna",
+          "rate": 30
+        },
+        {
+          "id": 19,
+          "name": "Rattata (Alola)",
+          "types": [
+            "Dark",
+            "Normal"
+          ],
+          "method": "Caverna",
+          "rate": 20
+        },
+        {
+          "id": 714,
+          "name": "Noibat",
+          "types": [
+            "Flying",
+            "Dragon"
+          ],
+          "method": "Caverna",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-3",
+      "name": "Route 3",
+      "island": "Melemele",
+      "location_ids": [
+        20
+      ],
+      "pokeapi_area": "alola-route-3-area",
+      "encounters": [
+        {
+          "id": 742,
+          "name": "Cutiefly",
+          "types": [
+            "Bug",
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 56,
+          "name": "Mankey",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 21,
+          "name": "Spearow",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 701,
+          "name": "Hawlucha",
+          "types": [
+            "Fighting",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 371,
+          "name": "Bagon",
+          "types": [
+            "Dragon"
+          ],
+          "method": "Grama (Sul)",
+          "rate": 1
+        }
+      ]
+    },
+    {
+      "key": "melemele-meadow",
+      "name": "Melemele Meadow",
+      "island": "Melemele",
+      "location_ids": [
+        38
+      ],
+      "pokeapi_area": "melemele-meadow-area",
+      "encounters": [
+        {
+          "id": 742,
+          "name": "Cutiefly",
+          "types": [
+            "Bug",
+            "Fairy"
+          ],
+          "method": "Flores",
+          "rate": 40
+        },
+        {
+          "id": 741,
+          "name": "Oricorio (Pom-Pom)",
+          "types": [
+            "Electric",
+            "Flying"
+          ],
+          "method": "Flores",
+          "rate": 20
+        },
+        {
+          "id": 548,
+          "name": "Petilil",
+          "types": [
+            "Grass"
+          ],
+          "method": "Flores (Ultra Moon)",
+          "rate": 20
+        },
+        {
+          "id": 669,
+          "name": "Flabébé",
+          "types": [
+            "Fairy"
+          ],
+          "method": "Flores",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "seaward-cave",
+      "name": "Seaward Cave",
+      "island": "Melemele",
+      "location_ids": [
+        40
+      ],
+      "pokeapi_area": "seaward-cave-area",
+      "encounters": [
+        {
+          "id": 41,
+          "name": "Zubat",
+          "types": [
+            "Poison",
+            "Flying"
+          ],
+          "method": "Caverna",
+          "rate": 50
+        },
+        {
+          "id": 50,
+          "name": "Diglett (Alola)",
+          "types": [
+            "Ground",
+            "Steel"
+          ],
+          "method": "Caverna",
+          "rate": 30
+        },
+        {
+          "id": 238,
+          "name": "Smoochum",
+          "types": [
+            "Ice",
+            "Psychic"
+          ],
+          "method": "Caverna",
+          "rate": 10
+        },
+        {
+          "id": 225,
+          "name": "Delibird",
+          "types": [
+            "Ice",
+            "Flying"
+          ],
+          "method": "Caverna",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "kalae-bay",
+      "name": "Kala'e Bay",
+      "island": "Melemele",
+      "location_ids": [
+        42
+      ],
+      "pokeapi_area": "kalae-bay-area",
+      "encounters": [
+        {
+          "id": 278,
+          "name": "Wingull",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 79,
+          "name": "Slowpoke",
+          "types": [
+            "Water",
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 371,
+          "name": "Bagon",
+          "types": [
+            "Dragon"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 72,
+          "name": "Tentacool",
+          "types": [
+            "Water",
+            "Poison"
+          ],
+          "method": "Surf",
+          "rate": 40
+        }
+      ]
+    },
+    {
+      "key": "ten-carat-hill",
+      "name": "Ten Carat Hill",
+      "island": "Melemele",
+      "location_ids": [
+        44,
+        46
+      ],
+      "pokeapi_area": "ten-carat-hill-area",
+      "encounters": [
+        {
+          "id": 744,
+          "name": "Rockruff",
+          "types": [
+            "Rock"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 524,
+          "name": "Roggenrola",
+          "types": [
+            "Rock"
+          ],
+          "method": "Caverna",
+          "rate": 30
+        },
+        {
+          "id": 703,
+          "name": "Carbink",
+          "types": [
+            "Rock",
+            "Fairy"
+          ],
+          "method": "Caverna",
+          "rate": 20
+        },
+        {
+          "id": 303,
+          "name": "Mawile",
+          "types": [
+            "Steel",
+            "Fairy"
+          ],
+          "method": "Caverna",
+          "rate": 15
+        },
+        {
+          "id": 66,
+          "name": "Machop",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "route-4",
+      "name": "Route 4",
+      "island": "Akala",
+      "location_ids": [
+        52
+      ],
+      "pokeapi_area": "alola-route-4-area",
+      "encounters": [
+        {
+          "id": 749,
+          "name": "Mudbray",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 506,
+          "name": "Lillipup",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 736,
+          "name": "Grubbin",
+          "types": [
+            "Bug"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 133,
+          "name": "Eevee",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 5
+        },
+        {
+          "id": 174,
+          "name": "Igglybuff",
+          "types": [
+            "Normal",
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "paniola-town",
+      "name": "Paniola Town",
+      "island": "Akala",
+      "location_ids": [
+        54
+      ],
+      "pokeapi_area": "paniola-town-area",
+      "encounters": [
+        {
+          "id": 129,
+          "name": "Magikarp",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 60
+        },
+        {
+          "id": 339,
+          "name": "Barboach",
+          "types": [
+            "Water",
+            "Ground"
+          ],
+          "method": "Pesca",
+          "rate": 30
+        }
+      ]
+    },
+    {
+      "key": "paniola-ranch",
+      "name": "Paniola Ranch",
+      "island": "Akala",
+      "location_ids": [
+        56
+      ],
+      "pokeapi_area": "paniola-ranch-area",
+      "encounters": [
+        {
+          "id": 749,
+          "name": "Mudbray",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 506,
+          "name": "Lillipup",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 179,
+          "name": "Mareep",
+          "types": [
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 128,
+          "name": "Tauros",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 241,
+          "name": "Miltank",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-5",
+      "name": "Route 5",
+      "island": "Akala",
+      "location_ids": [
+        58
+      ],
+      "pokeapi_area": "alola-route-5-north",
+      "encounters": [
+        {
+          "id": 753,
+          "name": "Fomantis",
+          "types": [
+            "Grass"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 731,
+          "name": "Pikipek",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 736,
+          "name": "Grubbin",
+          "types": [
+            "Bug"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 133,
+          "name": "Eevee",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 714,
+          "name": "Noibat",
+          "types": [
+            "Flying",
+            "Dragon"
+          ],
+          "method": "Embuscada",
+          "rate": 15
+        }
+      ]
+    },
+    {
+      "key": "brooklet-hill",
+      "name": "Brooklet Hill",
+      "island": "Akala",
+      "location_ids": [
+        60,
+        62
+      ],
+      "pokeapi_area": "brooklet-hill-area",
+      "encounters": [
+        {
+          "id": 751,
+          "name": "Dewpider",
+          "types": [
+            "Water",
+            "Bug"
+          ],
+          "method": "Grama / Água",
+          "rate": 35
+        },
+        {
+          "id": 60,
+          "name": "Poliwag",
+          "types": [
+            "Water"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 54,
+          "name": "Psyduck",
+          "types": [
+            "Water"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 746,
+          "name": "Wishiwashi",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 40
+        },
+        {
+          "id": 118,
+          "name": "Goldeen",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 30
+        }
+      ]
+    },
+    {
+      "key": "route-6",
+      "name": "Route 6",
+      "island": "Akala",
+      "location_ids": [
+        64
+      ],
+      "pokeapi_area": "alola-route-6-area",
+      "encounters": [
+        {
+          "id": 749,
+          "name": "Mudbray",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 174,
+          "name": "Igglybuff",
+          "types": [
+            "Normal",
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 133,
+          "name": "Eevee",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 741,
+          "name": "Oricorio (Pa'u)",
+          "types": [
+            "Psychic",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "route-7",
+      "name": "Route 7",
+      "island": "Akala",
+      "location_ids": [
+        66
+      ],
+      "pokeapi_area": "alola-route-7-area",
+      "encounters": [
+        {
+          "id": 769,
+          "name": "Sandygast",
+          "types": [
+            "Ghost",
+            "Ground"
+          ],
+          "method": "Areia",
+          "rate": 30
+        },
+        {
+          "id": 120,
+          "name": "Staryu",
+          "types": [
+            "Water"
+          ],
+          "method": "Areia",
+          "rate": 25
+        },
+        {
+          "id": 771,
+          "name": "Pyukumuku",
+          "types": [
+            "Water"
+          ],
+          "method": "Surf",
+          "rate": 30
+        },
+        {
+          "id": 72,
+          "name": "Tentacool",
+          "types": [
+            "Water",
+            "Poison"
+          ],
+          "method": "Surf",
+          "rate": 40
+        }
+      ]
+    },
+    {
+      "key": "wela-volcano-park",
+      "name": "Wela Volcano Park",
+      "island": "Akala",
+      "location_ids": [
+        68,
+        70
+      ],
+      "pokeapi_area": "wela-volcano-park-area",
+      "encounters": [
+        {
+          "id": 757,
+          "name": "Salandit",
+          "types": [
+            "Poison",
+            "Fire"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 104,
+          "name": "Cubone",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 240,
+          "name": "Magby",
+          "types": [
+            "Fire"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 661,
+          "name": "Fletchling",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 115,
+          "name": "Kangaskhan",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 5
+        }
+      ]
+    },
+    {
+      "key": "route-8",
+      "name": "Route 8",
+      "island": "Akala",
+      "location_ids": [
+        72
+      ],
+      "pokeapi_area": "alola-route-8-area",
+      "encounters": [
+        {
+          "id": 759,
+          "name": "Stufful",
+          "types": [
+            "Normal",
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 732,
+          "name": "Trumbeak",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 662,
+          "name": "Fletchinder",
+          "types": [
+            "Fire",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 767,
+          "name": "Wimpod",
+          "types": [
+            "Bug",
+            "Water"
+          ],
+          "method": "Overworld",
+          "rate": 100
+        }
+      ]
+    },
+    {
+      "key": "lush-jungle",
+      "name": "Lush Jungle",
+      "island": "Akala",
+      "location_ids": [
+        74,
+        76
+      ],
+      "pokeapi_area": "lush-jungle-area",
+      "encounters": [
+        {
+          "id": 753,
+          "name": "Fomantis",
+          "types": [
+            "Grass"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 755,
+          "name": "Morelull",
+          "types": [
+            "Grass",
+            "Fairy"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 25
+        },
+        {
+          "id": 761,
+          "name": "Bounsweet",
+          "types": [
+            "Grass"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 764,
+          "name": "Comfey",
+          "types": [
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 765,
+          "name": "Oranguru",
+          "types": [
+            "Normal",
+            "Psychic"
+          ],
+          "method": "Grama (Ultra Moon)",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "digletts-tunnel",
+      "name": "Diglett's Tunnel",
+      "island": "Akala",
+      "location_ids": [
+        78
+      ],
+      "pokeapi_area": "digletts-tunnel-area",
+      "encounters": [
+        {
+          "id": 50,
+          "name": "Diglett (Alola)",
+          "types": [
+            "Ground",
+            "Steel"
+          ],
+          "method": "Caverna",
+          "rate": 50
+        },
+        {
+          "id": 41,
+          "name": "Zubat",
+          "types": [
+            "Poison",
+            "Flying"
+          ],
+          "method": "Caverna",
+          "rate": 35
+        },
+        {
+          "id": 246,
+          "name": "Larvitar",
+          "types": [
+            "Rock",
+            "Ground"
+          ],
+          "method": "Caverna",
+          "rate": 15
+        }
+      ]
+    },
+    {
+      "key": "route-9",
+      "name": "Route 9",
+      "island": "Akala",
+      "location_ids": [
+        80
+      ],
+      "pokeapi_area": "alola-route-9-area",
+      "encounters": [
+        {
+          "id": 747,
+          "name": "Mareanie",
+          "types": [
+            "Poison",
+            "Water"
+          ],
+          "method": "Pesca (SOS)",
+          "rate": 20
+        },
+        {
+          "id": 222,
+          "name": "Corsola",
+          "types": [
+            "Water",
+            "Rock"
+          ],
+          "method": "Pesca",
+          "rate": 30
+        },
+        {
+          "id": 370,
+          "name": "Luvdisc",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 40
+        }
+      ]
+    },
+    {
+      "key": "malie-garden",
+      "name": "Malie Garden",
+      "island": "Ula'ula",
+      "location_ids": [
+        94
+      ],
+      "pokeapi_area": "malie-garden-area",
+      "encounters": [
+        {
+          "id": 52,
+          "name": "Meowth (Alola)",
+          "types": [
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 54,
+          "name": "Psyduck",
+          "types": [
+            "Water"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 60,
+          "name": "Poliwhirl",
+          "types": [
+            "Water"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 283,
+          "name": "Surskit",
+          "types": [
+            "Bug",
+            "Water"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 129,
+          "name": "Magikarp",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 50
+        }
+      ]
+    },
+    {
+      "key": "route-10",
+      "name": "Route 10",
+      "island": "Ula'ula",
+      "location_ids": [
+        96
+      ],
+      "pokeapi_area": "alola-route-10-area",
+      "encounters": [
+        {
+          "id": 227,
+          "name": "Skarmory",
+          "types": [
+            "Steel",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 22,
+          "name": "Fearow",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 674,
+          "name": "Pancham",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 734,
+          "name": "Yungoos",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 25
+        }
+      ]
+    },
+    {
+      "key": "mount-hokulani",
+      "name": "Mount Hokulani",
+      "island": "Ula'ula",
+      "location_ids": [
+        98
+      ],
+      "pokeapi_area": "mount-hokulani-area",
+      "encounters": [
+        {
+          "id": 774,
+          "name": "Minior",
+          "types": [
+            "Rock",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 374,
+          "name": "Beldum",
+          "types": [
+            "Steel",
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 132,
+          "name": "Ditto",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 10
+        },
+        {
+          "id": 173,
+          "name": "Cleffa",
+          "types": [
+            "Fairy"
+          ],
+          "method": "Grama (Noite)",
+          "rate": 20
+        },
+        {
+          "id": 239,
+          "name": "Elekid",
+          "types": [
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 15
+        }
+      ]
+    },
+    {
+      "key": "route-11",
+      "name": "Route 11",
+      "island": "Ula'ula",
+      "location_ids": [
+        100
+      ],
+      "pokeapi_area": "alola-route-11-area",
+      "encounters": [
+        {
+          "id": 775,
+          "name": "Komala",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 674,
+          "name": "Pancham",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 732,
+          "name": "Trumbeak",
+          "types": [
+            "Normal",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 127,
+          "name": "Pinsir",
+          "types": [
+            "Bug"
+          ],
+          "method": "Grama",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-12",
+      "name": "Route 12",
+      "island": "Ula'ula",
+      "location_ids": [
+        102
+      ],
+      "pokeapi_area": "alola-route-12-area",
+      "encounters": [
+        {
+          "id": 749,
+          "name": "Mudbray",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 74,
+          "name": "Geodude (Alola)",
+          "types": [
+            "Rock",
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 324,
+          "name": "Torkoal",
+          "types": [
+            "Fire"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 228,
+          "name": "Houndour",
+          "types": [
+            "Dark",
+            "Fire"
+          ],
+          "method": "Grama (Ultra Moon)",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "blush-mountain",
+      "name": "Blush Mountain",
+      "island": "Ula'ula",
+      "location_ids": [
+        104
+      ],
+      "pokeapi_area": "blush-mountain-area",
+      "encounters": [
+        {
+          "id": 74,
+          "name": "Geodude (Alola)",
+          "types": [
+            "Rock",
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 777,
+          "name": "Togedemaru",
+          "types": [
+            "Electric",
+            "Steel"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 737,
+          "name": "Charjabug",
+          "types": [
+            "Bug",
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 776,
+          "name": "Turtonator",
+          "types": [
+            "Fire",
+            "Dragon"
+          ],
+          "method": "Grama (Ultra Sun)",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-13",
+      "name": "Route 13",
+      "island": "Ula'ula",
+      "location_ids": [
+        106
+      ],
+      "pokeapi_area": "alola-route-13-area",
+      "encounters": [
+        {
+          "id": 779,
+          "name": "Bruxish",
+          "types": [
+            "Water",
+            "Psychic"
+          ],
+          "method": "Pesca",
+          "rate": 30
+        },
+        {
+          "id": 129,
+          "name": "Magikarp",
+          "types": [
+            "Water"
+          ],
+          "method": "Pesca",
+          "rate": 50
+        }
+      ]
+    },
+    {
+      "key": "tapu-village",
+      "name": "Tapu Village",
+      "island": "Ula'ula",
+      "location_ids": [
+        108
+      ],
+      "pokeapi_area": "tapu-village-area",
+      "encounters": [
+        {
+          "id": 27,
+          "name": "Sandshrew (Alola)",
+          "types": [
+            "Ice",
+            "Steel"
+          ],
+          "method": "Grama (Ultra Moon)",
+          "rate": 30
+        },
+        {
+          "id": 359,
+          "name": "Absol",
+          "types": [
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 361,
+          "name": "Snorunt",
+          "types": [
+            "Ice"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 582,
+          "name": "Vanillite",
+          "types": [
+            "Ice"
+          ],
+          "method": "Grama (SOS)",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "route-14",
+      "name": "Route 14",
+      "island": "Ula'ula",
+      "location_ids": [
+        110
+      ],
+      "pokeapi_area": "alola-route-14-area",
+      "encounters": [
+        {
+          "id": 279,
+          "name": "Pelipper",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Surf",
+          "rate": 40
+        },
+        {
+          "id": 73,
+          "name": "Tentacruel",
+          "types": [
+            "Water",
+            "Poison"
+          ],
+          "method": "Surf",
+          "rate": 30
+        },
+        {
+          "id": 592,
+          "name": "Frillish",
+          "types": [
+            "Water",
+            "Ghost"
+          ],
+          "method": "Surf",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "thrifty-megamart",
+      "name": "Thrifty Megamart (Abandoned Site)",
+      "island": "Ula'ula",
+      "location_ids": [
+        112
+      ],
+      "pokeapi_area": "thrifty-megamart-area",
+      "encounters": [
+        {
+          "id": 778,
+          "name": "Mimikyu",
+          "types": [
+            "Ghost",
+            "Fairy"
+          ],
+          "method": "Interior",
+          "rate": 10
+        },
+        {
+          "id": 93,
+          "name": "Haunter",
+          "types": [
+            "Ghost",
+            "Poison"
+          ],
+          "method": "Interior",
+          "rate": 30
+        },
+        {
+          "id": 42,
+          "name": "Golbat",
+          "types": [
+            "Poison",
+            "Flying"
+          ],
+          "method": "Interior",
+          "rate": 30
+        },
+        {
+          "id": 707,
+          "name": "Klefki",
+          "types": [
+            "Steel",
+            "Fairy"
+          ],
+          "method": "Interior",
+          "rate": 30
+        }
+      ]
+    },
+    {
+      "key": "haina-desert",
+      "name": "Haina Desert",
+      "island": "Ula'ula",
+      "location_ids": [
+        114
+      ],
+      "pokeapi_area": "haina-desert-area",
+      "encounters": [
+        {
+          "id": 552,
+          "name": "Krokorok",
+          "types": [
+            "Ground",
+            "Dark"
+          ],
+          "method": "Areia",
+          "rate": 35
+        },
+        {
+          "id": 328,
+          "name": "Trapinch",
+          "types": [
+            "Ground"
+          ],
+          "method": "Areia",
+          "rate": 25
+        },
+        {
+          "id": 343,
+          "name": "Baltoy",
+          "types": [
+            "Ground",
+            "Psychic"
+          ],
+          "method": "Areia",
+          "rate": 20
+        },
+        {
+          "id": 444,
+          "name": "Gabite",
+          "types": [
+            "Dragon",
+            "Ground"
+          ],
+          "method": "Areia (SOS)",
+          "rate": 10
+        }
+      ]
+    },
+    {
+      "key": "route-15",
+      "name": "Route 15 / 16",
+      "island": "Ula'ula",
+      "location_ids": [
+        116,
+        118
+      ],
+      "pokeapi_area": "alola-route-15-area",
+      "encounters": [
+        {
+          "id": 20,
+          "name": "Raticate (Alola)",
+          "types": [
+            "Dark",
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 735,
+          "name": "Gumshoos",
+          "types": [
+            "Normal"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 279,
+          "name": "Pelipper",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 79,
+          "name": "Slowpoke",
+          "types": [
+            "Water",
+            "Psychic"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "ulaula-meadow",
+      "name": "Ula'ula Meadow",
+      "island": "Ula'ula",
+      "location_ids": [
+        120
+      ],
+      "pokeapi_area": "ulaula-meadow-area",
+      "encounters": [
+        {
+          "id": 743,
+          "name": "Ribombee",
+          "types": [
+            "Bug",
+            "Fairy"
+          ],
+          "method": "Flores",
+          "rate": 30
+        },
+        {
+          "id": 741,
+          "name": "Oricorio (Baile)",
+          "types": [
+            "Fire",
+            "Flying"
+          ],
+          "method": "Flores",
+          "rate": 25
+        },
+        {
+          "id": 549,
+          "name": "Lilligant",
+          "types": [
+            "Grass"
+          ],
+          "method": "Flores (Ultra Moon)",
+          "rate": 20
+        },
+        {
+          "id": 166,
+          "name": "Ledian",
+          "types": [
+            "Bug",
+            "Flying"
+          ],
+          "method": "Flores",
+          "rate": 25
+        }
+      ]
+    },
+    {
+      "key": "route-17",
+      "name": "Route 17",
+      "island": "Ula'ula",
+      "location_ids": [
+        122
+      ],
+      "pokeapi_area": "alola-route-17-area",
+      "encounters": [
+        {
+          "id": 624,
+          "name": "Pawniard",
+          "types": [
+            "Dark",
+            "Steel"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 227,
+          "name": "Skarmory",
+          "types": [
+            "Steel",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 675,
+          "name": "Pangoro",
+          "types": [
+            "Fighting",
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 75,
+          "name": "Graveler (Alola)",
+          "types": [
+            "Rock",
+            "Electric"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "mount-lanakila",
+      "name": "Mount Lanakila",
+      "island": "Ula'ula",
+      "location_ids": [
+        126,
+        128
+      ],
+      "pokeapi_area": "mount-lanakila-area",
+      "encounters": [
+        {
+          "id": 359,
+          "name": "Absol",
+          "types": [
+            "Dark"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 362,
+          "name": "Glalie",
+          "types": [
+            "Ice"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 215,
+          "name": "Sneasel",
+          "types": [
+            "Dark",
+            "Ice"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 740,
+          "name": "Crabominable",
+          "types": [
+            "Fighting",
+            "Ice"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "poni-wilds",
+      "name": "Poni Wilds",
+      "island": "Poni",
+      "location_ids": [
+        134
+      ],
+      "pokeapi_area": "poni-wilds-area",
+      "encounters": [
+        {
+          "id": 279,
+          "name": "Pelipper",
+          "types": [
+            "Water",
+            "Flying"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 423,
+          "name": "Gastrodon",
+          "types": [
+            "Water",
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 210,
+          "name": "Granbull",
+          "types": [
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 103,
+          "name": "Exeggutor (Alola)",
+          "types": [
+            "Grass",
+            "Dragon"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "ancient-poni-path",
+      "name": "Ancient Poni Path",
+      "island": "Poni",
+      "location_ids": [
+        136
+      ],
+      "pokeapi_area": "ancient-poni-path-area",
+      "encounters": [
+        {
+          "id": 750,
+          "name": "Mudsdale",
+          "types": [
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 30
+        },
+        {
+          "id": 210,
+          "name": "Granbull",
+          "types": [
+            "Fairy"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 423,
+          "name": "Gastrodon",
+          "types": [
+            "Water",
+            "Ground"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 760,
+          "name": "Bewear",
+          "types": [
+            "Normal",
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 20
+        }
+      ]
+    },
+    {
+      "key": "vast-poni-canyon",
+      "name": "Vast Poni Canyon",
+      "island": "Poni",
+      "location_ids": [
+        140
+      ],
+      "pokeapi_area": "vast-poni-canyon-area",
+      "encounters": [
+        {
+          "id": 782,
+          "name": "Jangmo-o",
+          "types": [
+            "Dragon"
+          ],
+          "method": "Grama",
+          "rate": 15
+        },
+        {
+          "id": 745,
+          "name": "Lycanroc",
+          "types": [
+            "Rock"
+          ],
+          "method": "Grama",
+          "rate": 25
+        },
+        {
+          "id": 620,
+          "name": "Mienshao",
+          "types": [
+            "Fighting"
+          ],
+          "method": "Grama",
+          "rate": 20
+        },
+        {
+          "id": 42,
+          "name": "Golbat",
+          "types": [
+            "Poison",
+            "Flying"
+          ],
+          "method": "Caverna",
+          "rate": 30
+        },
+        {
+          "id": 51,
+          "name": "Dugtrio (Alola)",
+          "types": [
+            "Ground",
+            "Steel"
+          ],
+          "method": "Caverna",
+          "rate": 25
+        }
+      ]
+    }
+  ]
+}

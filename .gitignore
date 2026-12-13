@@ -1,0 +1,4 @@
+node_modules/
+data/run_state.json
+data/run_state.json.tmp
+.DS_Store

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pokémon Ultra Moon — Soul Link Web</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="brand">
+      <span class="moon-orb"></span>
+      <div>
+        <h1>Ultra Moon <span class="badge-soul">SOUL LINK WEB</span></h1>
+        <p class="subtitle">Sincronização direta pelo navegador • Sem Python</p>
+      </div>
+    </div>
+
+    <div class="room-controls">
+      <input type="text" id="roomInput" value="alola-squad" placeholder="ID da Sala" title="ID da Sala" />
+      <input type="text" id="playerInput" placeholder="Seu Nome" title="Seu nome de jogador" />
+      <button id="joinBtn" class="btn btn-primary">Entrar</button>
+    </div>
+
+    <div class="players-bar" id="playersBar"></div>
+  </header>
+
+  <main class="container">
+    <!-- BARRA DE VÍNCULO COM O SAVE DO AZAHAR -->
+    <section class="save-bar" id="saveBar">
+      <div class="save-status-info">
+        <span class="pulse-dot" id="watchDot"></span>
+        <div>
+          <strong id="watchTitle">Save do Azahar não vinculado</strong>
+          <p class="subtitle" id="watchSubtitle">
+            Selecione o arquivo <code>main</code> do Pokémon Ultra Moon para sincronizar automaticamente ao salvar.
+          </p>
+        </div>
+      </div>
+
+      <div class="save-actions">
+        <button id="reconnectSaveBtn" class="btn btn-ghost hidden" title="Reativar permissão do save usado anteriormente">
+          Reativar Save Anterior
+        </button>
+        <button id="linkSaveBtn" class="btn btn-accent">
+          Vincular Save do Azahar (Auto)
+        </button>
+        <label class="btn btn-ghost" title="Enviar o arquivo 'main' manualmente (para Firefox, celular ou HTTP sem HTTPS)">
+          Enviar Save (Manual)
+          <input type="file" id="manualFileInput" hidden />
+        </label>
+        <button id="copyPathBtn" class="btn btn-ghost" title="Copia %APPDATA%\Azahar\sdmc\Nintendo 3DS para colar na janela de arquivo">
+          Copiar Caminho Azahar
+        </button>
+      </div>
+    </section>
+
+    <div class="toolbar" id="toolbar">
+      <nav class="tabs">
+        <button class="tab active" data-tab="links">Links &amp; Times (<span id="countLinks">0</span>)</button>
+        <button class="tab" data-tab="routes">Rotas &amp; Encontros (<span id="countRoutes">0</span>)</button>
+        <button class="tab" data-tab="graveyard">Cemitério (<span id="countDead">0</span>)</button>
+      </nav>
+
+      <div class="settings-inline">
+        <label title="Mover um Pokémon para esta Box no Azahar marca o link como morto">
+          Box Cemitério:
+          <input type="number" id="graveyardBoxInput" min="1" max="32" value="32" />
+        </label>
+        <label class="checkbox-label" title="Agrupa Route 1, Hau'oli Outskirts e Trainers' School em 1 captura">
+          <input type="checkbox" id="pinwheelInput" />
+          Agrupar Route 1
+        </label>
+        <a href="?overlay=1" target="_blank" class="btn btn-ghost" title="Abrir versão limpa para OBS / Discord">Modo OBS</a>
+      </div>
+    </div>
+
+    <div id="conflictBanner" class="alert-banner hidden"></div>
+
+    <!-- ABA 1: LINKS ATIVOS -->
+    <section id="tab-links" class="tab-panel active">
+      <div class="filter-row">
+        <label class="checkbox-label">
+          <input type="checkbox" id="onlyPartyCheckbox" />
+          Mostrar apenas pares na Party ativa
+        </label>
+      </div>
+      <div id="linksGrid" class="links-grid"></div>
+    </section>
+
+    <!-- ABA 2: ROTAS & ENCONTROS -->
+    <section id="tab-routes" class="tab-panel">
+      <div class="filter-row">
+        <select id="islandFilter">
+          <option value="ALL">Todas as Ilhas de Alola</option>
+          <option value="Melemele">Melemele Island</option>
+          <option value="Akala">Akala Island</option>
+          <option value="Ula'ula">Ula'ula Island</option>
+          <option value="Poni">Poni Island</option>
+        </select>
+        <select id="statusFilter">
+          <option value="ALL">Todas as Rotas</option>
+          <option value="PENDING">Pendentes (Falta capturar)</option>
+          <option value="CAUGHT">Já Capturadas</option>
+        </select>
+        <input type="text" id="routeSearch" placeholder="Buscar rota ou Pokémon..." />
+      </div>
+      <div id="routesList" class="routes-list"></div>
+    </section>
+
+    <!-- ABA 3: CEMITÉRIO -->
+    <section id="tab-graveyard" class="tab-panel">
+      <div id="graveyardGrid" class="links-grid"></div>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="pk7_reader.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

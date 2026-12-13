@@ -1,0 +1,17 @@
+{
+  "name": "pokemon-ultramoon-soullink-web",
+  "version": "2.0.0",
+  "description": "Aplicação 100% Web em tempo real para Nuzlocke Soul Link de Pokémon Ultra Moon no Azahar",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "sync-pokeapi": "node scripts/sync_pokeapi.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
