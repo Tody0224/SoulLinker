@@ -65,12 +65,32 @@ export function formatKeyLabel(code, key = '') {
   return key ? key.toUpperCase() : code;
 }
 
+const _TMP_DEC_WORDS = new Uint32Array(12);
+const _SUBSTRUCTURE_ORDERS_G = [
+  0, 0, 0, 0, 0, 0,
+  1, 1, 2, 2, 3, 3,
+  1, 1, 2, 2, 3, 3,
+  1, 1, 2, 2, 3, 3
+];
+
 /**
  * Valida rapidamente se os 100 bytes em `heap[slotAddr..slotAddr+100]` correspondem a um
- * Pokémon legítimo da 3ª Geração (checksum oficial de 16 bits dos 48 bytes criptografados).
+ * Pokémon legítimo da 3ª Geração (checksum oficial de 16 bits + espécie válida).
  */
 function isValidGen3PokemonAt(heap, slotAddr) {
   if (slotAddr < 0 || slotAddr + 100 > heap.length) return false;
+
+  const level = heap[slotAddr + 0x54];
+  if (level < 1 || level > 100) return false;
+
+  const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
+  if (maxHp < 1 || maxHp > 999) return false;
+
+  const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
+  if (hp > maxHp) return false;
+
+  const miscFlags = heap[slotAddr + 0x13];
+  if ((miscFlags & 0x01) !== 0) return false; // Bad Egg
 
   const pid =
     (heap[slotAddr] |
@@ -87,40 +107,23 @@ function isValidGen3PokemonAt(heap, slotAddr) {
 
   if (pid === 0 && otId === 0) return false;
 
-  const miscFlags = heap[slotAddr + 0x13];
-  const isBadEgg = (miscFlags & 0x01) !== 0;
-  if (isBadEgg) return false;
-
-  const level = heap[slotAddr + 0x54];
-  const hp = heap[slotAddr + 0x56] | (heap[slotAddr + 0x57] << 8);
-  const maxHp = heap[slotAddr + 0x58] | (heap[slotAddr + 0x59] << 8);
-  if (level < 1 || level > 100 || maxHp < 1 || maxHp > 999 || hp > maxHp) return false;
-
   const storedChecksum = heap[slotAddr + 0x1c] | (heap[slotAddr + 0x1d] << 8);
   const key = (pid ^ otId) >>> 0;
 
-  const decWords = new Uint32Array(12);
   let computedChecksum = 0;
   for (let i = 0; i < 12; i++) {
     const off = slotAddr + 0x20 + i * 4;
     const encWord =
       (heap[off] | (heap[off + 1] << 8) | (heap[off + 2] << 16) | (heap[off + 3] << 24)) >>> 0;
     const decWord = (encWord ^ key) >>> 0;
-    decWords[i] = decWord;
+    _TMP_DEC_WORDS[i] = decWord;
     computedChecksum = (computedChecksum + (decWord & 0xffff) + ((decWord >>> 16) & 0xffff)) & 0xffff;
   }
 
   if (computedChecksum !== storedChecksum) return false;
 
-  // Valida também que a espécie descriptografada na subestrutura Growth é legítima (1..411)
-  const SUBSTRUCTURE_ORDERS_G = [
-    0, 0, 0, 0, 0, 0,
-    1, 1, 2, 2, 3, 3,
-    1, 1, 2, 2, 3, 3,
-    1, 1, 2, 2, 3, 3
-  ];
-  const growthWordStart = SUBSTRUCTURE_ORDERS_G[pid % 24] * 3;
-  const rawSpecies = decWords[growthWordStart] & 0xffff;
+  const growthWordStart = _SUBSTRUCTURE_ORDERS_G[pid % 24] * 3;
+  const rawSpecies = _TMP_DEC_WORDS[growthWordStart] & 0xffff;
   return rawSpecies >= 1 && rawSpecies <= 411;
 }
 
@@ -748,80 +751,99 @@ export class MgbaBridge {
     }
 
     const now = Date.now();
-    if (now - this.lastScanAt < 800) return;
+    if (now - this.lastScanAt < 1500) return;
     this.lastScanAt = now;
 
+    // mGBA WASM aloca EWRAM (256KB) e IWRAM (32KB) no início do heap (< 16MB)
+    const lowLimit = Math.min(heap.length - 0x48000, 0x01000000);
+    const layouts = this._getCandidateLayouts();
+    const prefVer = this.detectedLayout?.version || null;
+
+    let found = null;
+    let fallbackFound = null;
+    let foundIwram = null;
+
+    // Varredura única de baixa latência (<1-2ms) nas páginas de 4096 bytes dos primeiros 16MB
     if (!ewramOk) {
       this.cachedEwramBase = null;
       this.detectedLayout = null;
 
-      // 1A. Varredura rápida alinhada a página (4096 bytes) exigindo IWRAM adjacente viva (+0x40000)
-      let found = this._scanEwramStandard(heap, 4096, true);
+      for (let base = 0; base < lowLimit; base += 4096) {
+        if (foundIwram === null && base >= 0x40000 && this.isValidIwramAt(heap, base, prefVer, false)) {
+          foundIwram = base;
+        }
 
-      // 1B. Varredura rápida alinhada a página (4096 bytes) sem exigir IWRAM ainda
-      if (!found) {
-        found = this._scanEwramStandard(heap, 4096, false);
+        for (let l = 0; l < layouts.length; l++) {
+          const layout = layouts[l];
+          const count = heap[base + layout.countOff];
+          if (count < 1 || count > 6) continue;
+          if (!isValidGen3PokemonAt(heap, base + layout.partyOff)) continue;
+          if (count >= 2 && !isValidGen3PokemonAt(heap, base + layout.partyOff + 100)) continue;
+
+          if (this.isValidIwramAt(heap, base + 0x40000, layout.version, true)) {
+            found = { base, layout };
+            break;
+          }
+          if (!fallbackFound) {
+            fallbackFound = { base, layout };
+          }
+        }
+        if (found) break;
       }
 
-      // 2. Fallback alinhado a 8 bytes (dlmalloc alignment) com validação estrita de espécie + IWRAM adjacente
-      if (!found) {
-        found = this._scanEwramStandard(heap, 8, true);
+      if (!found && fallbackFound) {
+        found = fallbackFound;
       }
 
-      // 3. Fallback dinâmico para ROM hacks: localiza IWRAM pelos 3 ponteiros de SaveBlock e busca a party na EWRAM
-      if (!found) {
-        const maxBase = heap.length - 0x40000;
-        for (let base = 0x40000; base < heap.length - 0x8000; base += 4096) {
-          if (this.isValidIwramAt(heap, base, null, false)) {
-            const candidateEwram = base - 0x40000;
-            if (candidateEwram >= 0 && candidateEwram < maxBase) {
-              found = this._scanEwramDynamic(heap, candidateEwram);
-              if (found) {
-                this.cachedIwramBase = base;
-                break;
-              }
-            }
+      // Fallback dinâmico para ROM hacks: se localizamos a IWRAM pelos 3 ponteiros, checamos a EWRAM adjacente
+      if (!found && foundIwram !== null) {
+        const candidateEwram = foundIwram - 0x40000;
+        if (candidateEwram >= 0 && candidateEwram < lowLimit) {
+          found = this._scanEwramDynamic(heap, candidateEwram);
+          if (found) {
+            this.cachedIwramBase = foundIwram;
           }
         }
       }
 
-      // 4. Varredura dinâmica nos primeiros 16MB (a cada 3s) caso IWRAM e EWRAM tenham sido deslocados
-      if (!found && now - (this._lastDeepScanAt || 0) >= 3000) {
-        this._lastDeepScanAt = now;
-        const limit = Math.min(heap.length - 0x40000, 0x01000000);
-        for (let base = 0; base < limit; base += 4096) {
-          found = this._scanEwramDynamic(heap, base);
+      // Varredura dinâmica fatiada (no máximo 2 páginas por tick nos primeiros 2MB — <0.5ms, sem travar FPS)
+      if (!found) {
+        const dynLimit = Math.min(heap.length - 0x48000, 0x00200000);
+        let cursor = this._dynamicScanCursor || 0;
+        for (let checked = 0; checked < 2 && cursor < dynLimit; checked++, cursor += 4096) {
+          found = this._scanEwramDynamic(heap, cursor);
           if (found) break;
         }
+        this._dynamicScanCursor = cursor >= dynLimit ? 0 : cursor;
       }
 
       if (found) {
         this.cachedEwramBase = found.base;
         this.detectedLayout = found.layout;
       }
+    } else if (!iwramOk) {
+      for (let base = 0; base < lowLimit; base += 4096) {
+        if (this.isValidIwramAt(heap, base, prefVer, false)) {
+          foundIwram = base;
+          break;
+        }
+      }
     }
 
     if (!this.isValidIwramAt(heap, this.cachedIwramBase, this.detectedLayout?.version, true)) {
       this.cachedIwramBase = null;
-      const prefVer = this.detectedLayout?.version || null;
+      const ver = this.detectedLayout?.version || null;
 
-      // No mGBA, IWRAM é alocado imediatamente após EWRAM (ewramBase + 0x40000)
+      // No mGBA, IWRAM fica imediatamente após EWRAM (ewramBase + 0x40000)
       if (this.cachedEwramBase !== null) {
         const adjacentIwram = this.cachedEwramBase + 0x40000;
-        if (this.isValidIwramAt(heap, adjacentIwram, prefVer, true)) {
+        if (this.isValidIwramAt(heap, adjacentIwram, ver, true)) {
           this.cachedIwramBase = adjacentIwram;
         }
       }
 
-      // Caso contrário, busca apenas páginas alinhadas a 4096 bytes com os 3 ponteiros válidos de SaveBlock
-      if (this.cachedIwramBase === null) {
-        const maxBase = heap.length - 0x8000;
-        for (let base = 0; base < maxBase; base += 4096) {
-          if (this.isValidIwramAt(heap, base, prefVer, false)) {
-            this.cachedIwramBase = base;
-            break;
-          }
-        }
+      if (this.cachedIwramBase === null && foundIwram !== null) {
+        this.cachedIwramBase = foundIwram;
       }
     }
 

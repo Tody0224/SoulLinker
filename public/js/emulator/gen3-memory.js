@@ -190,6 +190,12 @@ export class Gen3MemoryMonitor {
     const boxed = [];
     for (let i = 0; i < totalSlots; i++) {
       const off = i * 80;
+      if (
+        (rawStorage[off] | rawStorage[off + 1] | rawStorage[off + 2] | rawStorage[off + 3] |
+         rawStorage[off + 4] | rawStorage[off + 5] | rawStorage[off + 6] | rawStorage[off + 7]) === 0
+      ) {
+        continue;
+      }
       const slice = rawStorage.subarray(off, off + 80);
       const mon = this.parsePokemonStruct(slice, storagePtr + 4 + off);
       if (mon) {
