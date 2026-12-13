@@ -1,12 +1,14 @@
 /**
  * Ponte direta com o core open-source mGBA WebAssembly (/vendor/mgba/mgba.js).
- * Mapeia EWRAM (0x02000000) e IWRAM (0x03000000) dentro do HEAPU8 do Emscripten
- * para leitura/escrita em tempo real sem depender do idioma da ROM.
+ * Corrige:
+ *  - Conflito de contexto 2D vs WebGL no <canvas id="gba-screen"> (causa de `indirect call to null`)
+ *  - Inicialização obrigatória de `FSInit()` antes de gravar a ROM e chamar `loadGame()`
+ *  - Pausa segura do `MainLoop` do Emscripten se o core falhar durante o boot
+ *  - Suporte a `HEAPU8` e `wasmMemory.buffer` para leitura/escrita da RAM (EWRAM / IWRAM)
  */
 export class MgbaBridge {
   constructor(canvasElement) {
     this.canvas = canvasElement;
-    this.ctx = canvasElement.getContext('2d');
     this.module = null;
     this.mode = 'IDLE'; // 'IDLE' | 'WASM' | 'SANDBOX'
     this.romLoaded = false;
@@ -17,6 +19,38 @@ export class MgbaBridge {
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.lastScanAt = 0;
+  }
+
+  /**
+   * Garante um <canvas id="gba-screen"> sem contexto '2d' travado.
+   * No HTML5, se `getContext('2d')` foi chamado antes no mesmo elemento,
+   * `getContext('webgl')` retorna null e o SDL2 do mGBA dispara `indirect call to null`.
+   */
+  getCleanCanvas() {
+    const current = document.getElementById('gba-screen') || this.canvas;
+    if (!current || !current.parentNode) return this.canvas;
+
+    const fresh = document.createElement('canvas');
+    fresh.id = current.id || 'gba-screen';
+    fresh.width = current.width || 240;
+    fresh.height = current.height || 160;
+    fresh.tabIndex = 0;
+
+    current.parentNode.replaceChild(fresh, current);
+    this.canvas = fresh;
+    return fresh;
+  }
+
+  stopMainLoopSafely() {
+    try {
+      this.module?.pauseGame?.();
+    } catch {}
+    try {
+      this.module?.pauseMainLoop?.();
+    } catch {}
+    try {
+      this.module?.Browser?.mainLoop?.pause?.();
+    } catch {}
   }
 
   async computeSha1(arrayBuffer) {
@@ -54,22 +88,53 @@ export class MgbaBridge {
 
     if (typeof mGBAFactory === 'function') {
       try {
+        // Para loop anterior se já havia uma instância rodando
+        this.stopMainLoopSafely();
+        this.module = null;
+
+        // Cria canvas limpo para o WebGL/SDL2
+        const cleanCanvas = this.getCleanCanvas();
+
         this.module = await mGBAFactory({
-          canvas: this.canvas,
+          canvas: cleanCanvas,
           locateFile: (path) => `/vendor/mgba/${path}`
         });
 
-        for (const dir of ['/roms', '/data', '/data/saves']) {
+        // Obrigatório nas builds @thenick775/mgba-wasm antes de escrever arquivos ou chamar loadGame
+        if (typeof this.module.FSInit === 'function') {
+          await this.module.FSInit();
+        }
+
+        for (const dir of ['/roms', '/data', '/data/games', '/data/saves']) {
           try {
-            this.module.FS.mkdir(dir);
+            if (typeof this.module.FS.mkdirTree === 'function') {
+              this.module.FS.mkdirTree(dir);
+            } else {
+              this.module.FS.mkdir(dir);
+            }
           } catch {
             // Diretório já existe
           }
         }
 
-        const romPath = `/roms/${file.name}`;
+        const extMatch = file.name.match(/\.(gba|gbc|gb)$/i);
+        const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
+        const romPath = `/data/games/active_rom.${ext}`;
+
+        try {
+          this.module.FS.unlink(romPath);
+        } catch {}
+
         this.module.FS.writeFile(romPath, bytes);
-        this.module.loadGame(romPath);
+
+        const loaded = this.module.loadGame(romPath);
+        if (loaded === false || loaded === 0) {
+          throw new Error(`loadGame('${romPath}') retornou falso.`);
+        }
+
+        if (typeof this.module.resumeGame === 'function') {
+          this.module.resumeGame();
+        }
 
         if (typeof this.module.setVolume === 'function') {
           this.module.setVolume(0.6);
@@ -77,9 +142,12 @@ export class MgbaBridge {
 
         this.mode = 'WASM';
         this.romLoaded = true;
+        this.hideSandboxOverlay();
+        this.canvas.focus();
         return { mode: 'WASM', romName: this.romName, romHash: this.romHash };
       } catch (err) {
         console.warn('[mGBA Bridge] Falha ao iniciar core WASM, usando fallback Sandbox:', err);
+        this.stopMainLoopSafely();
       }
     }
 
@@ -90,6 +158,7 @@ export class MgbaBridge {
   }
 
   activateSandboxDemo(romLabel = 'Pokemon_Emerald.gba') {
+    this.stopMainLoopSafely();
     this.romName = romLabel;
     this.romHash = 'demo-emerald-sha1-9f84c2a1b7e0';
     this.mode = 'SANDBOX';
@@ -107,11 +176,8 @@ export class MgbaBridge {
     try {
       const buf = await file.arrayBuffer();
       const bytes = new Uint8Array(buf);
-      const savName = this.romName
-        ? this.romName.replace(/\.gba$/i, '.sav')
-        : file.name;
 
-      for (const dir of ['/data', '/data/saves', '/roms']) {
+      for (const dir of ['/data', '/data/games', '/data/saves', '/roms']) {
         try {
           this.module.FS.mkdir(dir);
         } catch {
@@ -119,13 +185,14 @@ export class MgbaBridge {
         }
       }
 
-      this.module.FS.writeFile(`/data/saves/${savName}`, bytes);
-      this.module.FS.writeFile(`/roms/${savName}`, bytes);
-      if (this.romName) {
-        this.module.loadGame(`/roms/${this.romName}`);
-        this.cachedEwramBase = null;
-        this.cachedIwramBase = null;
+      this.module.FS.writeFile('/data/saves/active_rom.sav', bytes);
+      if (typeof this.module.loadSave === 'function') {
+        this.module.loadSave('/data/saves/active_rom.sav');
+      } else {
+        this.module.loadGame('/data/games/active_rom.gba');
       }
+      this.cachedEwramBase = null;
+      this.cachedIwramBase = null;
       return true;
     } catch (err) {
       console.warn('[mGBA Bridge] Erro ao importar .sav:', err);
@@ -136,8 +203,8 @@ export class MgbaBridge {
   exportSaveFile() {
     if (this.mode === 'WASM' && this.module && this.module.FS) {
       try {
-        const savName = this.romName.replace(/\.gba$/i, '.sav');
-        const candidates = [`/data/saves/${savName}`, `/roms/${savName}`, `/${savName}`];
+        const savName = (this.romName || 'pokemon_emerald.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
+        const candidates = ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
         for (const p of candidates) {
           try {
             const data = this.module.FS.readFile(p);
@@ -164,6 +231,29 @@ export class MgbaBridge {
 
   sendButtonInput(keyCode, keyName) {
     this.canvas.focus();
+
+    const gbaButtonMap = {
+      KeyZ: 'A',
+      KeyX: 'B',
+      KeyA: 'L',
+      KeyS: 'R',
+      Enter: 'Start',
+      Backspace: 'Select',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right'
+    };
+
+    const gbaBtn = gbaButtonMap[keyCode];
+    if (this.mode === 'WASM' && gbaBtn && typeof this.module?.buttonPress === 'function') {
+      this.module.buttonPress(gbaBtn);
+      setTimeout(() => {
+        this.module?.buttonUnpress?.(gbaBtn);
+      }, 90);
+      return;
+    }
+
     const down = new KeyboardEvent('keydown', { key: keyName, code: keyCode, bubbles: true });
     const up = new KeyboardEvent('keyup', { key: keyName, code: keyCode, bubbles: true });
     this.canvas.dispatchEvent(down);
@@ -172,6 +262,15 @@ export class MgbaBridge {
       this.canvas.dispatchEvent(up);
       window.dispatchEvent(up);
     }, 90);
+  }
+
+  getHeapU8() {
+    if (!this.module) return null;
+    if (this.module.HEAPU8) return this.module.HEAPU8;
+    if (this.module.wasmMemory && this.module.wasmMemory.buffer) {
+      return new Uint8Array(this.module.wasmMemory.buffer);
+    }
+    return null;
   }
 
   /**
@@ -183,8 +282,8 @@ export class MgbaBridge {
     if (now - this.lastScanAt < 1800) return;
     this.lastScanAt = now;
 
-    if (!this.module || !this.module.HEAPU8) return;
-    const heap = this.module.HEAPU8;
+    const heap = this.getHeapU8();
+    if (!heap) return;
 
     // 1) Localiza EWRAM (256 KB) pela assinatura do Slot 0 de gPlayerParty + gPlayerPartyCount
     if (this.cachedEwramBase === null) {
@@ -200,7 +299,6 @@ export class MgbaBridge {
 
           const slotAddr = base + partyOff;
           const miscFlags = heap[slotAddr + 0x13];
-          // Bit 1 (hasSpecies) deve estar ativo em qualquer Pokémon válido
           if ((miscFlags & 0x02) === 0) continue;
 
           const level = heap[slotAddr + 0x54];
@@ -223,7 +321,6 @@ export class MgbaBridge {
         for (let base = 0; base < heap.length - 0x8000; base += 16) {
           const addr = base + ptrOff;
           const ptrVal = (heap[addr] | (heap[addr + 1] << 8) | (heap[addr + 2] << 16) | (heap[addr + 3] << 24)) >>> 0;
-          // gSaveBlock2Ptr sempre aponta para a EWRAM (0x02020000..0x0203F000) alinhado em 4 bytes
           if (ptrVal >= 0x02020000 && ptrVal <= 0x0203F000 && (ptrVal & 0x3) === 0) {
             this.cachedIwramBase = base;
             break;
@@ -235,7 +332,8 @@ export class MgbaBridge {
   }
 
   resolveWasmPointer(gbaAddress) {
-    if (!this.module || !this.module.HEAPU8) return 0;
+    const heap = this.getHeapU8();
+    if (!heap) return 0;
     const region = (gbaAddress >>> 24) & 0xFF;
     const offset = gbaAddress & 0x00FFFFFF;
 
@@ -259,10 +357,11 @@ export class MgbaBridge {
   }
 
   readBytes(gbaAddress, length) {
-    if (this.mode === 'WASM' && this.module && this.module.HEAPU8) {
+    const heap = this.getHeapU8();
+    if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);
-      if (ptr > 0 && ptr + length <= this.module.HEAPU8.length) {
-        return this.module.HEAPU8.slice(ptr, ptr + length);
+      if (ptr > 0 && ptr + length <= heap.length) {
+        return heap.slice(ptr, ptr + length);
       }
     }
     const offset = gbaAddress & 0x00FFFFFF;
@@ -270,10 +369,11 @@ export class MgbaBridge {
   }
 
   writeBytes(gbaAddress, data) {
-    if (this.mode === 'WASM' && this.module && this.module.HEAPU8) {
+    const heap = this.getHeapU8();
+    if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);
-      if (ptr > 0 && ptr + data.length <= this.module.HEAPU8.length) {
-        this.module.HEAPU8.set(data, ptr);
+      if (ptr > 0 && ptr + data.length <= heap.length) {
+        heap.set(data, ptr);
         return;
       }
     }
@@ -281,31 +381,48 @@ export class MgbaBridge {
     this.virtualRam.set(data, offset);
   }
 
+  /**
+   * Renderiza a tela do Modo Sandbox em uma <div> DOM separada,
+   * mantendo o <canvas id="gba-screen"> 100% livre para o WebGL do emulador.
+   */
   renderSandboxScreen(statusLine = 'Monitor de RAM & Soul Link Ativo') {
-    if (!this.ctx) return;
-    const { width, height } = this.canvas;
-    this.ctx.fillStyle = '#07110e';
-    this.ctx.fillRect(0, 0, width, height);
+    const wrapper = this.canvas?.parentElement;
+    if (!wrapper) return;
 
-    this.ctx.strokeStyle = '#10b981';
-    this.ctx.lineWidth = 2;
-    this.ctx.strokeRect(6, 6, width - 12, height - 12);
+    let overlay = document.getElementById('sandbox-screen-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'sandbox-screen-overlay';
+      overlay.className = 'sandbox-screen-overlay';
+      wrapper.appendChild(overlay);
+    }
 
-    this.ctx.fillStyle = '#10b981';
-    this.ctx.font = 'bold 11px monospace';
-    this.ctx.fillText('EMERALD SOUL LINK ENGINE', 16, 28);
+    overlay.innerHTML = `
+      <div class="sandbox-frame">
+        <div class="sandbox-title">EMERALD SOUL LINK ENGINE</div>
+        <div class="sandbox-rom">ROM: ${this._escapeHtml(this.romName || 'Nenhuma ROM')}</div>
+        <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}</div>
+        <div class="sandbox-status">${this._escapeHtml(statusLine)}</div>
+        <div class="sandbox-hint">
+          Use o painel "Simulador RAM" abaixo para testar capturas e mortes ao vivo.
+        </div>
+      </div>
+    `;
+    overlay.classList.remove('hidden');
+  }
 
-    this.ctx.fillStyle = '#ecfdf5';
-    this.ctx.font = '9px monospace';
-    this.ctx.fillText(`ROM: ${this.romName.slice(0, 26)}`, 16, 48);
-    this.ctx.fillStyle = '#4ade80';
-    this.ctx.fillText(`MODO: ${this.mode}`, 16, 64);
+  hideSandboxOverlay() {
+    const overlay = document.getElementById('sandbox-screen-overlay');
+    if (overlay) {
+      overlay.classList.add('hidden');
+    }
+  }
 
-    this.ctx.fillStyle = '#94b8aa';
-    this.ctx.fillText(statusLine.slice(0, 32), 16, 86);
-
-    this.ctx.fillStyle = '#facc15';
-    this.ctx.fillText('Use o painel "Simulador RAM" abaixo', 16, 118);
-    this.ctx.fillText('para testar capturas e mortes ao vivo.', 16, 132);
+  _escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 }

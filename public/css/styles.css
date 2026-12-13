@@ -570,3 +570,64 @@ button {
 }
 .toast-danger { border-left-color: var(--danger); }
 .toast-warning { border-left-color: var(--warning); }
+/* Camada visual isolada do Modo Sandbox (não bloqueia contexto WebGL do #gba-screen) */
+.sandbox-screen-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #07110e;
+  padding: 16px;
+  pointer-events: none;
+}
+
+.sandbox-screen-overlay.hidden {
+  display: none;
+}
+
+.sandbox-frame {
+  width: 100%;
+  max-width: 560px;
+  height: 100%;
+  max-height: 380px;
+  border: 3px solid #10b981;
+  background: #050e0b;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.sandbox-title {
+  color: #10b981;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.sandbox-rom {
+  color: #ecfdf5;
+  font-size: 14px;
+}
+
+.sandbox-mode {
+  color: #4ade80;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sandbox-status {
+  color: #94b8aa;
+  font-size: 13px;
+}
+
+.sandbox-hint {
+  margin-top: 8px;
+  color: #facc15;
+  font-size: 13px;
+  line-height: 1.45;
+}

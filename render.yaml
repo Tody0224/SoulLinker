@@ -1,12 +1,11 @@
-# Configuração do Render para Web Service (Node.js)
 services:
   - type: web
-    name: pokemon-ultramoon-soullink-web
+    name: pokemon-emerald-soullink-web
     runtime: node
     plan: free
     buildCommand: npm install
-    startCommand: node server.js
-    healthCheckPath: /health
+    startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production

@@ -1,62 +1,515 @@
-import express from 'express';
-import http from 'http';
-import path from 'path';
-import { fileURLToPath } from 'url';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
-const app = express();
-const server = http.createServer(app);
-const PORT = process.env.PORT || 3000;
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2'
+};
 
-/**
- * 1. HEADERS OBRIGATÓRIOS PARA mGBA WASM (SharedArrayBuffer / pthreads)
- * No Render (tipo Web Service), _headers e render.yaml static headers são ignorados.
- * O próprio servidor Node/Express precisa enviar COOP e COEP antes de qualquer rota.
- */
-app.use((req, res, next) => {
+const FORMAT_META = {
+  '2v2': { label: '2v2 (2 Duplas)', teams: ['A', 'B'], perTeam: 2 },
+  '2v2v2': { label: '2v2v2 (3 Duplas)', teams: ['A', 'B', 'C'], perTeam: 2 },
+  '3v3': { label: '3v3 (2 Trios)', teams: ['A', 'B'], perTeam: 3 }
+};
+
+const DEFAULT_RULES = {
+  forceSetMode: true,
+  noItemsInBattle: true,
+  permadeathSyncRelease: true,
+  syncNicknames: true,
+  firstEncounterOnly: true,
+  dupesClause: true
+};
+
+const rooms = new Map();
+
+function checkWasmCoreAvailable() {
+  const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'mgba');
+  return (
+    fs.existsSync(path.join(vendorDir, 'mgba.js')) &&
+    fs.existsSync(path.join(vendorDir, 'mgba.wasm'))
+  );
+}
+
+function applyIsolationHeaders(res) {
+  // Obrigatório para habilitar SharedArrayBuffer (crossOriginIsolated = true) no mGBA WASM
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-  next();
-});
+}
 
-/**
- * 2. SERVIR ARQUIVOS ESTÁTICOS + MIME TYPE CORRETO PARA .wasm
- * Ajuste `PUBLIC_DIR` caso seu index.html esteja em `./public` em vez da raiz `.`
- */
-const PUBLIC_DIR = __dirname;
+const server = http.createServer((req, res) => {
+  applyIsolationHeaders(res);
 
-app.use(
-  express.static(PUBLIC_DIR, {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.wasm')) {
-        res.setHeader('Content-Type', 'application/wasm');
-      }
-      // Garante que workers do mGBA (mgba.worker.js) e assets passem pelo COEP
-      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const pathname = decodeURIComponent(reqUrl.pathname);
+
+  if (pathname === '/api/health' || pathname === '/health') {
+    const wasmCoreAvailable = checkWasmCoreAvailable();
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        ok: true,
+        wasmCoreAvailable,
+        timestamp: new Date().toISOString()
+      })
+    );
+    return;
+  }
+
+  const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const resolvedPath = path.normalize(path.join(PUBLIC_DIR, relativePath));
+
+  // Bloqueia path traversal fora de /public
+  if (!resolvedPath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  fs.stat(resolvedPath, (err, stats) => {
+    if (err || !stats.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
     }
-  })
-);
 
-// Endpoint de healthcheck para o Render Web Service
-app.get('/health', (_req, res) => {
-  res.status(200).json({
-    ok: true,
-    service: 'emerald-soullink-web',
-    timestamp: new Date().toISOString()
+    const ext = path.extname(resolvedPath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': stats.size,
+      'Cache-Control': ext === '.wasm' ? 'public, max-age=3600' : 'no-cache'
+    });
+
+    const stream = fs.createReadStream(resolvedPath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end('Internal Server Error');
+    });
+    stream.pipe(res);
   });
 });
 
-// Fallback SPA (caso utilize rotas client-side)
-app.get('*', (req, res, next) => {
-  if (req.path.startsWith('/socket.io') || req.path.includes('.')) {
-    return next();
+// ======================== MULTIPLAYER SOUL LINK ENGINE ========================
+
+function getOrCreateRoom(roomId, options = {}) {
+  const cleanId = String(roomId || 'emerald-link').trim().slice(0, 32) || 'emerald-link';
+  if (rooms.has(cleanId)) {
+    return rooms.get(cleanId);
   }
-  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+
+  const format = FORMAT_META[options.format] ? options.format : '2v2';
+  const formatMeta = FORMAT_META[format];
+  const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
+
+  const teamRoutes = {};
+  for (const t of formatMeta.teams) {
+    teamRoutes[t] = {};
+  }
+
+  const room = {
+    id: cleanId,
+    format,
+    formatMeta,
+    gameVersion,
+    rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
+    players: [],
+    teamRoutes,
+    auditLog: []
+  };
+
+  rooms.set(cleanId, room);
+  return room;
+}
+
+function addAudit(room, severity, message) {
+  room.auditLog.unshift({
+    timestamp: Date.now(),
+    severity,
+    message
+  });
+  if (room.auditLog.length > 120) {
+    room.auditLog.length = 120;
+  }
+}
+
+function serializeRoom(room) {
+  return {
+    id: room.id,
+    format: room.format,
+    formatMeta: room.formatMeta,
+    gameVersion: room.gameVersion,
+    rules: room.rules,
+    players: room.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      team: p.team,
+      isHost: p.isHost,
+      connected: p.connected,
+      romHash: p.romHash,
+      party: p.party
+    })),
+    teamRoutes: room.teamRoutes,
+    auditLog: room.auditLog
+  };
+}
+
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastRoom(room, event = null) {
+  const snapshot = JSON.stringify({
+    type: 'ROOM_STATE',
+    room: serializeRoom(room),
+    event
+  });
+
+  for (const p of room.players) {
+    if (p.ws && p.ws.readyState === 1) {
+      p.ws.send(snapshot);
+    }
+  }
+}
+
+function pickAvailableTeam(room, requestedTeam) {
+  const validTeams = room.formatMeta.teams;
+  const maxPerTeam = room.formatMeta.perTeam;
+
+  if (validTeams.includes(requestedTeam)) {
+    const count = room.players.filter((p) => p.team === requestedTeam).length;
+    if (count < maxPerTeam) return requestedTeam;
+  }
+
+  for (const t of validTeams) {
+    const count = room.players.filter((p) => p.team === t).length;
+    if (count < maxPerTeam) return t;
+  }
+
+  return null;
+}
+
+const wss = new WebSocketServer({ server });
+
+wss.on('connection', (ws) => {
+  let currentRoom = null;
+  let currentPlayer = null;
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'JOIN_ROOM') {
+      const room = getOrCreateRoom(msg.roomId, {
+        format: msg.format,
+        gameVersion: msg.gameVersion,
+        rules: msg.rules
+      });
+
+      const playerId = String(msg.playerId || `p-${Date.now()}`).slice(0, 40);
+      const playerName = String(msg.playerName || 'Treinador').trim().slice(0, 20) || 'Treinador';
+
+      let player = room.players.find((p) => p.id === playerId);
+      if (player) {
+        player.name = playerName;
+        player.connected = true;
+        player.ws = ws;
+      } else {
+        const chosenTeam = pickAvailableTeam(room, msg.team);
+        if (!chosenTeam) {
+          sendJson(ws, { type: 'ERROR', message: 'Esta sala já atingiu o limite máximo de jogadores.' });
+          return;
+        }
+        player = {
+          id: playerId,
+          name: playerName,
+          team: chosenTeam,
+          isHost: room.players.length === 0,
+          connected: true,
+          romHash: null,
+          party: [],
+          ws
+        };
+        room.players.push(player);
+        addAudit(room, 'INFO', `${player.name} entrou na sala no Time ${player.team}.`);
+      }
+
+      currentRoom = room;
+      currentPlayer = player;
+      broadcastRoom(room);
+      return;
+    }
+
+    if (!currentRoom || !currentPlayer) return;
+    const room = currentRoom;
+    const player = currentPlayer;
+
+    if (msg.type === 'SWITCH_TEAM') {
+      const targetTeam = msg.team;
+      if (!room.formatMeta.teams.includes(targetTeam) || targetTeam === player.team) return;
+
+      const count = room.players.filter((p) => p.team === targetTeam).length;
+      if (count >= room.formatMeta.perTeam) {
+        sendJson(ws, { type: 'ERROR', message: `O Time ${targetTeam} já está cheio.` });
+        return;
+      }
+
+      player.team = targetTeam;
+      addAudit(room, 'INFO', `${player.name} mudou para o Time ${targetTeam}.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_RULES') {
+      if (!player.isHost || !msg.rules) return;
+      Object.assign(room.rules, msg.rules);
+      addAudit(room, 'INFO', `${player.name} atualizou as regras da sala.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'ROM_LOADED') {
+      player.romHash = msg.romHash || 'loaded';
+      addAudit(room, 'INFO', `${player.name} carregou a ROM (${String(player.romHash).slice(0, 8)}...).`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'RAM_SYNC') {
+      if (Array.isArray(msg.party)) {
+        player.party = msg.party.slice(0, 6);
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'ROUTE_ENCOUNTER') {
+      const routeId = Number(msg.routeId);
+      const routeName = String(msg.routeName || `Rota #${routeId}`);
+      const teamBag = room.teamRoutes[player.team];
+      if (!teamBag) return;
+
+      let record = teamBag[routeId];
+
+      if (
+        room.rules.firstEncounterOnly &&
+        record &&
+        (record.linkStatus === 'FAILED' ||
+          record.linkStatus === 'DEAD_PENDING_RELEASE' ||
+          record.linkStatus === 'RELEASED' ||
+          record.members[player.id])
+      ) {
+        sendJson(ws, {
+          type: 'ERROR',
+          message: `1º Encontro: ${routeName} já foi utilizada ou bloqueada para o Time ${player.team}.`
+        });
+        return;
+      }
+
+      if (msg.status === 'CAPTURED' && msg.pokemon && room.rules.dupesClause) {
+        const isDupe = Object.values(teamBag).some(
+          (r) =>
+            r.routeId !== routeId &&
+            r.linkStatus !== 'RELEASED' &&
+            Object.values(r.members).some((m) => m.pokemon && m.pokemon.speciesId === msg.pokemon.speciesId)
+        );
+        if (isDupe) {
+          const detail = `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName} (Time ${player.team}).`;
+          addAudit(room, 'VIOLATION', `${player.name}: ${detail}`);
+          broadcastRoom(room, { type: 'VIOLATION_ALERT', player: player.name, detail });
+          return;
+        }
+      }
+
+      if (!record) {
+        record = {
+          routeId,
+          routeName,
+          linkStatus: 'AVAILABLE',
+          syncedNickname: null,
+          members: {}
+        };
+        teamBag[routeId] = record;
+      }
+
+      record.members[player.id] = {
+        playerId: player.id,
+        playerName: player.name,
+        status: msg.status,
+        pokemon: msg.pokemon || null
+      };
+
+      if (msg.status === 'FAILED') {
+        record.linkStatus = 'FAILED';
+        addAudit(room, 'DEATH', `${player.name} falhou o encontro em ${routeName} (Time ${player.team}).`);
+        broadcastRoom(room);
+        return;
+      }
+
+      if (msg.status === 'CAPTURED' && msg.pokemon) {
+        if (!record.syncedNickname && msg.pokemon.nickname) {
+          record.syncedNickname = msg.pokemon.nickname;
+        } else if (
+          room.rules.syncNicknames &&
+          record.syncedNickname &&
+          msg.pokemon.nickname !== record.syncedNickname
+        ) {
+          msg.pokemon.nickname = record.syncedNickname;
+          sendJson(ws, {
+            type: 'ENFORCE_NICKNAME',
+            routeId,
+            pid: msg.pokemon.pid,
+            nickname: record.syncedNickname
+          });
+        }
+
+        const teamPlayers = room.players.filter((p) => p.team === player.team);
+        const targetCount = Math.max(2, teamPlayers.length);
+        const capturedCount = Object.values(record.members).filter((m) => m.status === 'CAPTURED').length;
+
+        record.linkStatus = capturedCount >= targetCount ? 'LINKED' : 'PARTIAL';
+
+        addAudit(
+          room,
+          record.linkStatus === 'LINKED' ? 'LINK' : 'CAPTURE',
+          record.linkStatus === 'LINKED'
+            ? `🔗 Soul Link formado em ${routeName} (Time ${player.team}) — "${record.syncedNickname}"!`
+            : `${player.name} capturou ${msg.pokemon.nickname || msg.pokemon.speciesName} em ${routeName}.`
+        );
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'NICKNAME_SET') {
+      const routeId = Number(msg.routeId);
+      const record = room.teamRoutes[player.team]?.[routeId];
+      if (!record || !msg.nickname) return;
+
+      record.syncedNickname = msg.nickname;
+      if (record.members[player.id]?.pokemon) {
+        record.members[player.id].pokemon.nickname = msg.nickname;
+      }
+
+      if (room.rules.syncNicknames) {
+        for (const teammate of room.players) {
+          if (teammate.team === player.team && teammate.id !== player.id) {
+            sendJson(teammate.ws, {
+              type: 'ENFORCE_NICKNAME',
+              routeId,
+              pid: null,
+              nickname: msg.nickname
+            });
+          }
+        }
+      }
+
+      addAudit(room, 'INFO', `${player.name} definiu apelido "${msg.nickname}" em ${record.routeName}.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'POKEMON_FAINTED') {
+      const routeId = Number(msg.routeId);
+      const record = room.teamRoutes[player.team]?.[routeId];
+      const victimName = msg.nickname || msg.speciesName || 'Pokémon';
+
+      if (record) {
+        if (record.members[player.id]?.pokemon) {
+          record.members[player.id].pokemon.hp = 0;
+        }
+        if (room.rules.permadeathSyncRelease) {
+          record.linkStatus = 'DEAD_PENDING_RELEASE';
+          for (const teammate of room.players) {
+            if (teammate.team === player.team) {
+              sendJson(teammate.ws, {
+                type: 'MANDATORY_RELEASE',
+                routeId,
+                routeName: record.routeName,
+                victimName,
+                causedBy: player.name
+              });
+            }
+          }
+        }
+      }
+
+      addAudit(
+        room,
+        'DEATH',
+        `💀 ${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!`
+      );
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'POKEMON_RELEASED') {
+      const routeId = Number(msg.routeId);
+      const record = room.teamRoutes[player.team]?.[routeId];
+      if (record && record.members[player.id]) {
+        record.members[player.id].released = true;
+        const capturedMembers = Object.values(record.members).filter((m) => m.status === 'CAPTURED');
+        if (capturedMembers.every((m) => m.released)) {
+          record.linkStatus = 'RELEASED';
+        }
+      }
+      addAudit(
+        room,
+        'INFO',
+        `${player.name} fez Release de ${msg.nickname || msg.speciesName} (${record?.routeName || `Rota #${routeId}`}).`
+      );
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'RULE_VIOLATION') {
+      const detail = String(msg.detail || 'Infração de regra detectada.');
+      addAudit(room, 'VIOLATION', `🚨 ${player.name}: ${detail}`);
+      broadcastRoom(room, {
+        type: 'VIOLATION_ALERT',
+        player: player.name,
+        detail
+      });
+    }
+  });
+
+  ws.on('close', () => {
+    if (currentRoom && currentPlayer) {
+      currentPlayer.connected = false;
+      currentPlayer.ws = null;
+      broadcastRoom(currentRoom);
+    }
+  });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[Server] Rodando na porta ${PORT} com COOP/COEP habilitados`);
+  console.log(`[Emerald Soul Link] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
 });
