@@ -560,7 +560,11 @@ class SoulLinkApp {
 
   onRomReady(info) {
     document.getElementById('rom-overlay').classList.add('hidden');
-    document.getElementById('rom-status-pill').textContent = `ROM: ${info.romName} (${info.mode})`;
+    const romPill = document.getElementById('rom-status-pill');
+    if (romPill) {
+      romPill.textContent = `ROM: ${info.romName}`;
+      romPill.title = `${info.romName} (${info.mode})`;
+    }
     this.bridge.canvas?.focus();
     this.socket.send({
       type: 'ROM_LOADED',
@@ -697,12 +701,34 @@ class SoulLinkApp {
     this.monitor.setGameVersion(room.gameVersion);
 
     const me = this.getMe();
-    document.getElementById('header-room-title').textContent = `Sala: ${room.id}`;
-    document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} • ${room.gameVersion.toUpperCase()}`;
+    const shortFormatMap = {
+      '2v2': '2v2',
+      '2v2v2': '2v2v2',
+      '3v3': '3v3',
+      coop2: 'Coop 2J',
+      coop3: 'Coop 3J',
+      coop4: 'Coop 4J'
+    };
+    const shortFormat = shortFormatMap[room.format] || room.formatMeta.label;
+
+    const roomTitleEl = document.getElementById('header-room-title');
+    if (roomTitleEl) {
+      roomTitleEl.textContent = `Sala: ${room.id}`;
+      roomTitleEl.title = `Sala: ${room.id}`;
+    }
+
+    const formatBadgeEl = document.getElementById('header-format-badge');
+    if (formatBadgeEl) {
+      formatBadgeEl.textContent = `${shortFormat} • ${room.gameVersion.toUpperCase()}`;
+      formatBadgeEl.title = `${room.formatMeta.label} • ${room.gameVersion.toUpperCase()}`;
+    }
+
     document.getElementById('copy-room-link-btn')?.classList.remove('hidden');
     document.getElementById('close-lobby-btn')?.classList.remove('hidden');
-    if (me) {
-      document.getElementById('header-team-badge').textContent = `Time ${me.team} (${me.name})`;
+    const teamBadgeEl = document.getElementById('header-team-badge');
+    if (me && teamBadgeEl) {
+      teamBadgeEl.textContent = `Time ${me.team} (${me.name})`;
+      teamBadgeEl.title = `Time ${me.team} (${me.name})`;
     }
 
     try {

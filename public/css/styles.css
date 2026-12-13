@@ -38,23 +38,35 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  padding: 0 12px;
   gap: 8px;
+  overflow: hidden;
 }
 
-.topbar-left, .topbar-right {
+.topbar-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 15px;
+  gap: 7px;
+  font-size: 14px;
   letter-spacing: -0.3px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .topbar .btn-xs,
@@ -80,6 +92,23 @@ html, body {
   font-size: 11px;
   color: var(--text-muted);
   white-space: nowrap;
+  min-width: 0;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1020px) {
+  #header-format-badge,
+  #header-team-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .brand strong {
+    display: none;
+  }
 }
 
 .pill-accent {
@@ -450,18 +479,20 @@ input::placeholder {
 
 /* Toolbar */
 .emu-toolbar {
-  height: 46px;
+  min-height: 46px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 14px;
+  padding: 6px 12px;
 }
 
 .emu-toolbar-group {
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
