@@ -1,0 +1,74 @@
+{
+  "359c83eb79bc6052": {
+    "id": "359c83eb79bc6052",
+    "format": "coop4",
+    "gameVersion": "emerald",
+    "passwordHash": null,
+    "rules": {
+      "forceSetMode": true,
+      "noItemsInBattle": true,
+      "permadeathSyncRelease": true,
+      "syncNicknames": true,
+      "firstEncounterOnly": true,
+      "dupesClause": true
+    },
+    "players": [
+      {
+        "id": "trainer-nfdpf4",
+        "name": "sus1",
+        "team": "A",
+        "isHost": true,
+        "connected": false,
+        "romHash": null,
+        "party": [],
+        "ws": null
+      }
+    ],
+    "teamRoutes": {
+      "A": {}
+    },
+    "auditLog": [
+      {
+        "timestamp": 1797188026492,
+        "severity": "INFO",
+        "message": "sus1 entrou na sala no Time A."
+      }
+    ]
+  },
+  "proof-room": {
+    "id": "PROOF-ROOM",
+    "format": "coop4",
+    "gameVersion": "emerald",
+    "passwordHash": null,
+    "rules": {
+      "forceSetMode": true,
+      "noItemsInBattle": true,
+      "permadeathSyncRelease": true,
+      "syncNicknames": true,
+      "firstEncounterOnly": true,
+      "dupesClause": true
+    },
+    "players": [
+      {
+        "id": "trainer-jbxnao",
+        "name": "TestMaster",
+        "team": "A",
+        "isHost": true,
+        "connected": false,
+        "romHash": null,
+        "party": [],
+        "ws": null
+      }
+    ],
+    "teamRoutes": {
+      "A": {}
+    },
+    "auditLog": [
+      {
+        "timestamp": 1797188238460,
+        "severity": "INFO",
+        "message": "TestMaster entrou na sala no Time A."
+      }
+    ]
+  }
+}

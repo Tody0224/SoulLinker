@@ -93,10 +93,13 @@
             </select>
           </div>
 
-          <!-- Menu Suspenso de Save -->
+          <!-- Menu Suspenso de Save & Emulador -->
           <div class="dropdown-container">
-            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save">Save ▾</button>
+            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save e áudio">Save / State ▾</button>
             <div id="tools-dropdown-menu" class="dropdown-menu hidden">
+              <button type="button" id="quick-save-btn" class="dropdown-item">💾 Quick Save (F5)</button>
+              <button type="button" id="quick-load-btn" class="dropdown-item">📂 Quick Load (F9)</button>
+              <button type="button" id="mute-audio-btn" class="dropdown-item">🔇 Mute / Áudio</button>
               <button type="button" id="import-sav-btn" class="dropdown-item">↑ Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item">↓ Exportar .sav</button>
             </div>

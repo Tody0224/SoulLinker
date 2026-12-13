@@ -400,6 +400,24 @@ class SoulLinkApp {
       }
     });
 
+    document.getElementById('quick-save-btn')?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      const ok = this.bridge.quickSave();
+      this.showToast(ok ? 'Quick State salvo com sucesso!' : 'Falha ao salvar Quick State (carregue uma ROM .gba primeiro).', ok ? 'info' : 'warning');
+    });
+
+    document.getElementById('quick-load-btn')?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      const ok = this.bridge.quickLoad();
+      this.showToast(ok ? 'Quick State carregado com sucesso!' : 'Nenhum Quick State encontrado.', ok ? 'info' : 'warning');
+    });
+
+    document.getElementById('mute-audio-btn')?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      const muted = this.bridge.toggleMute();
+      this.showToast(muted ? 'Áudio silenciado (Mute).' : 'Áudio ativado.', 'info');
+    });
+
     document.querySelectorAll('[data-gba-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.bridge.sendButtonInput(btn.dataset.gbaBtn);
@@ -905,6 +923,10 @@ class SoulLinkApp {
           ? `<span class="pill pill-accent" style="margin-bottom:6px; display:inline-block;">[Próxima Captura]</span>`
           : '';
 
+        const markFailedBtn = (status === 'AVAILABLE' || status === 'PARTIAL')
+          ? `<div style="margin-top:8px; display:flex; justify-content:flex-end;"><button type="button" class="btn-xs" data-mark-failed="${route.id}">Marcar Falha</button></div>`
+          : '';
+
         return `
           <div class="route-card ${statusMeta.cls}">
             ${isCurrentBadge}
@@ -918,10 +940,26 @@ class SoulLinkApp {
             ${syncedBadge}
             <div class="route-members">${membersHtml}</div>
             ${encountersHtml}
+            ${markFailedBtn}
           </div>
         `;
       })
       .join('');
+
+    container.querySelectorAll('[data-mark-failed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const routeId = Number(btn.dataset.markFailed);
+        const routeObj = allRoutes.find((r) => r.id === routeId);
+        if (confirm(`Tem certeza que deseja marcar a captura em "${routeObj?.name}" como FALHA para o time inteiro?`)) {
+          this.socket.send({
+            type: 'ROUTE_ENCOUNTER',
+            routeId,
+            routeName: routeObj?.name || `Rota #${routeId}`,
+            status: 'FAILED'
+          });
+        }
+      });
+    });
 
     if (!this.expandAllRoutes && listToRender.length === 0) {
       container.innerHTML = `<div class="muted" style="text-align:center; padding:20px;">Nenhuma rota correspondente encontrada. Clique em "Ver Todas as Rotas" acima.</div>`;

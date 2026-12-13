@@ -590,6 +590,49 @@ export class MgbaBridge {
     return false;
   }
 
+  quickSave() {
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.saveState === 'function') {
+          const stateData = this.module.saveState();
+          if (stateData) {
+            localStorage.setItem('sl_quick_state', JSON.stringify(Array.from(stateData)));
+            return true;
+          }
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  quickLoad() {
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        const raw = localStorage.getItem('sl_quick_state');
+        if (raw) {
+          const arr = new Uint8Array(JSON.parse(raw));
+          if (typeof this.module.loadState === 'function') {
+            this.module.loadState(arr);
+            return true;
+          }
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  toggleMute() {
+    this._isMuted = !this._isMuted;
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.setVolume === 'function') {
+          this.module.setVolume(this._isMuted ? 0 : 0.6);
+        }
+      } catch {}
+    }
+    return this._isMuted;
+  }
+
   sendButtonInput(gbaBtn) {
     this.canvas.focus();
     if (!gbaBtn) return;

@@ -44,6 +44,47 @@ const DEFAULT_RULES = {
 };
 
 const rooms = new Map();
+const STORAGE_FILE = path.join(__dirname, 'rooms_storage.json');
+
+function saveRoomsToDisk() {
+  try {
+    const obj = {};
+    for (const [k, room] of rooms.entries()) {
+      obj[k] = {
+        id: room.id,
+        format: room.format,
+        gameVersion: room.gameVersion,
+        passwordHash: room.passwordHash,
+        rules: room.rules,
+        players: room.players.map((p) => ({ ...p, ws: null, connected: false })),
+        teamRoutes: room.teamRoutes,
+        auditLog: room.auditLog
+      };
+    }
+    fs.writeFileSync(STORAGE_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  } catch (err) {
+    console.warn('[Storage] Erro ao salvar salas:', err);
+  }
+}
+
+function loadRoomsFromDisk() {
+  try {
+    if (fs.existsSync(STORAGE_FILE)) {
+      const data = JSON.parse(fs.readFileSync(STORAGE_FILE, 'utf-8'));
+      for (const [k, r] of Object.entries(data)) {
+        rooms.set(k, {
+          ...r,
+          formatMeta: FORMAT_META[r.format] || FORMAT_META['coop4'],
+          players: r.players.map((p) => ({ ...p, ws: null, connected: false }))
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Storage] Erro ao carregar salas:', err);
+  }
+}
+
+loadRoomsFromDisk();
 
 function checkWasmCoreAvailable() {
   const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'mgba');
@@ -165,6 +206,7 @@ function getOrCreateRoom(roomId, options = {}) {
   };
 
   rooms.set(roomKey, room);
+  saveRoomsToDisk();
   return room;
 }
 
@@ -177,6 +219,7 @@ function addAudit(room, severity, message) {
   if (room.auditLog.length > 120) {
     room.auditLog.length = 120;
   }
+  saveRoomsToDisk();
 }
 
 function serializeRoom(room) {
@@ -207,6 +250,7 @@ function sendJson(ws, payload) {
 }
 
 function broadcastRoom(room, event = null) {
+  saveRoomsToDisk();
   const snapshot = JSON.stringify({
     type: 'ROOM_STATE',
     room: serializeRoom(room),
