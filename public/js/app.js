@@ -1,0 +1,570 @@
+import { getRoutesForGame, getSpeciesName, SPECIES_NAMES } from './data/routes-gen3.js';
+import { MgbaBridge } from './emulator/mgba-bridge.js';
+import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
+import { SoulLinkSocketClient } from './net/socket-client.js';
+
+const RULE_LABELS = [
+  { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Bloqueia o estilo SHIFT direto na RAM do jogo.' },
+  { key: 'noItemsInBattle', title: 'Proibir Itens em Batalha', desc: 'Audita uso de cura/itens durante combates (Pokébolas liberadas).' },
+  { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
+  { key: 'syncNicknames', title: 'Apelidos Obrigatórios e Sincronizados', desc: 'Sincroniza e injeta o apelido nos parceiros do mesmo time.' },
+  { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.' },
+  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' }
+];
+
+class SoulLinkApp {
+  constructor() {
+    this.playerId = localStorage.getItem('sl_player_id') || `trainer-${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem('sl_player_id', this.playerId);
+
+    this.room = null;
+    this.routeFilter = 'ALL';
+    this.routeSearch = '';
+    this.activeRightTab = 'teams';
+
+    this.canvas = document.getElementById('gba-screen');
+    this.bridge = new MgbaBridge(this.canvas);
+    this.monitor = new Gen3MemoryMonitor(this.bridge, 'firered');
+
+    this.socket = new SoulLinkSocketClient({
+      onConnectionChange: (ok) => this.updateConnBadge(ok),
+      onRoomState: (room, evt) => this.handleRoomState(room, evt),
+      onEnforceNickname: (cmd) => this.handleEnforceNickname(cmd),
+      onMandatoryRelease: (cmd) => this.handleMandatoryRelease(cmd),
+      onError: (msg) => this.showToast(msg, 'danger')
+    });
+
+    this.bindUiEvents();
+    this.populateSandboxSelectors('firered');
+    this.checkServerHealth();
+    this.socket.connect();
+
+    setInterval(() => this.pollRam(), 500);
+  }
+
+  async checkServerHealth() {
+    try {
+      const res = await fetch('/api/health');
+      const data = await res.json();
+      const badge = document.getElementById('wasm-core-badge');
+      if (badge) {
+        badge.textContent = data.wasmCoreAvailable ? 'mGBA WASM: Pronto' : 'mGBA WASM: Fallback';
+        badge.className = `pill ${data.wasmCoreAvailable ? 'pill-accent' : ''}`;
+      }
+    } catch {
+      // Ignora offline check
+    }
+  }
+
+  getMe() {
+    if (!this.room) return null;
+    return this.room.players.find((p) => p.id === this.playerId) || null;
+  }
+
+  bindUiEvents() {
+    document.getElementById('toggle-left-btn').addEventListener('click', () => {
+      document.getElementById('workspace').classList.toggle('left-collapsed');
+    });
+    document.getElementById('toggle-right-btn').addEventListener('click', () => {
+      document.getElementById('workspace').classList.toggle('right-collapsed');
+    });
+
+    document.getElementById('open-lobby-btn').addEventListener('click', () => {
+      document.getElementById('lobby-modal').classList.remove('hidden');
+    });
+    document.getElementById('close-lobby-btn').addEventListener('click', () => {
+      if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
+    });
+
+    document.getElementById('join-room-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const rules = {};
+      for (const r of RULE_LABELS) {
+        const el = document.getElementById(`rule-cfg-${r.key}`);
+        rules[r.key] = el ? el.checked : true;
+      }
+
+      this.socket.send({
+        type: 'JOIN_ROOM',
+        playerId: this.playerId,
+        playerName: document.getElementById('input-player-name').value || 'Treinador',
+        roomId: document.getElementById('input-room-id').value || 'kanto-link',
+        format: document.getElementById('input-format').value,
+        gameVersion: document.getElementById('input-game-version').value,
+        team: document.getElementById('input-team').value,
+        rules
+      });
+
+      document.getElementById('lobby-modal').classList.add('hidden');
+    });
+
+    const romInput = document.getElementById('rom-file-input');
+    document.getElementById('select-rom-btn').addEventListener('click', () => romInput.click());
+    romInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const info = await this.bridge.loadRomFile(file);
+      this.onRomReady(info);
+    });
+
+    document.getElementById('demo-rom-btn').addEventListener('click', () => {
+      const info = this.bridge.activateSandboxDemo(
+        this.room?.gameVersion === 'emerald' ? 'Pokemon_Emerald_PTBR.gba' : 'Pokemon_FireRed_PTBR.gba'
+      );
+      this.onRomReady(info);
+    });
+
+    document.getElementById('export-sav-btn').addEventListener('click', () => {
+      const ok = this.bridge.exportSaveFile();
+      if (!ok) {
+        this.showToast('Nenhum arquivo .sav encontrado ainda na memória do emulador.', 'warning');
+      } else {
+        this.showToast('Save (.sav) exportado com sucesso!', 'info');
+      }
+    });
+
+    document.querySelectorAll('[data-gba-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bridge.sendButtonInput(btn.dataset.gbaCode, btn.dataset.gbaKey);
+      });
+    });
+
+    document.getElementById('route-search').addEventListener('input', (e) => {
+      this.routeSearch = e.target.value.toLowerCase();
+      this.renderRouteMonitor();
+    });
+
+    document.querySelectorAll('[data-route-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-route-filter]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.routeFilter = btn.dataset.routeFilter;
+        this.renderRouteMonitor();
+      });
+    });
+
+    document.querySelectorAll('[data-right-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-right-tab]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.activeRightTab = btn.dataset.rightTab;
+        this.renderRightPanel();
+      });
+    });
+
+    document.getElementById('sim-capture-btn').addEventListener('click', () => {
+      if (!this.room) return this.showToast('Entre em uma sala primeiro.', 'warning');
+      const routeId = Number(document.getElementById('sim-route').value);
+      const speciesId = Number(document.getElementById('sim-species').value);
+      const nickname = document.getElementById('sim-nickname').value.trim();
+      const routes = getRoutesForGame(this.room.gameVersion);
+      const routeObj = routes.find((r) => r.id === routeId);
+
+      const pokemon = {
+        pid: Math.floor(Math.random() * 0xFFFFFFFF) >>> 0,
+        speciesId,
+        speciesName: getSpeciesName(speciesId),
+        nickname: nickname || getSpeciesName(speciesId).toUpperCase(),
+        routeId,
+        level: 12,
+        hp: 34,
+        maxHp: 34
+      };
+
+      this.bridge.sandboxParty.push(pokemon);
+      this.bridge.renderSandboxScreen(`Capturado: ${pokemon.nickname} (${routeObj?.name})`);
+
+      this.socket.send({
+        type: 'ROUTE_ENCOUNTER',
+        routeId,
+        routeName: routeObj?.name || `Rota #${routeId}`,
+        status: 'CAPTURED',
+        pokemon
+      });
+    });
+
+    document.getElementById('sim-fail-btn').addEventListener('click', () => {
+      if (!this.room) return this.showToast('Entre em uma sala primeiro.', 'warning');
+      const routeId = Number(document.getElementById('sim-route').value);
+      const routes = getRoutesForGame(this.room.gameVersion);
+      const routeObj = routes.find((r) => r.id === routeId);
+
+      this.socket.send({
+        type: 'ROUTE_ENCOUNTER',
+        routeId,
+        routeName: routeObj?.name || `Rota #${routeId}`,
+        status: 'FAILED',
+        pokemon: null
+      });
+    });
+
+    document.getElementById('sim-faint-btn').addEventListener('click', () => {
+      if (!this.room) return;
+      const routeId = Number(document.getElementById('sim-route').value);
+      const me = this.getMe();
+      const routeData = this.room.teamRoutes[me.team]?.[routeId];
+      const myMon = routeData?.members?.[this.playerId]?.pokemon;
+
+      if (!myMon) {
+        return this.showToast('Você não tem Pokémon capturado nessa rota para simular morte.', 'warning');
+      }
+
+      this.socket.send({
+        type: 'POKEMON_FAINTED',
+        routeId,
+        pid: myMon.pid,
+        speciesName: myMon.speciesName,
+        nickname: myMon.nickname
+      });
+    });
+
+    document.getElementById('sim-release-btn').addEventListener('click', () => {
+      if (!this.room) return;
+      const routeId = Number(document.getElementById('sim-route').value);
+      const me = this.getMe();
+      const routeData = this.room.teamRoutes[me.team]?.[routeId];
+      const myMon = routeData?.members?.[this.playerId]?.pokemon;
+
+      if (!myMon) return;
+      this.bridge.sandboxParty = this.bridge.sandboxParty.filter((p) => p.pid !== myMon.pid);
+      this.socket.send({
+        type: 'POKEMON_RELEASED',
+        routeId,
+        speciesName: myMon.speciesName,
+        nickname: myMon.nickname
+      });
+    });
+
+    document.getElementById('sim-item-violation-btn').addEventListener('click', () => {
+      if (!this.room) return;
+      if (!this.room.rules.noItemsInBattle) {
+        return this.showToast('A regra "Proibir Itens em Batalha" está desativada nesta sala.', 'info');
+      }
+      this.socket.send({
+        type: 'RULE_VIOLATION',
+        detail: 'Usou Super Potion em batalha contra treinador (Infração detectada na RAM).'
+      });
+    });
+  }
+
+  populateSandboxSelectors(gameVersion) {
+    const routeSelect = document.getElementById('sim-route');
+    const routes = getRoutesForGame(gameVersion);
+    routeSelect.innerHTML = routes
+      .map((r) => `<option value="${r.id}">${r.name} (ID ${r.id})</option>`)
+      .join('');
+
+    const speciesSelect = document.getElementById('sim-species');
+    speciesSelect.innerHTML = Object.entries(SPECIES_NAMES)
+      .map(([id, name]) => `<option value="${id}">${name}</option>`)
+      .join('');
+  }
+
+  onRomReady(info) {
+    document.getElementById('rom-overlay').classList.add('hidden');
+    document.getElementById('rom-status-pill').textContent = `ROM: ${info.romName} (${info.mode})`;
+    this.canvas.focus();
+    this.socket.send({
+      type: 'ROM_LOADED',
+      romHash: info.romHash
+    });
+  }
+
+  updateConnBadge(ok) {
+    const el = document.getElementById('conn-status');
+    el.textContent = ok ? '● Online' : '○ Reconectando...';
+    el.className = `badge ${ok ? 'badge-success' : 'badge-danger'}`;
+  }
+
+  pollRam() {
+    if (!this.room || !this.bridge.isReady()) return;
+    const routes = getRoutesForGame(this.room.gameVersion);
+
+    this.monitor.tick(this.room.rules, {
+      onViolation: (detail) => {
+        this.socket.send({ type: 'RULE_VIOLATION', detail });
+      },
+      onNewCapture: (mon) => {
+        const routeObj = routes.find((r) => r.id === mon.routeId);
+        this.socket.send({
+          type: 'ROUTE_ENCOUNTER',
+          routeId: mon.routeId,
+          routeName: routeObj?.name || `Rota #${mon.routeId}`,
+          status: 'CAPTURED',
+          pokemon: mon
+        });
+      },
+      onNicknameChanged: (mon) => {
+        this.socket.send({
+          type: 'NICKNAME_SET',
+          routeId: mon.routeId,
+          pid: mon.pid,
+          nickname: mon.nickname
+        });
+      },
+      onPokemonFainted: (mon) => {
+        this.socket.send({
+          type: 'POKEMON_FAINTED',
+          routeId: mon.routeId,
+          pid: mon.pid,
+          speciesName: mon.speciesName,
+          nickname: mon.nickname
+        });
+      },
+      onPokemonReleased: (meta) => {
+        this.socket.send({
+          type: 'POKEMON_RELEASED',
+          routeId: meta.routeId,
+          speciesName: meta.speciesName,
+          nickname: meta.nickname
+        });
+      }
+    });
+  }
+
+  handleRoomState(room, evt) {
+    const prevVersion = this.room?.gameVersion;
+    this.room = room;
+    this.monitor.setGameVersion(room.gameVersion);
+
+    if (prevVersion !== room.gameVersion) {
+      this.populateSandboxSelectors(room.gameVersion);
+    }
+
+    const me = this.getMe();
+    document.getElementById('header-room-title').textContent = `Sala: ${room.id}`;
+    document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} • ${room.gameVersion.toUpperCase()}`;
+    if (me) {
+      document.getElementById('header-team-badge').textContent = `Time ${me.team} (${me.name})`;
+    }
+
+    if (evt?.type === 'VIOLATION_ALERT') {
+      this.showToast(`🚨 ${evt.player}: ${evt.detail}`, 'danger');
+    }
+
+    this.renderRouteMonitor();
+    this.renderRightPanel();
+  }
+
+  handleEnforceNickname(cmd) {
+    this.monitor.injectSyncedNickname(cmd.routeId, cmd.pid, cmd.nickname);
+    this.showToast(`🔗 Apelido sincronizado com o Soul Link: "${cmd.nickname}"!`, 'info');
+  }
+
+  handleMandatoryRelease(cmd) {
+    this.showToast(
+      `💀 MORTE NO SOUL LINK (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} morreu! Faça o RELEASE do Pokémon vinculado.`,
+      'danger'
+    );
+  }
+
+  renderRouteMonitor() {
+    const container = document.getElementById('routes-list');
+    if (!this.room) return;
+
+    const me = this.getMe();
+    const myTeam = me?.team || this.room.formatMeta.teams[0];
+    const teamRoutes = this.room.teamRoutes[myTeam] || {};
+    const allRoutes = getRoutesForGame(this.room.gameVersion);
+
+    let availableCount = 0;
+    let linkedCount = 0;
+    let deadCount = 0;
+
+    const filtered = allRoutes.filter((route) => {
+      const record = teamRoutes[route.id];
+      const status = record?.linkStatus || 'AVAILABLE';
+
+      if (status === 'AVAILABLE') availableCount++;
+      if (status === 'LINKED' || status === 'PARTIAL') linkedCount++;
+      if (status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED') deadCount++;
+
+      if (this.routeSearch && !route.name.toLowerCase().includes(this.routeSearch)) {
+        return false;
+      }
+      if (this.routeFilter === 'AVAILABLE') return status === 'AVAILABLE';
+      if (this.routeFilter === 'LINKED') return status === 'LINKED' || status === 'PARTIAL';
+      if (this.routeFilter === 'DEAD') return status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED';
+      return true;
+    });
+
+    document.getElementById('route-stats-summary').textContent =
+      `Time ${myTeam}: ${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+
+    container.innerHTML = filtered
+      .map((route) => {
+        const record = teamRoutes[route.id];
+        const status = record?.linkStatus || 'AVAILABLE';
+        const statusMeta = {
+          AVAILABLE: { label: 'Disponível', cls: 'status-open' },
+          PARTIAL: { label: 'Aguardando Parceiro', cls: 'status-partial' },
+          LINKED: { label: 'Soul Link Ativo', cls: 'status-linked' },
+          FAILED: { label: 'Captura Falhou', cls: 'status-dead' },
+          DEAD_PENDING_RELEASE: { label: 'MORTA (Release!)', cls: 'status-dead' },
+          RELEASED: { label: 'Release Feito', cls: 'status-released' }
+        }[status];
+
+        const membersHtml = record
+          ? Object.values(record.members)
+              .map((m) => {
+                const pokeLabel = m.pokemon
+                  ? `${m.pokemon.nickname || m.pokemon.speciesName} (${m.pokemon.speciesName})`
+                  : 'Falhou';
+                return `<div class="route-member-line"><span>${m.playerName}:</span> <strong>${pokeLabel}</strong></div>`;
+              })
+              .join('')
+          : '<div class="route-member-empty">Nenhum encontro registrado nesta rota</div>';
+
+        const syncedBadge =
+          record?.syncedNickname && this.room.rules.syncNicknames
+            ? `<span class="nick-pill">🏷️ ${record.syncedNickname}</span>`
+            : '';
+
+        return `
+          <div class="route-card ${statusMeta.cls}">
+            <div class="route-card-header">
+              <div>
+                <span class="route-name">${route.name}</span>
+                <span class="route-cat">${route.category}</span>
+              </div>
+              <span class="route-status-badge">${statusMeta.label}</span>
+            </div>
+            ${syncedBadge}
+            <div class="route-members">${membersHtml}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  renderRightPanel() {
+    const container = document.getElementById('right-panel-content');
+    if (!this.room) return;
+
+    if (this.activeRightTab === 'teams') {
+      const teamsHtml = this.room.formatMeta.teams
+        .map((teamId) => {
+          const members = this.room.players.filter((p) => p.team === teamId);
+          const teamRoutes = Object.values(this.room.teamRoutes[teamId] || {});
+          const activeLinks = teamRoutes.filter((r) => r.linkStatus === 'LINKED' || r.linkStatus === 'PARTIAL');
+          const pendingReleases = teamRoutes.filter((r) => r.linkStatus === 'DEAD_PENDING_RELEASE');
+
+          return `
+            <div class="team-box">
+              <div class="team-box-header">
+                <h4>Time ${teamId} (${members.length}/${this.room.formatMeta.perTeam})</h4>
+                <button class="btn-xs" data-join-team="${teamId}">Entrar</button>
+              </div>
+              <div class="team-players">
+                ${
+                  members.length
+                    ? members
+                        .map(
+                          (m) => `
+                        <div class="player-row">
+                          <span>${m.connected ? '🟢' : '🔴'} ${m.name} ${m.isHost ? '👑' : ''}</span>
+                          <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
+                        </div>`
+                        )
+                        .join('')
+                    : '<div class="muted">Nenhuma dupla/trio neste time ainda.</div>'
+                }
+              </div>
+              ${
+                pendingReleases.length
+                  ? `<div class="release-warning">⚠️ ${pendingReleases.length} rota(s) aguardando Release obrigatório!</div>`
+                  : ''
+              }
+              <div class="team-links-preview">
+                <div class="sub-label">Vínculos Ativos (${activeLinks.length})</div>
+                ${
+                  activeLinks.length
+                    ? activeLinks
+                        .map(
+                          (lk) => `
+                        <div class="link-chip">
+                          <strong>${lk.routeName}</strong> ${lk.syncedNickname ? `• "${lk.syncedNickname}"` : ''}
+                        </div>`
+                        )
+                        .join('')
+                    : '<div class="muted">Nenhum vínculo formado ainda.</div>'
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      container.innerHTML = teamsHtml;
+      container.querySelectorAll('[data-join-team]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.socket.send({ type: 'SWITCH_TEAM', team: btn.dataset.joinTeam });
+        });
+      });
+    } else if (this.activeRightTab === 'rules') {
+      const me = this.getMe();
+      const isHost = Boolean(me?.isHost);
+
+      container.innerHTML = `
+        <div class="rules-panel">
+          <p class="muted">${
+            isHost
+              ? 'Como criador da sala, você pode ativar ou desativar regras em tempo real:'
+              : 'Regras configuradas pelo criador da sala (somente leitura):'
+          }</p>
+          ${RULE_LABELS.map(
+            (r) => `
+            <label class="rule-toggle-card">
+              <div class="rule-info">
+                <strong>${r.title}</strong>
+                <span>${r.desc}</span>
+              </div>
+              <input type="checkbox" data-live-rule="${r.key}" ${this.room.rules[r.key] ? 'checked' : ''} ${
+                isHost ? '' : 'disabled'
+              } />
+            </label>
+          `
+          ).join('')}
+        </div>
+      `;
+
+      if (isHost) {
+        container.querySelectorAll('[data-live-rule]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            this.socket.send({
+              type: 'UPDATE_RULES',
+              rules: { [chk.dataset.liveRule]: chk.checked }
+            });
+          });
+        });
+      }
+    } else if (this.activeRightTab === 'audit') {
+      container.innerHTML = `
+        <div class="audit-feed">
+          ${this.room.auditLog
+            .map(
+              (entry) => `
+            <div class="audit-item audit-${entry.severity.toLowerCase()}">
+              <span class="audit-time">${new Date(entry.timestamp).toLocaleTimeString()}</span>
+              <span class="audit-msg">${entry.message}</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+      `;
+    }
+  }
+
+  showToast(message, variant = 'info') {
+    const stack = document.getElementById('toast-stack');
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${variant}`;
+    toast.textContent = message;
+    stack.appendChild(toast);
+    setTimeout(() => toast.remove(), 5500);
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.app = new SoulLinkApp();
+});

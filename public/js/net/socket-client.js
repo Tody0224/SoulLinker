@@ -1,0 +1,54 @@
+export class SoulLinkSocketClient {
+  constructor(handlers) {
+    this.handlers = handlers;
+    this.ws = null;
+    this.connected = false;
+    this.lastJoinPayload = null;
+  }
+
+  connect() {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const url = `${protocol}//${window.location.host}`;
+    this.ws = new WebSocket(url);
+
+    this.ws.onopen = () => {
+      this.connected = true;
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(true);
+      if (this.lastJoinPayload) {
+        this.send(this.lastJoinPayload);
+      }
+    };
+
+    this.ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(event.data);
+        if (msg.type === 'ROOM_STATE' && this.handlers.onRoomState) {
+          this.handlers.onRoomState(msg.room, msg.event);
+        } else if (msg.type === 'ENFORCE_NICKNAME' && this.handlers.onEnforceNickname) {
+          this.handlers.onEnforceNickname(msg);
+        } else if (msg.type === 'MANDATORY_RELEASE' && this.handlers.onMandatoryRelease) {
+          this.handlers.onMandatoryRelease(msg);
+        } else if (msg.type === 'ERROR' && this.handlers.onError) {
+          this.handlers.onError(msg.message);
+        }
+      } catch (err) {
+        console.error('[WS] Erro ao processar mensagem:', err);
+      }
+    };
+
+    this.ws.onclose = () => {
+      this.connected = false;
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false);
+      setTimeout(() => this.connect(), 2500);
+    };
+  }
+
+  send(payload) {
+    if (payload.type === 'JOIN_ROOM') {
+      this.lastJoinPayload = payload;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+}
