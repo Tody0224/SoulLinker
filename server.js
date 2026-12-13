@@ -132,10 +132,10 @@ const server = http.createServer((req, res) => {
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
 function getOrCreateRoom(roomId, options = {}) {
-  const rawId = String(roomId || 'emerald-link').trim() || 'emerald-link';
-  const cleanId = crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16);
-  if (rooms.has(cleanId)) {
-    const r = rooms.get(cleanId);
+  const rawId = String(roomId || 'emerald-link').trim().slice(0, 40) || 'emerald-link';
+  const roomKey = rawId.toLowerCase();
+  if (rooms.has(roomKey)) {
+    const r = rooms.get(roomKey);
     if (options.password && !r.passwordHash) {
       r.passwordHash = crypto.createHash('sha256').update(String(options.password)).digest('hex');
     }
@@ -153,7 +153,7 @@ function getOrCreateRoom(roomId, options = {}) {
   }
 
   const room = {
-    id: cleanId,
+    id: rawId,
     format,
     formatMeta,
     gameVersion,
@@ -164,7 +164,7 @@ function getOrCreateRoom(roomId, options = {}) {
     auditLog: []
   };
 
-  rooms.set(cleanId, room);
+  rooms.set(roomKey, room);
   return room;
 }
 
@@ -294,6 +294,12 @@ wss.on('connection', (ws) => {
         };
         room.players.push(player);
         addAudit(room, 'INFO', `${player.name} entrou na sala no Time ${player.team}.`);
+      }
+
+      if (currentRoom && currentRoom !== room && currentPlayer) {
+        currentPlayer.connected = false;
+        currentPlayer.ws = null;
+        broadcastRoom(currentRoom);
       }
 
       currentRoom = room;

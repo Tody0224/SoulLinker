@@ -54,6 +54,14 @@ html, body {
   gap: 8px;
   font-size: 15px;
   letter-spacing: -0.3px;
+  white-space: nowrap;
+}
+
+.topbar .btn-xs,
+.topbar .btn-primary,
+.topbar .icon-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .brand-dot {
@@ -458,22 +466,29 @@ input::placeholder {
 }
 
 .ff-control-group {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
+  height: 28px;
 }
 
 .btn-ff {
   background: transparent;
   border: none;
+  border-radius: 0;
   color: var(--text-main);
-  padding: 4px 8px;
+  padding: 0 10px;
+  height: 100%;
   font-weight: 600;
   cursor: pointer;
   font-size: 11px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .btn-ff.active {
   background: var(--accent);
@@ -481,12 +496,17 @@ input::placeholder {
 }
 
 .ff-select {
+  width: auto;
+  height: 100%;
+  line-height: 26px;
   background: var(--bg-app);
   border: none;
   border-left: 1px solid var(--border);
-  color: var(--text-muted);
+  border-radius: 0;
+  color: var(--text-main);
   font-size: 11px;
-  padding: 3px 6px;
+  font-weight: 600;
+  padding: 0 8px;
   outline: none;
   cursor: pointer;
 }
@@ -778,7 +798,7 @@ input::placeholder {
   flex-shrink: 0;
 }
 
-#close-lobby-btn {
+#close-lobby-btn.hidden {
   display: none;
 }
 
@@ -813,9 +833,13 @@ input::placeholder {
   font-weight: 500;
 }
 
+.form-grid .full-span-field {
+  grid-column: 1 / -1;
+}
+
 .code-input-row {
   display: flex;
-  gap: 5px;
+  gap: 6px;
   align-items: center;
   width: 100%;
 }
@@ -827,8 +851,9 @@ input::placeholder {
 
 .code-input-row .btn-xs {
   height: 32px;
-  padding: 0 9px;
+  padding: 0 10px;
   font-size: 11px;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;

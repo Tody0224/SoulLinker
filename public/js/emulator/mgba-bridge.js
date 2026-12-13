@@ -302,7 +302,7 @@ export class MgbaBridge {
   }
 
   setFastForward(multiplier = 1) {
-    const speed = Math.max(1, Math.min(4, Number(multiplier) || 1));
+    const speed = Math.max(1, Math.min(6, Number(multiplier) || 1));
     if (speed > 1) {
       this.preferredFastForwardSpeed = speed;
     }
@@ -360,7 +360,7 @@ export class MgbaBridge {
   }
 
   cycleFastForward() {
-    const order = [1, 2, 3, 4];
+    const order = [1, 2, 3, 4, 5, 6];
     const idx = order.indexOf(this.fastForwardSpeed);
     const next = order[(idx + 1) % order.length];
     return this.setFastForward(next);

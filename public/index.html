@@ -26,6 +26,7 @@
       <span id="wasm-core-badge" class="pill">mGBA WASM</span>
       <span id="rom-status-pill" class="pill">Nenhuma ROM</span>
       <span id="conn-status" class="badge badge-danger">Conectando...</span>
+      <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
       <button id="open-lobby-btn" class="btn-primary">Sala</button>
       <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel</button>
     </div>
@@ -61,7 +62,7 @@
         <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
 
         <!-- Indicador visual flutuante quando Fast Forward estiver ativo -->
-        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">FF 3x</div>
+        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">Fast Forward 3x</div>
 
         <div id="rom-overlay" class="rom-overlay">
           <div class="rom-card">
@@ -84,11 +85,13 @@
 
           <!-- Controles de Fast Forward -->
           <div class="ff-control-group" title="Acelerar emulação (Fast Forward)">
-            <button id="ff-toggle-btn" class="btn-xs btn-ff" title="Ativar/Desativar Fast Forward">FF: 1x</button>
+            <button id="ff-toggle-btn" type="button" class="btn-xs btn-ff" title="Ativar ou desativar Fast Forward manualmente">Ativar Fast Forward</button>
             <select id="ff-speed-select" class="ff-select" title="Velocidade do Fast Forward">
               <option value="2">2x</option>
               <option value="3" selected>3x</option>
               <option value="4">4x</option>
+              <option value="5">5x</option>
+              <option value="6">6x</option>
             </select>
           </div>
 
@@ -121,7 +124,7 @@
     <form id="join-room-form" class="modal-card">
       <div class="modal-header">
         <h2>Criar ou Entrar em Sala Soul Link</h2>
-        <button type="button" id="close-lobby-btn" class="icon-btn">X</button>
+        <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
       </div>
 
       <div class="form-grid">
@@ -130,16 +133,21 @@
           <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
         </label>
         <label>
+          Seu Time
+          <select id="input-team">
+            <option value="A">Time A</option>
+            <option value="B">Time B</option>
+            <option value="C">Time C (apenas 2v2v2)</option>
+          </select>
+        </label>
+        <label class="full-span-field">
           Código da Sala
           <div class="code-input-row">
             <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
             <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
-            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código">Copiar</button>
+            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
+            <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
           </div>
-        </label>
-        <label>
-          Senha da Sala (Opcional)
-          <input id="input-room-password" type="password" placeholder="Opcional" maxlength="32" autocomplete="new-password" />
         </label>
         <label>
           Formato da Disputa
@@ -159,13 +167,9 @@
             <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
           </select>
         </label>
-        <label>
-          Seu Time
-          <select id="input-team">
-            <option value="A">Time A</option>
-            <option value="B">Time B</option>
-            <option value="C">Time C (apenas 2v2v2)</option>
-          </select>
+        <label class="full-span-field">
+          Senha da Sala (Opcional)
+          <input id="input-room-password" type="password" placeholder="Opcional" maxlength="32" autocomplete="new-password" />
         </label>
       </div>
 

@@ -33,6 +33,13 @@ class SoulLinkApp {
     this.sentEncounterKeys = new Set();
     this.pokeballsUnlocked = false;
 
+    const params = new URLSearchParams(window.location.search);
+    const urlRoom = (params.get('room') || params.get('sala') || '').trim();
+    const urlFormat = (params.get('format') || '').trim();
+    const urlGame = (params.get('game') || '').trim();
+    const validFormats = ['2v2', '2v2v2', '3v3', 'coop2', 'coop3', 'coop4'];
+    const validGames = ['emerald', 'firered'];
+
     const savedName = localStorage.getItem('sl_player_name');
     const savedRoom = localStorage.getItem('sl_last_room');
     const savedFormat = localStorage.getItem('sl_last_format');
@@ -40,10 +47,25 @@ class SoulLinkApp {
     const savedTeam = localStorage.getItem('sl_last_team');
 
     if (savedName) document.getElementById('input-player-name').value = savedName;
-    if (savedRoom) document.getElementById('input-room-id').value = savedRoom;
-    if (savedFormat) document.getElementById('input-format').value = savedFormat;
-    if (savedGameVersion) document.getElementById('input-game-version').value = savedGameVersion;
+    if (urlRoom) {
+      document.getElementById('input-room-id').value = urlRoom;
+    } else if (savedRoom) {
+      document.getElementById('input-room-id').value = savedRoom;
+    }
+    if (validFormats.includes(urlFormat)) {
+      document.getElementById('input-format').value = urlFormat;
+    } else if (savedFormat) {
+      document.getElementById('input-format').value = savedFormat;
+    }
+    if (validGames.includes(urlGame)) {
+      document.getElementById('input-game-version').value = urlGame;
+    } else if (savedGameVersion) {
+      document.getElementById('input-game-version').value = savedGameVersion;
+    }
     if (savedTeam) document.getElementById('input-team').value = savedTeam;
+
+    this.hasPendingInviteUrl = Boolean(urlRoom && (!savedRoom || urlRoom.toLowerCase() !== savedRoom.toLowerCase()));
+    this.activeRoomCode = urlRoom || savedRoom || '';
 
     this.canvas = document.getElementById('gba-screen');
     this.bridge = new MgbaBridge(this.canvas, {
@@ -61,7 +83,8 @@ class SoulLinkApp {
           const f = localStorage.getItem('sl_last_format') || 'coop4';
           const g = localStorage.getItem('sl_game_version') || 'emerald';
           const t = localStorage.getItem('sl_last_team') || 'A';
-          if (r && !this.room) {
+          if (r && !this.room && !this.hasPendingInviteUrl) {
+            this.activeRoomCode = r;
             this.socket.send({
               type: 'JOIN_ROOM',
               playerId: this.playerId,
@@ -123,18 +146,24 @@ class SoulLinkApp {
         document.getElementById('input-room-id').value = this.room.id;
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
+        document.getElementById('close-lobby-btn')?.classList.remove('hidden');
       }
       document.getElementById('lobby-modal').classList.remove('hidden');
     });
     document.getElementById('close-lobby-btn').addEventListener('click', () => {
       if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
     });
+    document.getElementById('lobby-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'lobby-modal' && this.room) {
+        document.getElementById('lobby-modal').classList.add('hidden');
+      }
+    });
 
     const expandBtn = document.getElementById('toggle-expand-routes-btn');
     if (expandBtn) {
       expandBtn.addEventListener('click', () => {
         this.expandAllRoutes = !this.expandAllRoutes;
-        expandBtn.textContent = this.expandAllRoutes ? 'Mostrar Apenas Rota Atual' : 'Ver Todas as Rotas (Expandido)';
+        expandBtn.textContent = this.expandAllRoutes ? 'Mostrar Próxima Rota' : 'Ver Todas as Rotas (Expandido)';
         this.renderRouteMonitor();
       });
     }
@@ -262,14 +291,21 @@ class SoulLinkApp {
 
     document.getElementById('copy-code-btn').addEventListener('click', async () => {
       const codeInput = document.getElementById('input-room-id');
-      try {
-        await navigator.clipboard.writeText(codeInput.value);
-        this.showToast('Código da sala copiado para a área de transferência!', 'info');
-      } catch {
-        codeInput.select();
-        document.execCommand('copy');
-        this.showToast('Código da sala copiado!', 'info');
-      }
+      await this.copyTextToClipboard(codeInput.value, 'Código da sala copiado para a área de transferência!', codeInput);
+    });
+
+    document.getElementById('copy-link-btn')?.addEventListener('click', async () => {
+      const roomId = document.getElementById('input-room-id').value.trim() || this.activeRoomCode || this.room?.id || 'emerald-link';
+      const format = document.getElementById('input-format').value;
+      const game = document.getElementById('input-game-version').value;
+      await this.copyRoomInviteLink(roomId, format, game);
+    });
+
+    document.getElementById('copy-room-link-btn')?.addEventListener('click', async () => {
+      const roomId = this.activeRoomCode || localStorage.getItem('sl_last_room') || this.room?.id || document.getElementById('input-room-id').value.trim();
+      const format = this.room?.format || document.getElementById('input-format').value;
+      const game = this.room?.gameVersion || document.getElementById('input-game-version').value;
+      await this.copyRoomInviteLink(roomId, format, game);
     });
 
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
@@ -287,6 +323,7 @@ class SoulLinkApp {
       const gameVersion = document.getElementById('input-game-version').value;
       const team = document.getElementById('input-team').value;
 
+      this.activeRoomCode = roomId;
       localStorage.setItem('sl_player_name', playerName);
       localStorage.setItem('sl_last_room', roomId);
       localStorage.setItem('sl_last_format', format);
@@ -390,6 +427,48 @@ class SoulLinkApp {
     });
   }
 
+  getRoomInviteUrl(roomId, format, gameVersion) {
+    const url = new URL(window.location.href);
+    url.search = '';
+    if (roomId) url.searchParams.set('room', roomId);
+    if (format) url.searchParams.set('format', format);
+    if (gameVersion) url.searchParams.set('game', gameVersion);
+    return url.toString();
+  }
+
+  async copyTextToClipboard(text, successMsg, fallbackInput = null) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast(successMsg, 'info');
+      return true;
+    } catch {
+      if (fallbackInput) {
+        fallbackInput.select();
+        document.execCommand('copy');
+      } else {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        tmp.style.position = 'fixed';
+        tmp.style.opacity = '0';
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        tmp.remove();
+      }
+      this.showToast(successMsg, 'info');
+      return true;
+    }
+  }
+
+  async copyRoomInviteLink(roomId, format, gameVersion) {
+    if (!roomId) {
+      this.showToast('Entre ou defina um código de sala primeiro.', 'warning');
+      return;
+    }
+    const inviteUrl = this.getRoomInviteUrl(roomId, format, gameVersion);
+    await this.copyTextToClipboard(inviteUrl, 'Link da sala copiado para a área de transferência!');
+  }
+
   updateFastForwardUi(speed) {
     const btn = document.getElementById('ff-toggle-btn');
     const hud = document.getElementById('ff-hud-badge');
@@ -400,13 +479,13 @@ class SoulLinkApp {
     }
 
     if (btn) {
-      btn.textContent = speed > 1 ? `FF: ${speed}x` : 'FF: 1x';
+      btn.textContent = speed > 1 ? `Fast Forward: ${speed}x` : 'Ativar Fast Forward';
       btn.classList.toggle('active', speed > 1);
     }
 
     if (hud) {
       if (speed > 1) {
-        hud.textContent = `FF ${speed}x`;
+        hud.textContent = `Fast Forward ${speed}x`;
         hud.classList.remove('hidden');
       } else {
         hud.classList.add('hidden');
@@ -604,14 +683,26 @@ class SoulLinkApp {
 
   handleRoomState(room, evt) {
     this.room = room;
+    this.hasPendingInviteUrl = false;
+    this.activeRoomCode = room.id;
+    localStorage.setItem('sl_last_room', room.id);
     this.monitor.setGameVersion(room.gameVersion);
 
     const me = this.getMe();
     document.getElementById('header-room-title').textContent = `Sala: ${room.id}`;
     document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} • ${room.gameVersion.toUpperCase()}`;
+    document.getElementById('copy-room-link-btn')?.classList.remove('hidden');
+    document.getElementById('close-lobby-btn')?.classList.remove('hidden');
     if (me) {
       document.getElementById('header-team-badge').textContent = `Time ${me.team} (${me.name})`;
     }
+
+    try {
+      const shareUrl = this.getRoomInviteUrl(room.id, room.format, room.gameVersion);
+      if (window.location.href !== shareUrl) {
+        window.history.replaceState(null, '', shareUrl);
+      }
+    } catch {}
 
     if (evt?.type === 'VIOLATION_ALERT') {
       this.showToast(`[Alerta] ${evt.player}: ${evt.detail}`, 'danger');
@@ -646,9 +737,40 @@ class SoulLinkApp {
     let linkedCount = 0;
     let deadCount = 0;
 
-    const leadMon = me?.party?.[0] || this.monitor.readParty()?.[0];
-    const currentRouteId = leadMon?.routeId !== undefined ? leadMon.routeId : (allRoutes[0]?.id ?? 16);
-    const currentRouteObj = allRoutes.find((r) => r.id === currentRouteId) || allRoutes[0];
+    const isRouteAvailableForMe = (route) => {
+      if (!route || !route.encounters || route.encounters.length === 0) return false;
+      const record = teamRoutes[route.id];
+      const status = record?.linkStatus || 'AVAILABLE';
+      if (status === 'FAILED' || status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'LINKED') {
+        return false;
+      }
+      if (me && record?.members?.[me.id]) {
+        return false;
+      }
+      return true;
+    };
+
+    const getNextCaptureRoute = () => {
+      const partialRoute = allRoutes.find((r) => isRouteAvailableForMe(r) && teamRoutes[r.id]?.linkStatus === 'PARTIAL');
+      if (partialRoute) return partialRoute;
+
+      let lastCapturedIdx = -1;
+      for (let i = 0; i < allRoutes.length; i++) {
+        const rec = teamRoutes[allRoutes[i].id];
+        if (!rec) continue;
+        const capturedByMe = Boolean(me && rec.members?.[me.id]);
+        if (capturedByMe || (rec.linkStatus && rec.linkStatus !== 'AVAILABLE')) {
+          lastCapturedIdx = i;
+        }
+      }
+
+      if (lastCapturedIdx >= 0) {
+        const forward = allRoutes.slice(lastCapturedIdx + 1).find(isRouteAvailableForMe);
+        if (forward) return forward;
+      }
+
+      return allRoutes.find(isRouteAvailableForMe) || allRoutes[0];
+    };
 
     const filtered = allRoutes.filter((route) => {
       const record = teamRoutes[route.id];
@@ -667,12 +789,15 @@ class SoulLinkApp {
       return true;
     });
 
+    const hasActiveFilter = Boolean(this.routeSearch) || this.routeFilter !== 'ALL';
+    const nextRouteObj = hasActiveFilter ? filtered[0] : getNextCaptureRoute();
+
     const waitingPokeballs = this.bridge.isReady() && !this.pokeballsUnlocked;
     document.getElementById('route-stats-summary').textContent = waitingPokeballs
       ? `Time ${myTeam}: Aguardando 1ª Pokébola no jogo para iniciar encontros`
       : `Time ${myTeam}: ${availableCount} disponiveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
 
-    const listToRender = this.expandAllRoutes ? filtered : [currentRouteObj];
+    const listToRender = this.expandAllRoutes ? filtered : (nextRouteObj ? [nextRouteObj] : []);
 
     container.innerHTML = listToRender
       .map((route) => {
@@ -725,8 +850,8 @@ class SoulLinkApp {
           `
           : '';
 
-        const isCurrentBadge = (!this.expandAllRoutes && route.id === currentRouteObj.id)
-          ? `<span class="pill pill-accent" style="margin-bottom:6px; display:inline-block;">[Localizacao Atual]</span>`
+        const isCurrentBadge = (!this.expandAllRoutes && nextRouteObj && route.id === nextRouteObj.id)
+          ? `<span class="pill pill-accent" style="margin-bottom:6px; display:inline-block;">[Próxima Captura]</span>`
           : '';
 
         return `
