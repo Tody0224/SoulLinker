@@ -143,20 +143,39 @@ html, body {
   background: var(--bg-panel);
 }
 
-input[type="search"], input[type="text"], select {
+input[type="text"],
+input[type="password"],
+input[type="search"],
+input[type="number"],
+select {
+  font-family: inherit;
   background: var(--bg-app);
   border: 1px solid var(--border);
   color: var(--text-main);
-  padding: 7px 10px;
-  border-radius: 7px;
+  padding: 0 10px;
+  height: 32px;
+  border-radius: 6px;
   font-size: 12px;
+  line-height: 30px;
   outline: none;
-  transition: border-color 0.15s;
+  box-sizing: border-box;
+  width: 100%;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-input[type="search"]:focus, input[type="text"]:focus, select:focus {
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="search"]:focus,
+input[type="number"]:focus,
+select:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-glow);
+}
+
+input::placeholder {
+  color: #71717a;
+  font-family: inherit;
+  font-size: 11px;
 }
 
 .filter-pills {
@@ -720,7 +739,7 @@ input[type="search"]:focus, input[type="text"]:focus, select:focus {
   justify-content: center;
   z-index: 100;
   padding: 12px;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .modal-backdrop.hidden {
@@ -731,32 +750,43 @@ input[type="search"]:focus, input[type="text"]:focus, select:focus {
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 18px 20px;
+  padding: 16px 20px;
   width: 100%;
-  max-width: 540px;
+  max-width: 520px;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.8);
-  max-height: 94vh;
   display: flex;
   flex-direction: column;
   margin: auto;
+  overflow: visible;
+}
+
+#lobby-modal {
+  overflow: hidden;
+}
+
+#lobby-modal .modal-card {
+  max-width: 520px;
+  padding: 15px 18px;
+  overflow: visible;
 }
 
 .modal-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   flex-shrink: 0;
 }
 
-div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of-type(1) > button#close-lobby-btn:nth-of-type(1) {
+#close-lobby-btn {
   display: none;
 }
 
 .modal-header h2 {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-main);
+  letter-spacing: -0.2px;
 }
 
 .modal-body {
@@ -770,24 +800,8 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-@media (max-width: 520px) {
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of-type(2) > label:nth-of-type(3) > input#input-room-password:nth-of-type(1) {
-  background: var(--bg-app);
-  border: 1px solid var(--border);
-  color: var(--text-main);
-  padding: 6px 10px;
-  border-radius: 7px;
-  font-size: 12px;
-  outline: none;
+  gap: 8px 12px;
+  margin-bottom: 10px;
 }
 
 .form-grid label {
@@ -799,31 +813,66 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
   font-weight: 500;
 }
 
-.rules-fieldset {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 12px;
-  background: var(--bg-app);
+.code-input-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: 100%;
 }
 
-.rules-fieldset legend {
+.code-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-input-row .btn-xs {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rules-collapse {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bg-app);
+  margin-bottom: 10px;
+}
+
+.rules-summary {
   font-size: 11px;
   font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rules-summary::-webkit-details-marker {
+  display: none;
+}
+
+.rules-summary:hover {
   color: var(--text-main);
-  padding: 0 6px;
+}
+
+.rules-collapse[open] .rules-summary {
+  margin-bottom: 8px;
+  color: var(--text-main);
 }
 
 .rules-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px 12px;
-  margin-top: 2px;
-}
-
-@media (max-width: 520px) {
-  .rules-grid {
-    grid-template-columns: 1fr;
-  }
+  gap: 5px 10px;
 }
 
 .chk-row {
@@ -834,13 +883,33 @@ div#lobby-modal:nth-of-type(1) > form#join-room-form:nth-of-type(1) > div:nth-of
   color: var(--text-muted);
   cursor: pointer;
 }
-.chk-row span strong { color: var(--text-main); }
+
+.chk-row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.chk-row span strong {
+  color: var(--text-main);
+}
 
 .modal-footer {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  padding-top: 4px;
+  border-top: none;
   flex-shrink: 0;
+}
+
+.modal-footer .btn-primary {
+  height: 36px;
+  line-height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 7px;
 }
 
 /* Audit & Rules panel */

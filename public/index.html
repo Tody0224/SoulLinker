@@ -121,82 +121,80 @@
         <button type="button" id="close-lobby-btn" class="icon-btn">X</button>
       </div>
 
-      <div class="modal-body">
-        <div class="form-grid">
-          <label>
-            Seu Nome
-            <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
+      <div class="form-grid">
+        <label>
+          Seu Nome
+          <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
+        </label>
+        <label>
+          Código da Sala
+          <div class="code-input-row">
+            <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
+            <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
+            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código">Copiar</button>
+          </div>
+        </label>
+        <label>
+          Senha da Sala (Opcional)
+          <input id="input-room-password" type="password" placeholder="Opcional" maxlength="32" autocomplete="new-password" />
+        </label>
+        <label>
+          Formato da Disputa
+          <select id="input-format">
+            <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
+            <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
+            <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
+            <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
+            <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
+            <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
+          </select>
+        </label>
+        <label>
+          Jogo Base
+          <select id="input-game-version">
+            <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
+            <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
+          </select>
+        </label>
+        <label>
+          Seu Time
+          <select id="input-team">
+            <option value="A">Time A</option>
+            <option value="B">Time B</option>
+            <option value="C">Time C (apenas 2v2v2)</option>
+          </select>
+        </label>
+      </div>
+
+      <details class="rules-collapse">
+        <summary class="rules-summary">Regras da Sala (Opcional) ▾</summary>
+        <div class="rules-grid">
+          <label class="chk-row">
+            <input id="rule-cfg-forceSetMode" type="checkbox" checked />
+            <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
           </label>
-          <label>
-            Código da Sala
-            <div style="display:flex; gap:6px; margin-top:2px;">
-              <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" style="flex:1;" />
-              <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
-              <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código">Copiar</button>
-            </div>
+          <label class="chk-row">
+            <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
+            <span><strong>Proibir Itens em Batalha</strong></span>
           </label>
-          <label>
-            Senha da Sala (Opcional)
-            <input id="input-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" />
+          <label class="chk-row">
+            <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+            <span><strong>Pokémon Morreu = Release</strong></span>
           </label>
-          <label>
-            Formato da Disputa
-            <select id="input-format">
-              <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
-              <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
-              <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
-              <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
-              <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
-              <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
-            </select>
+          <label class="chk-row">
+            <input id="rule-cfg-syncNicknames" type="checkbox" checked />
+            <span><strong>Apelidos Sincronizados</strong></span>
           </label>
-          <label>
-            Jogo Base (Mapa de Rotas & Offsets)
-            <select id="input-game-version">
-              <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
-              <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-            </select>
+          <label class="chk-row">
+            <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
+            <span><strong>1º Encontro por Rota</strong></span>
           </label>
-          <label>
-            Seu Time
-            <select id="input-team">
-              <option value="A">Time A</option>
-              <option value="B">Time B</option>
-              <option value="C">Time C (apenas 2v2v2)</option>
-            </select>
+          <label class="chk-row">
+            <input id="rule-cfg-dupesClause" type="checkbox" checked />
+            <span><strong>Dupes Clause</strong></span>
           </label>
         </div>
-
-        <fieldset class="rules-fieldset">
-          <legend>Regras da Sala</legend>
-          <div class="rules-grid">
-            <label class="chk-row">
-              <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-              <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
-              <span><strong>Proibir Itens em Batalha</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-              <span><strong>Pokémon Morreu = Release</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-syncNicknames" type="checkbox" checked />
-              <span><strong>Apelidos Sincronizados</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
-              <span><strong>1º Encontro por Rota</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-dupesClause" type="checkbox" checked />
-              <span><strong>Dupes Clause</strong></span>
-            </label>
-          </div>
-        </fieldset>
-      </div>
+      </details>
 
       <div class="modal-footer">
         <button type="submit" class="btn-primary full-width">Entrar na Sala & Iniciar Monitoramento</button>
