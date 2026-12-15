@@ -215,6 +215,36 @@ input::placeholder {
   font-size: 11px;
 }
 
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.field-sub-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.char-counter {
+  font-size: 10px;
+  font-weight: 600;
+  color: #71717a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.char-counter.near-limit {
+  color: var(--warning);
+}
+
+.char-counter.at-limit {
+  color: var(--danger);
+}
+
 .filter-pills {
   display: flex;
   gap: 4px;

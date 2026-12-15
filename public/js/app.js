@@ -75,11 +75,11 @@ class SoulLinkApp {
     const savedGameVersion = localStorage.getItem('sl_game_version');
     const savedTeam = localStorage.getItem('sl_last_team');
 
-    if (savedName) document.getElementById('input-player-name').value = savedName;
+    if (savedName) document.getElementById('input-player-name').value = savedName.slice(0, 20);
     if (urlRoom) {
-      document.getElementById('input-room-id').value = urlRoom;
+      document.getElementById('input-room-id').value = urlRoom.slice(0, 32);
     } else if (savedRoom) {
-      document.getElementById('input-room-id').value = savedRoom;
+      document.getElementById('input-room-id').value = savedRoom.slice(0, 32);
     }
     if (validFormats.includes(urlFormat)) {
       document.getElementById('input-format').value = urlFormat;
@@ -93,9 +93,9 @@ class SoulLinkApp {
     }
     if (savedTeam) document.getElementById('input-team').value = savedTeam;
 
-    this.inviteRoomCode = urlRoom;
+    this.inviteRoomCode = urlRoom.slice(0, 32);
     this.hasPendingInviteUrl = Boolean(urlRoom && (!savedRoom || urlRoom.toLowerCase() !== savedRoom.toLowerCase()));
-    this.activeRoomCode = urlRoom || savedRoom || '';
+    this.activeRoomCode = (urlRoom || savedRoom || '').slice(0, 32);
 
     this.canvas = document.getElementById('gba-screen');
     this.bridge = new MgbaBridge(this.canvas, {
@@ -134,6 +134,7 @@ class SoulLinkApp {
     this.switchAuthTab('login');
     this.updateAuthUi();
     this.updateTeamSelectVisibility();
+    this.updateCharCounters();
     this.updateAudioUi();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
@@ -200,12 +201,13 @@ class SoulLinkApp {
 
     const nameInput = document.getElementById('input-player-name');
     if (nameInput && (!nameInput.value || nameInput.value === 'Treinador')) {
-      nameInput.value = user.username;
-      localStorage.setItem('sl_player_name', user.username);
+      nameInput.value = String(user.username || 'Treinador').slice(0, 20);
+      localStorage.setItem('sl_player_name', nameInput.value);
     }
 
     this.clearAuthError();
     this.updateAuthUi();
+    this.updateCharCounters();
     this.refreshMyRooms();
 
     if (!opts.silent) {
@@ -369,11 +371,12 @@ class SoulLinkApp {
         joinBtn.className = 'btn-xs btn-primary';
         joinBtn.textContent = 'Entrar';
         joinBtn.addEventListener('click', () => {
-          document.getElementById('input-room-id').value = r.id;
+          document.getElementById('input-room-id').value = String(r.id || '').slice(0, 32);
           document.getElementById('input-format').value = r.format;
           document.getElementById('input-game-version').value = r.gameVersion;
           document.getElementById('input-team').value = isCompetitiveFormat(r.format) ? (r.team || 'A') : 'A';
           this.updateTeamSelectVisibility();
+          this.updateCharCounters();
           document.getElementById('join-room-form')?.requestSubmit();
         });
 
@@ -409,12 +412,13 @@ class SoulLinkApp {
 
     const openLobbyModal = () => {
       if (this.room) {
-        document.getElementById('input-room-id').value = this.room.id;
+        document.getElementById('input-room-id').value = String(this.room.id || '').slice(0, 32);
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
       }
       this.updateTeamSelectVisibility();
       this.updateAuthUi();
+      this.updateCharCounters();
       if (this.currentUser) {
         this.refreshMyRooms();
       }
@@ -459,6 +463,7 @@ class SoulLinkApp {
           return;
         }
         document.getElementById('login-password').value = '';
+        this.updateCharCounters();
         this.onAuthenticated(data.user, data.token);
       } catch {
         this.showAuthError('Erro de conexão ao tentar entrar.');
@@ -496,6 +501,7 @@ class SoulLinkApp {
         }
         document.getElementById('register-password').value = '';
         document.getElementById('register-password-confirm').value = '';
+        this.updateCharCounters();
         this.onAuthenticated(data.user, data.token);
       } catch {
         this.showAuthError('Erro de conexão ao criar conta.');
@@ -710,7 +716,21 @@ class SoulLinkApp {
       code += '-';
       for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
       document.getElementById('input-room-id').value = code;
+      this.updateCharCounters();
       this.showToast('Código de sala seguro gerado!', 'info');
+    });
+
+    document.querySelectorAll('[data-counter-for]').forEach((counterEl) => {
+      const targetId = counterEl.dataset.counterFor;
+      const inputEl = document.getElementById(targetId);
+      if (!inputEl) return;
+      inputEl.addEventListener('input', () => {
+        const maxLen = inputEl.maxLength > 0 ? inputEl.maxLength : 0;
+        if (maxLen > 0 && inputEl.value.length > maxLen) {
+          inputEl.value = inputEl.value.slice(0, maxLen);
+        }
+        this.updateSingleCharCounter(inputEl, counterEl);
+      });
     });
 
     document.getElementById('copy-code-btn').addEventListener('click', async () => {
@@ -750,9 +770,17 @@ class SoulLinkApp {
         rules[r.key] = el ? el.checked : true;
       }
 
-      const playerName = document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador';
-      const roomId = document.getElementById('input-room-id').value || 'emerald-link';
-      const password = document.getElementById('input-room-password').value;
+      const playerName = (document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador').trim().slice(0, 20);
+      const roomId = (document.getElementById('input-room-id').value || 'emerald-link').trim().slice(0, 32);
+      const password = (document.getElementById('input-room-password').value || '').slice(0, 32);
+      if (playerName.length < 2) {
+        this.showToast('Seu nome na sala deve ter pelo menos 2 caracteres.', 'warning');
+        return;
+      }
+      if (roomId.length < 3) {
+        this.showToast('O código da sala deve ter pelo menos 3 caracteres.', 'warning');
+        return;
+      }
       const format = document.getElementById('input-format').value;
       const gameVersion = document.getElementById('input-game-version').value;
       const rawTeam = document.getElementById('input-team').value;
@@ -873,7 +901,9 @@ class SoulLinkApp {
     });
 
     document.getElementById('route-search').addEventListener('input', (e) => {
-      this.routeSearch = e.target.value.toLowerCase();
+      const val = e.target.value.slice(0, 40);
+      if (e.target.value !== val) e.target.value = val;
+      this.routeSearch = val.toLowerCase();
       this.renderRouteMonitor();
     });
 
@@ -1010,6 +1040,24 @@ class SoulLinkApp {
     } else if (fmt !== '2v2v2' && teamSelect.value === 'C') {
       teamSelect.value = 'A';
     }
+  }
+
+  updateSingleCharCounter(inputEl, counterEl) {
+    if (!inputEl || !counterEl) return;
+    const maxLen = inputEl.maxLength > 0 ? inputEl.maxLength : 0;
+    const len = inputEl.value.length;
+    counterEl.textContent = maxLen > 0 ? `${len}/${maxLen}` : String(len);
+    counterEl.classList.toggle('at-limit', maxLen > 0 && len >= maxLen);
+    counterEl.classList.toggle('near-limit', maxLen > 0 && len < maxLen && len >= Math.floor(maxLen * 0.85));
+  }
+
+  updateCharCounters() {
+    document.querySelectorAll('[data-counter-for]').forEach((counterEl) => {
+      const inputEl = document.getElementById(counterEl.dataset.counterFor);
+      if (inputEl) {
+        this.updateSingleCharCounter(inputEl, counterEl);
+      }
+    });
   }
 
   updateKeysHintDisplay() {

@@ -40,7 +40,11 @@
       </div>
 
       <div class="route-controls">
-        <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." />
+        <div class="field-label-row">
+          <label for="route-search" class="field-sub-label">Buscar rota</label>
+          <span class="char-counter" data-counter-for="route-search">0/40</span>
+        </div>
+        <input id="route-search" type="search" maxlength="40" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." />
         <div class="filter-pills">
           <button class="filter-btn active" data-route-filter="ALL">Todas</button>
           <button class="filter-btn" data-route-filter="AVAILABLE">Disponíveis</button>
@@ -171,12 +175,18 @@
 
         <form id="login-form" class="auth-form">
           <label>
-            Usuário
-            <input id="login-username" type="text" required minlength="3" maxlength="20" placeholder="Seu usuário" autocomplete="username" />
+            <span class="field-label-row">
+              <span>Usuário</span>
+              <span class="char-counter" data-counter-for="login-username">0/20</span>
+            </span>
+            <input id="login-username" type="text" required minlength="3" maxlength="20" placeholder="Seu usuário (máx. 20 caracteres)" autocomplete="username" />
           </label>
           <label>
-            Senha
-            <input id="login-password" type="password" required minlength="4" maxlength="64" placeholder="Sua senha" autocomplete="current-password" />
+            <span class="field-label-row">
+              <span>Senha</span>
+              <span class="char-counter" data-counter-for="login-password">0/64</span>
+            </span>
+            <input id="login-password" type="password" required minlength="4" maxlength="64" placeholder="Sua senha (4 a 64 caracteres)" autocomplete="current-password" />
           </label>
           <div class="modal-footer">
             <button type="submit" id="login-submit-btn" class="btn-primary full-width">Entrar na Conta</button>
@@ -185,16 +195,25 @@
 
         <form id="register-form" class="auth-form hidden">
           <label>
-            Novo Usuário
-            <input id="register-username" type="text" required minlength="3" maxlength="20" placeholder="Ex: Red_Hoenn (3-20 letras/números)" autocomplete="username" />
+            <span class="field-label-row">
+              <span>Novo Usuário</span>
+              <span class="char-counter" data-counter-for="register-username">0/20</span>
+            </span>
+            <input id="register-username" type="text" required minlength="3" maxlength="20" placeholder="Ex: Red_Hoenn (3 a 20 caracteres)" autocomplete="username" />
           </label>
           <label>
-            Senha
-            <input id="register-password" type="password" required minlength="4" maxlength="64" placeholder="Mínimo 4 caracteres" autocomplete="new-password" />
+            <span class="field-label-row">
+              <span>Senha</span>
+              <span class="char-counter" data-counter-for="register-password">0/64</span>
+            </span>
+            <input id="register-password" type="password" required minlength="4" maxlength="64" placeholder="4 a 64 caracteres" autocomplete="new-password" />
           </label>
           <label>
-            Confirmar Senha
-            <input id="register-password-confirm" type="password" required minlength="4" maxlength="64" placeholder="Repita a senha" autocomplete="new-password" />
+            <span class="field-label-row">
+              <span>Confirmar Senha</span>
+              <span class="char-counter" data-counter-for="register-password-confirm">0/64</span>
+            </span>
+            <input id="register-password-confirm" type="password" required minlength="4" maxlength="64" placeholder="Repita a senha (máx. 64 caracteres)" autocomplete="new-password" />
           </label>
           <div class="modal-footer">
             <button type="submit" id="register-submit-btn" class="btn-primary full-width">Criar Conta &amp; Avançar</button>
@@ -225,8 +244,11 @@
         <form id="join-room-form">
           <div class="form-grid">
             <label id="player-name-field" class="full-span-field">
-              Seu Nome na Sala
-              <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
+              <span class="field-label-row">
+                <span>Seu Nome na Sala</span>
+                <span class="char-counter" data-counter-for="input-player-name">9/20</span>
+              </span>
+              <input id="input-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
             </label>
             <label id="team-select-field" class="hidden">
               Seu Time
@@ -237,9 +259,12 @@
               </select>
             </label>
             <label class="full-span-field">
-              Código da Sala
+              <span class="field-label-row">
+                <span>Código da Sala</span>
+                <span class="char-counter" data-counter-for="input-room-id">12/32</span>
+              </span>
               <div class="code-input-row">
-                <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
+                <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="emerald-link" placeholder="3 a 32 caracteres" />
                 <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
                 <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
                 <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
@@ -264,8 +289,11 @@
               </select>
             </label>
             <label class="full-span-field">
-              Senha da Sala (Opcional)
-              <input id="input-room-password" type="password" placeholder="Opcional (deixe vazio para sala aberta)" maxlength="32" autocomplete="new-password" />
+              <span class="field-label-row">
+                <span>Senha da Sala (Opcional)</span>
+                <span class="char-counter" data-counter-for="input-room-password">0/32</span>
+              </span>
+              <input id="input-room-password" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
             </label>
           </div>
 

@@ -251,6 +251,10 @@ const server = http.createServer(async (req, res) => {
         sendHttpJson(res, 400, { error: 'Informe usuário e senha.' });
         return;
       }
+      if (cleanUser.length > 20 || password.length > 64) {
+        sendHttpJson(res, 400, { error: 'Usuário (máx. 20) ou senha (máx. 64) excede o limite de caracteres.' });
+        return;
+      }
 
       const found = await repo.findUserByUsername(cleanUser);
       if (!found || !verifyPassword(password, found.passwordHash)) {
@@ -392,16 +396,17 @@ const server = http.createServer(async (req, res) => {
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
 function getOrCreateRoom(roomId, options = {}, hostUser = null) {
-  const rawId = String(roomId || 'emerald-link').trim().slice(0, 40) || 'emerald-link';
+  const rawId = String(roomId || 'emerald-link').trim().slice(0, 32) || 'emerald-link';
   const roomKey = rawId.toLowerCase();
+  const cleanPassword = options.password ? String(options.password).slice(0, 32) : '';
   if (rooms.has(roomKey)) {
     const r = rooms.get(roomKey);
     if (!r.hostUserId && hostUser) {
       r.hostUserId = hostUser.id;
       r.hostName = hostUser.username;
     }
-    if (options.password && !r.passwordHash && hostUser && r.hostUserId === hostUser.id) {
-      r.passwordHash = hashPassword(String(options.password));
+    if (cleanPassword && !r.passwordHash && hostUser && r.hostUserId === hostUser.id) {
+      r.passwordHash = hashPassword(cleanPassword);
     }
     return r;
   }
@@ -409,7 +414,7 @@ function getOrCreateRoom(roomId, options = {}, hostUser = null) {
   const format = FORMAT_META[options.format] ? options.format : 'coop4';
   const formatMeta = FORMAT_META[format];
   const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
-  const passwordHash = options.password ? hashPassword(String(options.password)) : null;
+  const passwordHash = cleanPassword ? hashPassword(cleanPassword) : null;
 
   const teamRoutes = {};
   for (const t of formatMeta.teams) {
@@ -562,12 +567,13 @@ wss.on('connection', (ws, req) => {
         return;
       }
 
-      const existingRoom = rooms.get(String(msg.roomId || 'emerald-link').trim().toLowerCase());
+      const normalizedRoomKey = String(msg.roomId || 'emerald-link').trim().slice(0, 32).toLowerCase();
+      const existingRoom = rooms.get(normalizedRoomKey);
       if (existingRoom && existingRoom.passwordHash) {
         const isExistingMember =
           existingRoom.hostUserId === authUser.id ||
           existingRoom.players.some((p) => p.id === authUser.id);
-        if (!isExistingMember && !verifyPassword(String(msg.password || ''), existingRoom.passwordHash)) {
+        if (!isExistingMember && !verifyPassword(String(msg.password || '').slice(0, 32), existingRoom.passwordHash)) {
           sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou sala protegida por senha.' });
           return;
         }
@@ -945,7 +951,7 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'RULE_VIOLATION') {
-      const detail = String(msg.detail || 'Infração de regra detectada.');
+      const detail = String(msg.detail || 'Infração de regra detectada.').slice(0, 200);
       addAudit(room, 'VIOLATION', `🚨 ${player.name}: ${detail}`);
       broadcastRoom(room, {
         type: 'VIOLATION_ALERT',
