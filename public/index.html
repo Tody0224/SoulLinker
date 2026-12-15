@@ -24,6 +24,7 @@
 
     <div class="topbar-right">
       <span id="conn-status" class="badge badge-danger">Conectando...</span>
+      <button id="header-account-btn" type="button" class="btn-xs" title="Conta de Treinador (Login / Registro)">Entrar</button>
       <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
       <button id="open-lobby-btn" class="btn-primary">Sala</button>
       <button id="toggle-right-btn" class="icon-btn" title="Recolher/Expandir Painel">Painel ▶</button>
@@ -120,112 +121,164 @@
     </aside>
   </main>
 
-  <!-- Modal de Criação / Entrada na Sala -->
+  <!-- Modal de Autenticação (Etapa 1) e Criação/Entrada na Sala (Etapa 2) -->
   <div id="lobby-modal" class="modal-backdrop">
-    <form id="join-room-form" class="modal-card">
-      <div class="modal-header">
-        <h2>Criar ou Entrar em Sala Soul Link</h2>
-        <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
-      </div>
-
-      <div id="auth-section" class="auth-section" style="background:var(--bg-card); padding:10px; border-radius:6px; margin-bottom:12px; border:1px solid var(--border);">
-        <div id="auth-logged-view" class="hidden" style="display:flex; justify-content:space-between; align-items:center; font-size:12px;">
-          <span>Logado como: <strong id="logged-username-text">Treinador</strong></span>
-          <button type="button" id="logout-btn" class="btn-xs">Sair</button>
-        </div>
-        <div id="auth-form-view" style="display:flex; flex-direction:column; gap:6px;">
-          <div style="font-weight:600; font-size:11px; color:var(--text-muted);">Conta de Treinador (Login / Registro)</div>
-          <div style="display:flex; gap:6px;">
-            <input id="auth-username" type="text" placeholder="Usuário" maxlength="20" style="flex:1;" />
-            <input id="auth-password" type="password" placeholder="Senha" maxlength="32" style="flex:1;" />
+    <div class="modal-card">
+      <!-- ETAPA 1: CONTA DE TREINADOR (LOGIN / CRIAR CONTA) -->
+      <div id="auth-step" class="auth-step">
+        <div class="modal-header">
+          <div>
+            <h2>Conta de Treinador</h2>
+            <p class="auth-subtitle">Entre ou crie sua conta para criar salas, salvar seu progresso e manter seu cargo de Host.</p>
           </div>
-          <div style="display:flex; gap:6px;">
-            <button type="button" id="login-btn" class="btn-xs btn-primary" style="flex:1;">Entrar</button>
-            <button type="button" id="register-btn" class="btn-xs btn-secondary" style="flex:1;">Criar Conta</button>
-          </div>
+          <button type="button" id="close-lobby-auth-btn" class="icon-btn hidden">X</button>
         </div>
-      </div>
 
-      <div class="form-grid">
-        <label>
-          Seu Nome
-          <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
-        </label>
-        <label>
-          Seu Time
-          <select id="input-team">
-            <option value="A">Time A</option>
-            <option value="B">Time B</option>
-            <option value="C">Time C (apenas 2v2v2)</option>
-          </select>
-        </label>
-        <label class="full-span-field">
-          Código da Sala
-          <div class="code-input-row">
-            <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
-            <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
-            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
-            <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
-          </div>
-        </label>
-        <label>
-          Formato da Disputa
-          <select id="input-format">
-            <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
-            <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
-            <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
-            <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
-            <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
-            <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
-          </select>
-        </label>
-        <label>
-          Jogo Base
-          <select id="input-game-version">
-            <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
-            <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-          </select>
-        </label>
-        <label class="full-span-field">
-          Senha da Sala (Opcional)
-          <input id="input-room-password" type="password" placeholder="Opcional" maxlength="32" autocomplete="new-password" />
-        </label>
-      </div>
+        <div id="auth-invite-banner" class="auth-invite-banner hidden"></div>
 
-      <details class="rules-collapse">
-        <summary class="rules-summary">Regras da Sala (Opcional) ▾</summary>
-        <div class="rules-grid">
-          <label class="chk-row">
-            <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-            <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
-            <span><strong>Proibir Itens em Batalha</strong></span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-            <span><strong>Pokémon Morreu = Release</strong></span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-syncNicknames" type="checkbox" checked />
-            <span><strong>Apelidos Sincronizados</strong></span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
-            <span><strong>1º Encontro por Rota</strong></span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-dupesClause" type="checkbox" checked />
-            <span><strong>Dupes Clause</strong></span>
-          </label>
+        <div class="auth-tabs" role="tablist">
+          <button type="button" id="auth-tab-login" class="auth-tab-btn active" data-auth-tab="login" role="tab" aria-selected="true">Entrar</button>
+          <button type="button" id="auth-tab-register" class="auth-tab-btn" data-auth-tab="register" role="tab" aria-selected="false">Criar Conta</button>
         </div>
-      </details>
 
-      <div class="modal-footer">
-        <button type="submit" class="btn-primary full-width">Entrar na Sala & Iniciar Monitoramento</button>
+        <div id="auth-error-msg" class="auth-error hidden" role="alert"></div>
+
+        <form id="login-form" class="auth-form">
+          <label>
+            Usuário
+            <input id="login-username" type="text" required minlength="3" maxlength="20" placeholder="Seu usuário" autocomplete="username" />
+          </label>
+          <label>
+            Senha
+            <input id="login-password" type="password" required minlength="4" maxlength="64" placeholder="Sua senha" autocomplete="current-password" />
+          </label>
+          <div class="modal-footer">
+            <button type="submit" id="login-submit-btn" class="btn-primary full-width">Entrar na Conta</button>
+          </div>
+        </form>
+
+        <form id="register-form" class="auth-form hidden">
+          <label>
+            Novo Usuário
+            <input id="register-username" type="text" required minlength="3" maxlength="20" placeholder="Ex: Red_Hoenn (3-20 letras/números)" autocomplete="username" />
+          </label>
+          <label>
+            Senha
+            <input id="register-password" type="password" required minlength="4" maxlength="64" placeholder="Mínimo 4 caracteres" autocomplete="new-password" />
+          </label>
+          <label>
+            Confirmar Senha
+            <input id="register-password-confirm" type="password" required minlength="4" maxlength="64" placeholder="Repita a senha" autocomplete="new-password" />
+          </label>
+          <div class="modal-footer">
+            <button type="submit" id="register-submit-btn" class="btn-primary full-width">Criar Conta &amp; Avançar</button>
+          </div>
+        </form>
       </div>
-    </form>
+
+      <!-- ETAPA 2: CRIAÇÃO OU ENTRADA EM SALA -->
+      <div id="room-step" class="room-step hidden">
+        <div class="modal-header">
+          <h2>Criar ou Entrar em Sala Soul Link</h2>
+          <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
+        </div>
+
+        <div class="auth-logged-bar">
+          <div class="auth-logged-info">
+            <span>Conectado como <strong id="logged-username-text">@Treinador</strong></span>
+            <span id="db-mode-caption" class="auth-db-caption">Banco de dados conectado</span>
+          </div>
+          <button type="button" id="logout-btn" class="btn-xs">Sair / Trocar Conta</button>
+        </div>
+
+        <div id="my-rooms-section" class="my-rooms-section hidden">
+          <div class="my-rooms-title">Suas Salas Salvas</div>
+          <div id="my-rooms-list" class="my-rooms-list"></div>
+        </div>
+
+        <form id="join-room-form">
+          <div class="form-grid">
+            <label>
+              Seu Nome na Sala
+              <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
+            </label>
+            <label>
+              Seu Time
+              <select id="input-team">
+                <option value="A">Time A</option>
+                <option value="B">Time B</option>
+                <option value="C">Time C (apenas 2v2v2)</option>
+              </select>
+            </label>
+            <label class="full-span-field">
+              Código da Sala
+              <div class="code-input-row">
+                <input id="input-room-id" type="text" required value="emerald-link" maxlength="32" />
+                <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
+                <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
+                <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
+              </div>
+            </label>
+            <label>
+              Formato da Disputa
+              <select id="input-format">
+                <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
+                <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
+                <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
+                <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
+                <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
+                <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
+              </select>
+            </label>
+            <label>
+              Jogo Base
+              <select id="input-game-version">
+                <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
+                <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
+              </select>
+            </label>
+            <label class="full-span-field">
+              Senha da Sala (Opcional)
+              <input id="input-room-password" type="password" placeholder="Opcional (deixe vazio para sala aberta)" maxlength="32" autocomplete="new-password" />
+            </label>
+          </div>
+
+          <details class="rules-collapse">
+            <summary class="rules-summary">Regras da Sala (Opcional) ▾</summary>
+            <div class="rules-grid">
+              <label class="chk-row">
+                <input id="rule-cfg-forceSetMode" type="checkbox" checked />
+                <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
+                <span><strong>Proibir Itens em Batalha</strong></span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+                <span><strong>Pokémon Morreu = Release</strong></span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-syncNicknames" type="checkbox" checked />
+                <span><strong>Apelidos Sincronizados</strong></span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
+                <span><strong>1º Encontro por Rota</strong></span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-dupesClause" type="checkbox" checked />
+                <span><strong>Dupes Clause</strong></span>
+              </label>
+            </div>
+          </details>
+
+          <div class="modal-footer">
+            <button type="submit" class="btn-primary full-width">Criar / Entrar na Sala &amp; Iniciar Monitoramento</button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 
   <!-- Modal de Configuração de Botões de Controle do GBA -->

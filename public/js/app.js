@@ -18,10 +18,25 @@ function getPokeSpriteUrl(speciesId) {
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexId}.png`;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 class SoulLinkApp {
   constructor() {
     this.playerId = localStorage.getItem('sl_player_id') || `trainer-${Math.random().toString(36).slice(2, 8)}`;
     localStorage.setItem('sl_player_id', this.playerId);
+
+    this.currentUser = null;
+    this.authToken = null;
+    this.activeAuthTab = 'login';
+    this.dbMode = 'local';
+    this.myRooms = [];
 
     this.room = null;
     this.routeFilter = 'ALL';
@@ -65,6 +80,7 @@ class SoulLinkApp {
     }
     if (savedTeam) document.getElementById('input-team').value = savedTeam;
 
+    this.inviteRoomCode = urlRoom;
     this.hasPendingInviteUrl = Boolean(urlRoom && (!savedRoom || urlRoom.toLowerCase() !== savedRoom.toLowerCase()));
     this.activeRoomCode = urlRoom || savedRoom || '';
 
@@ -79,47 +95,51 @@ class SoulLinkApp {
       onConnectionChange: (ok) => {
         this.updateConnBadge(ok);
         if (ok) {
-          const r = localStorage.getItem('sl_last_room');
-          const n = localStorage.getItem('sl_player_name') || 'Treinador';
-          const f = localStorage.getItem('sl_last_format') || 'coop4';
-          const g = localStorage.getItem('sl_game_version') || 'emerald';
-          const t = localStorage.getItem('sl_last_team') || 'A';
-          if (r && !this.room && !this.hasPendingInviteUrl) {
-            this.activeRoomCode = r;
-            this.socket.send({
-              type: 'JOIN_ROOM',
-              playerId: this.playerId,
-              playerName: n,
-              roomId: r,
-              format: f,
-              gameVersion: g,
-              team: t,
-              rules: {}
-            });
-            document.getElementById('lobby-modal').classList.add('hidden');
-          }
+          this.tryAutoRejoinSavedRoom();
         }
       },
       onRoomState: (room, evt) => this.handleRoomState(room, evt),
       onEnforceNickname: (cmd) => this.handleEnforceNickname(cmd),
       onMandatoryRelease: (cmd) => this.handleMandatoryRelease(cmd),
+      onAuthRequired: (msg) => {
+        this.currentUser = null;
+        this.authToken = null;
+        this.room = null;
+        this.updateAuthUi();
+        this.showAuthError(msg || 'Faça login ou crie uma conta para continuar.');
+        document.getElementById('lobby-modal').classList.remove('hidden');
+      },
       onError: (msg) => this.showToast(msg, 'danger')
     });
 
     this.bindUiEvents();
+    this.switchAuthTab('login');
     this.updateAuthUi();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
     this.checkServerHealth();
+    this.bootstrapAuth();
     this.socket.connect();
 
     setInterval(() => this.pollRam(), 500);
+  }
+
+  authHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (this.authToken) {
+      headers.Authorization = `Bearer ${this.authToken}`;
+    }
+    return headers;
   }
 
   async checkServerHealth() {
     try {
       const res = await fetch('/api/health');
       const data = await res.json();
+      if (data.dbMode) {
+        this.dbMode = data.dbMode;
+        this.updateAuthUi();
+      }
       const badge = document.getElementById('wasm-core-badge');
       if (badge) {
         badge.textContent = data.wasmCoreAvailable ? 'mGBA WASM: Pronto' : 'mGBA WASM: Fallback';
@@ -127,6 +147,219 @@ class SoulLinkApp {
       }
     } catch {
       // Ignora offline check
+    }
+  }
+
+  async bootstrapAuth() {
+    try {
+      const res = await fetch('/api/auth/me', {
+        credentials: 'same-origin',
+        headers: this.authHeaders()
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.authenticated && data.user) {
+          this.onAuthenticated(data.user, null, { silent: true });
+          return;
+        }
+      }
+    } catch {
+      // Offline or unauthenticated
+    }
+    this.currentUser = null;
+    this.updateAuthUi();
+  }
+
+  onAuthenticated(user, token = null, opts = {}) {
+    this.currentUser = user;
+    if (token) this.authToken = token;
+    this.playerId = user.id;
+    localStorage.setItem('sl_player_id', user.id);
+
+    const nameInput = document.getElementById('input-player-name');
+    if (nameInput && (!nameInput.value || nameInput.value === 'Treinador')) {
+      nameInput.value = user.username;
+      localStorage.setItem('sl_player_name', user.username);
+    }
+
+    this.clearAuthError();
+    this.updateAuthUi();
+    this.refreshMyRooms();
+
+    if (!opts.silent) {
+      this.showToast(`Bem-vindo, ${user.username}! Agora crie ou entre em uma sala.`, 'info');
+    }
+
+    if (this.socket.connected) {
+      this.tryAutoRejoinSavedRoom();
+    }
+  }
+
+  tryAutoRejoinSavedRoom() {
+    if (!this.currentUser || this.room || this.hasPendingInviteUrl) return;
+    const r = localStorage.getItem('sl_last_room');
+    if (!r) return;
+
+    const n = document.getElementById('input-player-name')?.value || this.currentUser.username || 'Treinador';
+    const f = localStorage.getItem('sl_last_format') || 'coop4';
+    const g = localStorage.getItem('sl_game_version') || 'emerald';
+    const t = localStorage.getItem('sl_last_team') || 'A';
+
+    this.activeRoomCode = r;
+    this.socket.send({
+      type: 'JOIN_ROOM',
+      authToken: this.authToken,
+      playerId: this.playerId,
+      playerName: n,
+      roomId: r,
+      format: f,
+      gameVersion: g,
+      team: t,
+      rules: {}
+    });
+    document.getElementById('lobby-modal').classList.add('hidden');
+  }
+
+  switchAuthTab(tabName) {
+    this.activeAuthTab = tabName === 'register' ? 'register' : 'login';
+    const loginTabBtn = document.getElementById('auth-tab-login');
+    const regTabBtn = document.getElementById('auth-tab-register');
+    const loginForm = document.getElementById('login-form');
+    const regForm = document.getElementById('register-form');
+
+    const isLogin = this.activeAuthTab === 'login';
+    loginTabBtn?.classList.toggle('active', isLogin);
+    loginTabBtn?.setAttribute('aria-selected', String(isLogin));
+    regTabBtn?.classList.toggle('active', !isLogin);
+    regTabBtn?.setAttribute('aria-selected', String(!isLogin));
+
+    loginForm?.classList.toggle('hidden', !isLogin);
+    regForm?.classList.toggle('hidden', isLogin);
+    this.clearAuthError();
+  }
+
+  showAuthError(msg) {
+    const box = document.getElementById('auth-error-msg');
+    if (!box) return;
+    box.textContent = msg;
+    box.classList.remove('hidden');
+  }
+
+  clearAuthError() {
+    const box = document.getElementById('auth-error-msg');
+    if (!box) return;
+    box.textContent = '';
+    box.classList.add('hidden');
+  }
+
+  updateAuthUi() {
+    const authStep = document.getElementById('auth-step');
+    const roomStep = document.getElementById('room-step');
+    const headerAccountBtn = document.getElementById('header-account-btn');
+    const loggedUsernameText = document.getElementById('logged-username-text');
+    const dbCaption = document.getElementById('db-mode-caption');
+    const inviteBanner = document.getElementById('auth-invite-banner');
+
+    const isLoggedIn = Boolean(this.currentUser);
+    authStep?.classList.toggle('hidden', isLoggedIn);
+    roomStep?.classList.toggle('hidden', !isLoggedIn);
+
+    if (headerAccountBtn) {
+      headerAccountBtn.textContent = isLoggedIn ? `@${this.currentUser.username}` : 'Entrar';
+      headerAccountBtn.title = isLoggedIn
+        ? `Logado como ${this.currentUser.username} (clique para abrir conta/sala)`
+        : 'Fazer login ou criar conta';
+    }
+
+    if (loggedUsernameText && this.currentUser) {
+      loggedUsernameText.textContent = `@${this.currentUser.username}`;
+    }
+
+    if (dbCaption) {
+      dbCaption.textContent =
+        this.dbMode === 'postgres'
+          ? 'Neon PostgreSQL conectado — salas e Host salvos na nuvem'
+          : 'Armazenamento local ativo (adicione DATABASE_URL para Neon)';
+    }
+
+    if (inviteBanner) {
+      if (!isLoggedIn && this.inviteRoomCode) {
+        inviteBanner.textContent = `Convite para a sala "${this.inviteRoomCode}". Entre ou crie sua conta primeiro para acessar a sala.`;
+        inviteBanner.classList.remove('hidden');
+      } else {
+        inviteBanner.classList.add('hidden');
+      }
+    }
+
+    document.getElementById('close-lobby-auth-btn')?.classList.toggle('hidden', !this.room);
+    document.getElementById('close-lobby-btn')?.classList.toggle('hidden', !this.room);
+  }
+
+  async refreshMyRooms() {
+    const section = document.getElementById('my-rooms-section');
+    const listEl = document.getElementById('my-rooms-list');
+    if (!section || !listEl || !this.currentUser) {
+      section?.classList.add('hidden');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/rooms/mine', {
+        credentials: 'same-origin',
+        headers: this.authHeaders()
+      });
+      if (!res.ok) {
+        section.classList.add('hidden');
+        return;
+      }
+      const data = await res.json();
+      const list = Array.isArray(data.rooms) ? data.rooms : [];
+      this.myRooms = list;
+
+      if (list.length === 0) {
+        section.classList.add('hidden');
+        listEl.innerHTML = '';
+        return;
+      }
+
+      listEl.innerHTML = '';
+      for (const r of list) {
+        const row = document.createElement('div');
+        row.className = 'my-room-item';
+
+        const meta = document.createElement('div');
+        meta.className = 'my-room-meta';
+
+        const title = document.createElement('strong');
+        title.textContent = `${r.id}${r.isHost ? ' (Host)' : ''}`;
+
+        const sub = document.createElement('span');
+        sub.className = 'my-room-sub';
+        sub.textContent = `${r.format} • ${r.gameVersion.toUpperCase()} • Time ${r.team} • ${r.playerCount} jogador(es)`;
+
+        meta.appendChild(title);
+        meta.appendChild(sub);
+
+        const joinBtn = document.createElement('button');
+        joinBtn.type = 'button';
+        joinBtn.className = 'btn-xs btn-primary';
+        joinBtn.textContent = 'Entrar';
+        joinBtn.addEventListener('click', () => {
+          document.getElementById('input-room-id').value = r.id;
+          document.getElementById('input-format').value = r.format;
+          document.getElementById('input-game-version').value = r.gameVersion;
+          document.getElementById('input-team').value = r.team || 'A';
+          document.getElementById('join-room-form')?.requestSubmit();
+        });
+
+        row.appendChild(meta);
+        row.appendChild(joinBtn);
+        listEl.appendChild(row);
+      }
+
+      section.classList.remove('hidden');
+    } catch {
+      section.classList.add('hidden');
     }
   }
 
@@ -149,22 +382,119 @@ class SoulLinkApp {
       document.getElementById('toggle-right-btn').textContent = collapsed ? '◀ Painel' : 'Painel ▶';
     });
 
-    document.getElementById('open-lobby-btn').addEventListener('click', () => {
+    const openLobbyModal = () => {
       if (this.room) {
         document.getElementById('input-room-id').value = this.room.id;
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
-        document.getElementById('close-lobby-btn')?.classList.remove('hidden');
+      }
+      this.updateAuthUi();
+      if (this.currentUser) {
+        this.refreshMyRooms();
       }
       document.getElementById('lobby-modal').classList.remove('hidden');
-    });
+    };
+
+    document.getElementById('open-lobby-btn').addEventListener('click', openLobbyModal);
+    document.getElementById('header-account-btn')?.addEventListener('click', openLobbyModal);
     document.getElementById('close-lobby-btn').addEventListener('click', () => {
+      if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
+    });
+    document.getElementById('close-lobby-auth-btn')?.addEventListener('click', () => {
       if (this.room) document.getElementById('lobby-modal').classList.add('hidden');
     });
     document.getElementById('lobby-modal').addEventListener('click', (e) => {
       if (e.target.id === 'lobby-modal' && this.room) {
         document.getElementById('lobby-modal').classList.add('hidden');
       }
+    });
+
+    document.getElementById('auth-tab-login')?.addEventListener('click', () => this.switchAuthTab('login'));
+    document.getElementById('auth-tab-register')?.addEventListener('click', () => this.switchAuthTab('register'));
+
+    document.getElementById('login-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      this.clearAuthError();
+      const username = document.getElementById('login-username')?.value.trim() || '';
+      const password = document.getElementById('login-password')?.value || '';
+      const submitBtn = document.getElementById('login-submit-btn');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          this.showAuthError(data.error || 'Não foi possível entrar na conta.');
+          return;
+        }
+        document.getElementById('login-password').value = '';
+        this.onAuthenticated(data.user, data.token);
+      } catch {
+        this.showAuthError('Erro de conexão ao tentar entrar.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('register-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      this.clearAuthError();
+      const username = document.getElementById('register-username')?.value.trim() || '';
+      const password = document.getElementById('register-password')?.value || '';
+      const confirmPass = document.getElementById('register-password-confirm')?.value || '';
+
+      if (password !== confirmPass) {
+        this.showAuthError('As senhas digitadas não conferem.');
+        return;
+      }
+
+      const submitBtn = document.getElementById('register-submit-btn');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          this.showAuthError(data.error || 'Não foi possível criar a conta.');
+          return;
+        }
+        document.getElementById('register-password').value = '';
+        document.getElementById('register-password-confirm').value = '';
+        this.onAuthenticated(data.user, data.token);
+      } catch {
+        this.showAuthError('Erro de conexão ao criar conta.');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    document.getElementById('logout-btn')?.addEventListener('click', async () => {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch {}
+      this.currentUser = null;
+      this.authToken = null;
+      this.myRooms = [];
+      this.room = null;
+      this.socket.lastJoinPayload = null;
+      localStorage.removeItem('sl_last_room');
+      document.getElementById('header-room-title').textContent = 'Sem Sala';
+      document.getElementById('header-team-badge').textContent = 'Time -';
+      document.getElementById('copy-room-link-btn')?.classList.add('hidden');
+      this.switchAuthTab('login');
+      this.updateAuthUi();
+      document.getElementById('lobby-modal').classList.remove('hidden');
+      this.showToast('Você saiu da sua conta.', 'info');
     });
 
     const expandBtn = document.getElementById('toggle-expand-routes-btn');
@@ -318,13 +648,19 @@ class SoulLinkApp {
 
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (!this.currentUser) {
+        this.updateAuthUi();
+        this.showAuthError('Entre ou crie sua conta antes de acessar uma sala.');
+        return;
+      }
+
       const rules = {};
       for (const r of RULE_LABELS) {
         const el = document.getElementById(`rule-cfg-${r.key}`);
         rules[r.key] = el ? el.checked : true;
       }
 
-      const playerName = document.getElementById('input-player-name').value || 'Treinador';
+      const playerName = document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador';
       const roomId = document.getElementById('input-room-id').value || 'emerald-link';
       const password = document.getElementById('input-room-password').value;
       const format = document.getElementById('input-format').value;
@@ -340,6 +676,7 @@ class SoulLinkApp {
 
       this.socket.send({
         type: 'JOIN_ROOM',
+        authToken: this.authToken,
         playerId: this.playerId,
         playerName,
         roomId,
@@ -893,16 +1230,16 @@ class SoulLinkApp {
               .map((m) => {
                 const pokeImg = m.pokemon?.speciesId ? `<img src="${getPokeSpriteUrl(m.pokemon.speciesId)}" class="poke-sprite-mini" alt="" />` : '';
                 const pokeLabel = m.pokemon
-                  ? `${pokeImg} ${m.pokemon.nickname || m.pokemon.speciesName} (${m.pokemon.speciesName})`
+                  ? `${pokeImg} ${escapeHtml(m.pokemon.nickname || m.pokemon.speciesName)} (${escapeHtml(m.pokemon.speciesName)})`
                   : 'Falhou';
-                return `<div class="route-member-line"><span>${m.playerName}:</span> <strong>${pokeLabel}</strong></div>`;
+                return `<div class="route-member-line"><span>${escapeHtml(m.playerName)}:</span> <strong>${pokeLabel}</strong></div>`;
               })
               .join('')
           : '<div class="route-member-empty muted">Nenhum encontro registrado nesta rota ainda.</div>';
 
         const syncedBadge =
           record?.syncedNickname && this.room.rules.syncNicknames
-            ? `<div class="nick-pill">Apelido Sincronizado: <strong>${record.syncedNickname}</strong></div>`
+            ? `<div class="nick-pill">Apelido Sincronizado: <strong>${escapeHtml(record.syncedNickname)}</strong></div>`
             : '';
 
         const encountersHtml = route.encounters && route.encounters.length > 0
@@ -914,9 +1251,9 @@ class SoulLinkApp {
                   .map((specId) => {
                     const spName = SPECIES_NAMES[specId] || `#${specId}`;
                     return `
-                      <div class="encounter-chip" title="${spName}">
-                        <img src="${getPokeSpriteUrl(specId)}" alt="${spName}" loading="lazy" />
-                        <span>${spName}</span>
+                      <div class="encounter-chip" title="${escapeHtml(spName)}">
+                        <img src="${getPokeSpriteUrl(specId)}" alt="${escapeHtml(spName)}" loading="lazy" />
+                        <span>${escapeHtml(spName)}</span>
                       </div>
                     `;
                   })
@@ -939,8 +1276,8 @@ class SoulLinkApp {
             ${isCurrentBadge}
             <div class="route-card-header">
               <div>
-                <span class="route-name">${route.name}</span>
-                <span class="route-cat">${route.category}</span>
+                <span class="route-name">${escapeHtml(route.name)}</span>
+                <span class="route-cat">${escapeHtml(route.category)}</span>
               </div>
               <span class="route-status-badge">${statusMeta.label}</span>
             </div>
@@ -954,17 +1291,27 @@ class SoulLinkApp {
       .join('');
 
     container.querySelectorAll('[data-mark-failed]').forEach((btn) => {
+      let armTimer = null;
       btn.addEventListener('click', () => {
         const routeId = Number(btn.dataset.markFailed);
         const routeObj = allRoutes.find((r) => r.id === routeId);
-        if (confirm(`Tem certeza que deseja marcar a captura em "${routeObj?.name}" como FALHA para o time inteiro?`)) {
-          this.socket.send({
-            type: 'ROUTE_ENCOUNTER',
-            routeId,
-            routeName: routeObj?.name || `Rota #${routeId}`,
-            status: 'FAILED'
-          });
+        if (btn.dataset.armed !== '1') {
+          btn.dataset.armed = '1';
+          btn.textContent = 'Confirmar Falha?';
+          clearTimeout(armTimer);
+          armTimer = setTimeout(() => {
+            btn.dataset.armed = '0';
+            btn.textContent = 'Marcar Falha';
+          }, 4000);
+          return;
         }
+        clearTimeout(armTimer);
+        this.socket.send({
+          type: 'ROUTE_ENCOUNTER',
+          routeId,
+          routeName: routeObj?.name || `Rota #${routeId}`,
+          status: 'FAILED'
+        });
       });
     });
 
@@ -1000,7 +1347,7 @@ class SoulLinkApp {
                             ? `<div class="party-mini-list">${m.party
                                 .map((p) => {
                                   const img = p.speciesId ? `<img src="${getPokeSpriteUrl(p.speciesId)}" class="poke-sprite-mini" style="width:20px;height:20px;" alt="" />` : '';
-                                  return `<span class="party-chip ${p.hp === 0 ? 'fainted' : ''}">${img}${p.nickname || p.speciesName} Lv.${p.level} (${p.hp}/${p.maxHp})</span>`;
+                                  return `<span class="party-chip ${p.hp === 0 ? 'fainted' : ''}">${img}${escapeHtml(p.nickname || p.speciesName)} Lv.${Number(p.level)} (${Number(p.hp)}/${Number(p.maxHp)})</span>`;
                                 })
                                 .join('')}</div>`
                             : '';
@@ -1008,7 +1355,7 @@ class SoulLinkApp {
                           return `
                             <div class="player-block">
                               <div class="player-row">
-                                <span>${m.connected ? '[Online]' : '[Offline]'} ${m.name} ${m.isHost ? '[Host]' : ''}</span>
+                                <span>${m.connected ? '[Online]' : '[Offline]'} ${escapeHtml(m.name)} ${m.isHost ? '[Host]' : ''}</span>
                                 <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
                               </div>
                               ${partyHtml}
@@ -1031,7 +1378,7 @@ class SoulLinkApp {
                         .map(
                           (lk) => `
                         <div class="link-chip">
-                          <strong>${lk.routeName}</strong> ${lk.syncedNickname ? `• "${lk.syncedNickname}"` : ''}
+                          <strong>${escapeHtml(lk.routeName)}</strong> ${lk.syncedNickname ? `• "${escapeHtml(lk.syncedNickname)}"` : ''}
                         </div>`
                         )
                         .join('')
@@ -1064,8 +1411,8 @@ class SoulLinkApp {
             (r) => `
             <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px;">
               <div class="rule-info" style="display:flex; flex-direction:column; gap:2px;">
-                <strong>${r.title}</strong>
-                <span class="muted">${r.desc}</span>
+                <strong>${escapeHtml(r.title)}</strong>
+                <span class="muted">${escapeHtml(r.desc)}</span>
               </div>
               <input type="checkbox" data-live-rule="${r.key}" ${this.room.rules[r.key] ? 'checked' : ''} ${
                 isHost ? '' : 'disabled'
@@ -1094,7 +1441,7 @@ class SoulLinkApp {
               (entry) => `
             <div class="audit-item audit-${entry.severity.toLowerCase()}">
               <span class="audit-time">${new Date(entry.timestamp).toLocaleTimeString()}</span>
-              <span class="audit-msg">${entry.message}</span>
+              <span class="audit-msg">${escapeHtml(entry.message)}</span>
             </div>`
             )
             .join('')}

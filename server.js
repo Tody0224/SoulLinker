@@ -1,8 +1,19 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const { createRepository } = require('./db');
+const {
+  validateUsername,
+  validatePassword,
+  hashPassword,
+  verifyPassword,
+  signSessionToken,
+  verifySessionToken,
+  buildSessionCookie,
+  clearSessionCookie,
+  extractTokenFromRequest
+} = require('./auth');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -43,48 +54,62 @@ const DEFAULT_RULES = {
   dupesClause: true
 };
 
+const repo = createRepository();
 const rooms = new Map();
-const STORAGE_FILE = path.join(__dirname, 'rooms_storage.json');
+const pendingRoomWrites = new Map();
 
-function saveRoomsToDisk() {
-  try {
-    const obj = {};
-    for (const [k, room] of rooms.entries()) {
-      obj[k] = {
-        id: room.id,
-        format: room.format,
-        gameVersion: room.gameVersion,
-        passwordHash: room.passwordHash,
-        rules: room.rules,
-        players: room.players.map((p) => ({ ...p, ws: null, connected: false })),
-        teamRoutes: room.teamRoutes,
-        auditLog: room.auditLog
-      };
+function queuePersistRoom(room) {
+  const key = room.roomKey || room.id.toLowerCase();
+  if (pendingRoomWrites.has(key)) return;
+  const timer = setTimeout(async () => {
+    pendingRoomWrites.delete(key);
+    try {
+      await repo.upsertRoom(room);
+    } catch (err) {
+      console.error('[DB] Erro ao persistir sala:', err);
     }
-    fs.writeFileSync(STORAGE_FILE, JSON.stringify(obj, null, 2), 'utf-8');
+  }, 50);
+  pendingRoomWrites.set(key, timer);
+}
+
+async function flushPersistRoom(room) {
+  const key = room.roomKey || room.id.toLowerCase();
+  if (pendingRoomWrites.has(key)) {
+    clearTimeout(pendingRoomWrites.get(key));
+    pendingRoomWrites.delete(key);
+  }
+  try {
+    await repo.upsertRoom(room);
   } catch (err) {
-    console.warn('[Storage] Erro ao salvar salas:', err);
+    console.error('[DB] Erro ao salvar sala:', err);
   }
 }
 
-function loadRoomsFromDisk() {
+async function bootstrapRooms() {
   try {
-    if (fs.existsSync(STORAGE_FILE)) {
-      const data = JSON.parse(fs.readFileSync(STORAGE_FILE, 'utf-8'));
-      for (const [k, r] of Object.entries(data)) {
-        rooms.set(k, {
-          ...r,
-          formatMeta: FORMAT_META[r.format] || FORMAT_META['coop4'],
-          players: r.players.map((p) => ({ ...p, ws: null, connected: false }))
-        });
-      }
+    await repo.init();
+    const loaded = await repo.loadAllRooms();
+    for (const r of loaded) {
+      const key = (r.roomKey || r.id).toLowerCase();
+      rooms.set(key, {
+        ...r,
+        roomKey: key,
+        formatMeta: FORMAT_META[r.format] || FORMAT_META['coop4'],
+        players: (r.players || []).map((p) => ({
+          ...p,
+          isHost: Boolean(r.hostUserId && p.id === r.hostUserId) || Boolean(p.isHost),
+          ws: null,
+          connected: false
+        }))
+      });
     }
+    console.info(`[Rooms] ${rooms.size} sala(s) carregada(s) (${repo.mode}).`);
   } catch (err) {
-    console.warn('[Storage] Erro ao carregar salas:', err);
+    console.error('[Bootstrap] Falha ao carregar banco/salas:', err);
   }
 }
 
-loadRoomsFromDisk();
+const bootstrapReady = bootstrapRooms();
 
 function checkWasmCoreAvailable() {
   const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'mgba');
@@ -101,105 +126,212 @@ function applyIsolationHeaders(res) {
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 }
 
-const USERS_FILE = path.join(__dirname, 'users_storage.json');
-
-function getUsers() {
-  try {
-    if (fs.existsSync(USERS_FILE)) {
-      return JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8'));
-    }
-  } catch {}
-  return {};
+function sendHttpJson(res, statusCode, data, extraHeaders = {}) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders
+  });
+  res.end(JSON.stringify(data));
 }
 
-function saveUsers(users) {
-  try {
-    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf-8');
-  } catch {}
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    let size = 0;
+    let settled = false;
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > maxBytes) {
+        settled = true;
+        reject(Object.assign(new Error('Payload muito grande.'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      raw += chunk;
+    });
+    req.on('end', () => {
+      if (settled) return;
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(Object.assign(new Error('JSON inválido.'), { statusCode: 400 }));
+      }
+    });
+    req.on('error', (err) => {
+      if (!settled) reject(err);
+    });
+  });
 }
 
-const server = http.createServer((req, res) => {
+async function resolveAuthenticatedUser(req, explicitToken = null) {
+  const token = explicitToken || extractTokenFromRequest(req);
+  if (!token) return null;
+  const decoded = verifySessionToken(token);
+  if (!decoded) return null;
+  const user = await repo.findUserById(decoded.id);
+  if (!user) return null;
+  return { id: user.id, username: user.username };
+}
+
+const server = http.createServer(async (req, res) => {
   applyIsolationHeaders(res);
 
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = decodeURIComponent(reqUrl.pathname);
 
   if (pathname === '/api/health' || pathname === '/health') {
+    await bootstrapReady;
     const wasmCoreAvailable = checkWasmCoreAvailable();
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        wasmCoreAvailable,
-        timestamp: new Date().toISOString()
-      })
-    );
+    sendHttpJson(res, 200, {
+      ok: true,
+      wasmCoreAvailable,
+      dbMode: repo.mode,
+      timestamp: new Date().toISOString()
+    });
     return;
   }
 
   if (pathname === '/api/auth/register' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      try {
-        const { username, password } = JSON.parse(body);
-        if (!username || !password) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Usuário e senha são obrigatórios.' }));
-          return;
-        }
-        const users = getUsers();
-        const cleanUser = String(username).trim().toLowerCase();
-        if (users[cleanUser]) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Usuário já existe.' }));
-          return;
-        }
-        const passwordHash = crypto.createHash('sha256').update(String(password)).digest('hex');
-        users[cleanUser] = {
-          id: `usr-${Date.now()}`,
-          username: String(username).trim(),
-          passwordHash,
-          createdAt: Date.now()
-        };
-        saveUsers(users);
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, user: { id: users[cleanUser].id, username: users[cleanUser].username } }));
-      } catch {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Erro interno no cadastro.' }));
+    await bootstrapReady;
+    try {
+      const body = await readJsonBody(req);
+      const userCheck = validateUsername(body.username);
+      if (!userCheck.ok) {
+        sendHttpJson(res, 400, { error: userCheck.error });
+        return;
       }
-    });
+      const passCheck = validatePassword(body.password);
+      if (!passCheck.ok) {
+        sendHttpJson(res, 400, { error: passCheck.error });
+        return;
+      }
+
+      const passwordHash = hashPassword(passCheck.password);
+      const created = await repo.createUser({
+        username: userCheck.username,
+        usernameLower: userCheck.usernameLower,
+        passwordHash
+      });
+
+      const token = signSessionToken({ id: created.id, username: created.username });
+      sendHttpJson(
+        res,
+        201,
+        { ok: true, user: { id: created.id, username: created.username }, token },
+        { 'Set-Cookie': buildSessionCookie(token, req) }
+      );
+    } catch (err) {
+      if (err && err.code === 'USER_EXISTS') {
+        sendHttpJson(res, 409, { error: 'Este nome de usuário já está em uso.' });
+        return;
+      }
+      if (err && err.statusCode) {
+        sendHttpJson(res, err.statusCode, { error: err.message });
+        return;
+      }
+      console.error('[Auth] Erro no cadastro:', err);
+      sendHttpJson(res, 500, { error: 'Erro interno ao criar conta.' });
+    }
     return;
   }
 
   if (pathname === '/api/auth/login' && req.method === 'POST') {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      try {
-        const { username, password } = JSON.parse(body);
-        const users = getUsers();
-        const cleanUser = String(username || '').trim().toLowerCase();
-        const u = users[cleanUser];
-        if (!u) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Usuário não encontrado.' }));
-          return;
-        }
-        const passwordHash = crypto.createHash('sha256').update(String(password)).digest('hex');
-        if (u.passwordHash !== passwordHash) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Senha incorreta.' }));
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, user: { id: u.id, username: u.username } }));
-      } catch {
-        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: 'Erro interno no login.' }));
+    await bootstrapReady;
+    try {
+      const body = await readJsonBody(req);
+      const cleanUser = String(body.username || '').trim();
+      const password = String(body.password || '');
+      if (!cleanUser || !password) {
+        sendHttpJson(res, 400, { error: 'Informe usuário e senha.' });
+        return;
       }
-    });
+
+      const found = await repo.findUserByUsername(cleanUser);
+      if (!found || !verifyPassword(password, found.passwordHash)) {
+        sendHttpJson(res, 401, { error: 'Usuário ou senha incorretos.' });
+        return;
+      }
+
+      const token = signSessionToken({ id: found.id, username: found.username });
+      sendHttpJson(
+        res,
+        200,
+        { ok: true, user: { id: found.id, username: found.username }, token },
+        { 'Set-Cookie': buildSessionCookie(token, req) }
+      );
+    } catch (err) {
+      if (err && err.statusCode) {
+        sendHttpJson(res, err.statusCode, { error: err.message });
+        return;
+      }
+      console.error('[Auth] Erro no login:', err);
+      sendHttpJson(res, 500, { error: 'Erro interno no login.' });
+    }
+    return;
+  }
+
+  if (pathname === '/api/auth/me' && req.method === 'GET') {
+    await bootstrapReady;
+    try {
+      const user = await resolveAuthenticatedUser(req);
+      if (!user) {
+        sendHttpJson(res, 200, { ok: true, authenticated: false, user: null });
+        return;
+      }
+      sendHttpJson(res, 200, { ok: true, authenticated: true, user });
+    } catch (err) {
+      console.error('[Auth] Erro ao verificar sessão:', err);
+      sendHttpJson(res, 500, { error: 'Erro ao validar sessão.' });
+    }
+    return;
+  }
+
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    sendHttpJson(
+      res,
+      200,
+      { ok: true },
+      { 'Set-Cookie': clearSessionCookie(req) }
+    );
+    return;
+  }
+
+  if (pathname === '/api/rooms/mine' && req.method === 'GET') {
+    await bootstrapReady;
+    try {
+      const user = await resolveAuthenticatedUser(req);
+      if (!user) {
+        sendHttpJson(res, 401, { error: 'Autenticação necessária.' });
+        return;
+      }
+
+      const myRooms = [];
+      for (const room of rooms.values()) {
+        const isHost = room.hostUserId === user.id;
+        const member = room.players.find((p) => p.id === user.id);
+        if (isHost || member) {
+          myRooms.push({
+            id: room.id,
+            format: room.format,
+            gameVersion: room.gameVersion,
+            isHost,
+            hostName: room.hostName || 'Host',
+            hasPassword: Boolean(room.passwordHash),
+            team: member?.team || 'A',
+            playerCount: room.players.length,
+            onlineCount: room.players.filter((p) => p.connected).length,
+            updatedAt: room.updatedAt || Date.now()
+          });
+        }
+      }
+      myRooms.sort((a, b) => b.updatedAt - a.updatedAt);
+      sendHttpJson(res, 200, { ok: true, rooms: myRooms.slice(0, 12) });
+    } catch (err) {
+      console.error('[Rooms] Erro ao listar salas:', err);
+      sendHttpJson(res, 500, { error: 'Erro ao listar suas salas.' });
+    }
     return;
   }
 
@@ -255,13 +387,17 @@ const server = http.createServer((req, res) => {
 
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
-function getOrCreateRoom(roomId, options = {}) {
+function getOrCreateRoom(roomId, options = {}, hostUser = null) {
   const rawId = String(roomId || 'emerald-link').trim().slice(0, 40) || 'emerald-link';
   const roomKey = rawId.toLowerCase();
   if (rooms.has(roomKey)) {
     const r = rooms.get(roomKey);
-    if (options.password && !r.passwordHash) {
-      r.passwordHash = crypto.createHash('sha256').update(String(options.password)).digest('hex');
+    if (!r.hostUserId && hostUser) {
+      r.hostUserId = hostUser.id;
+      r.hostName = hostUser.username;
+    }
+    if (options.password && !r.passwordHash && hostUser && r.hostUserId === hostUser.id) {
+      r.passwordHash = hashPassword(String(options.password));
     }
     return r;
   }
@@ -269,7 +405,7 @@ function getOrCreateRoom(roomId, options = {}) {
   const format = FORMAT_META[options.format] ? options.format : 'coop4';
   const formatMeta = FORMAT_META[format];
   const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
-  const passwordHash = options.password ? crypto.createHash('sha256').update(String(options.password)).digest('hex') : null;
+  const passwordHash = options.password ? hashPassword(String(options.password)) : null;
 
   const teamRoutes = {};
   for (const t of formatMeta.teams) {
@@ -278,18 +414,22 @@ function getOrCreateRoom(roomId, options = {}) {
 
   const room = {
     id: rawId,
+    roomKey,
     format,
     formatMeta,
     gameVersion,
+    hostUserId: hostUser?.id || '',
+    hostName: hostUser?.username || 'Host',
     passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
     players: [],
     teamRoutes,
-    auditLog: []
+    auditLog: [],
+    updatedAt: Date.now()
   };
 
   rooms.set(roomKey, room);
-  saveRoomsToDisk();
+  flushPersistRoom(room);
   return room;
 }
 
@@ -302,7 +442,8 @@ function addAudit(room, severity, message) {
   if (room.auditLog.length > 120) {
     room.auditLog.length = 120;
   }
-  saveRoomsToDisk();
+  room.updatedAt = Date.now();
+  queuePersistRoom(room);
 }
 
 function serializeRoom(room) {
@@ -311,12 +452,14 @@ function serializeRoom(room) {
     format: room.format,
     formatMeta: room.formatMeta,
     gameVersion: room.gameVersion,
+    hostUserId: room.hostUserId,
+    hostName: room.hostName,
     rules: room.rules,
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
       team: p.team,
-      isHost: p.isHost,
+      isHost: Boolean(room.hostUserId ? p.id === room.hostUserId : p.isHost),
       connected: p.connected,
       romHash: p.romHash,
       party: p.party
@@ -333,7 +476,8 @@ function sendJson(ws, payload) {
 }
 
 function broadcastRoom(room, event = null) {
-  saveRoomsToDisk();
+  room.updatedAt = Date.now();
+  queuePersistRoom(room);
   const snapshot = JSON.stringify({
     type: 'ROOM_STATE',
     room: serializeRoom(room),
@@ -366,11 +510,19 @@ function pickAvailableTeam(room, requestedTeam) {
 
 const wss = new WebSocketServer({ server });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
   let currentRoom = null;
   let currentPlayer = null;
+  let socketAuthUser = null;
 
-  ws.on('message', (raw) => {
+  const upgradeAuthPromise = resolveAuthenticatedUser(req)
+    .then((u) => {
+      if (u) socketAuthUser = u;
+      return u;
+    })
+    .catch(() => null);
+
+  ws.on('message', async (raw) => {
     let msg;
     try {
       msg = JSON.parse(String(raw));
@@ -379,28 +531,56 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'JOIN_ROOM') {
-      const room = getOrCreateRoom(msg.roomId, {
-        format: msg.format,
-        gameVersion: msg.gameVersion,
-        rules: msg.rules,
-        password: msg.password
-      });
+      await bootstrapReady;
+      await upgradeAuthPromise;
 
-      const playerId = String(msg.playerId || `p-${Date.now()}`).slice(0, 40);
-      const isExistingPlayer = room.players.some((p) => p.id === playerId);
+      let authUser = socketAuthUser;
+      if (msg.authToken) {
+        const verified = await resolveAuthenticatedUser(req, String(msg.authToken));
+        if (verified) {
+          authUser = verified;
+          socketAuthUser = verified;
+        }
+      }
 
-      if (room.passwordHash && !isExistingPlayer) {
-        const passHash = crypto.createHash('sha256').update(String(msg.password || '')).digest('hex');
-        if (passHash !== room.passwordHash) {
-          sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou protegida por senha.' });
+      if (!authUser) {
+        sendJson(ws, {
+          type: 'AUTH_REQUIRED',
+          message: 'Faça login ou crie uma conta antes de criar ou entrar em uma sala.'
+        });
+        return;
+      }
+
+      const existingRoom = rooms.get(String(msg.roomId || 'emerald-link').trim().toLowerCase());
+      if (existingRoom && existingRoom.passwordHash) {
+        const isExistingMember =
+          existingRoom.hostUserId === authUser.id ||
+          existingRoom.players.some((p) => p.id === authUser.id);
+        if (!isExistingMember && !verifyPassword(String(msg.password || ''), existingRoom.passwordHash)) {
+          sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou sala protegida por senha.' });
           return;
         }
       }
-      const playerName = String(msg.playerName || 'Treinador').trim().slice(0, 20) || 'Treinador';
+
+      const room = getOrCreateRoom(
+        msg.roomId,
+        {
+          format: msg.format,
+          gameVersion: msg.gameVersion,
+          rules: msg.rules,
+          password: msg.password
+        },
+        authUser
+      );
+
+      const playerId = authUser.id;
+      const playerName = String(msg.playerName || authUser.username || 'Treinador').trim().slice(0, 20) || authUser.username;
+      const isHost = room.hostUserId === authUser.id;
 
       let player = room.players.find((p) => p.id === playerId);
       if (player) {
         player.name = playerName;
+        player.isHost = isHost;
         player.connected = true;
         player.ws = ws;
       } else {
@@ -413,14 +593,18 @@ wss.on('connection', (ws) => {
           id: playerId,
           name: playerName,
           team: chosenTeam,
-          isHost: room.players.length === 0,
+          isHost,
           connected: true,
           romHash: null,
           party: [],
           ws
         };
         room.players.push(player);
-        addAudit(room, 'INFO', `${player.name} entrou na sala no Time ${player.team}.`);
+        addAudit(
+          room,
+          'INFO',
+          `${player.name}${isHost ? ' (Host)' : ''} entrou na sala no Time ${player.team}.`
+        );
       }
 
       if (currentRoom && currentRoom !== room && currentPlayer) {
@@ -456,7 +640,7 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'UPDATE_RULES') {
-      if (!player.isHost || !msg.rules) return;
+      if (!player.isHost || room.hostUserId !== player.id || !msg.rules) return;
       Object.assign(room.rules, msg.rules);
       addAudit(room, 'INFO', `${player.name} atualizou as regras da sala.`);
       broadcastRoom(room);
