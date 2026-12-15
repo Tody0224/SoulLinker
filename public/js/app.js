@@ -568,9 +568,10 @@ class SoulLinkApp {
       this.switchLobbyMode(this.lobbyViewMode);
 
       if (hasActiveRoom) {
-        document.getElementById('input-room-id').value = String(this.room.id || '').slice(0, 32);
-        document.getElementById('input-format').value = this.room.format;
-        document.getElementById('input-game-version').value = this.room.gameVersion;
+        const nameCurr = document.getElementById('input-player-name-curr');
+        if (nameCurr && (!nameCurr.value || nameCurr.value === 'Treinador')) {
+          nameCurr.value = document.getElementById('input-player-name')?.value || 'Treinador';
+        }
         document.getElementById('current-room-overview-id').textContent = this.room.id;
         const isComp = isCompetitiveFormat(this.room.format);
         const formatLabel = this.room.formatMeta?.label || this.room.format;
@@ -583,16 +584,15 @@ class SoulLinkApp {
           roleTagEl.className = `lobby-role-tag ${isHost ? 'pill-accent' : ''}`;
         }
         for (const r of RULE_LABELS) {
-          const el = document.getElementById(`rule-cfg-${r.key}`);
+          const el = document.getElementById(`rule-cfg-${r.key}-curr`);
           if (el && this.room.rules && typeof this.room.rules[r.key] === 'boolean') {
             el.checked = this.room.rules[r.key];
             el.disabled = !isHost;
           }
         }
         const rand = { ...DEFAULT_RANDOMIZER_CONFIG, ...(this.room.randomizer || {}) };
-        const randEnabledEl = document.getElementById('rand-cfg-enabled');
-        const randSeedEl = document.getElementById('rand-cfg-seed');
-        const randCollapseEl = document.getElementById('randomizer-collapse');
+        const randEnabledEl = document.getElementById('rand-cfg-enabled-curr');
+        const randSeedEl = document.getElementById('rand-cfg-seed-curr');
         if (randEnabledEl) {
           randEnabledEl.checked = Boolean(rand.enabled);
           randEnabledEl.disabled = !isHost;
@@ -602,7 +602,7 @@ class SoulLinkApp {
           randSeedEl.disabled = !isHost;
         }
         for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
-          const chk = document.getElementById(`rand-cfg-${k}`);
+          const chk = document.getElementById(`rand-cfg-${k}-curr`);
           if (chk) {
             chk.checked = Boolean(rand[k]);
             chk.disabled = !isHost;
@@ -625,7 +625,6 @@ class SoulLinkApp {
 
       this.updateTeamSelectVisibility();
       this.updateRandomizerOptionsUi();
-      this.updateLobbySubmitLabel();
       this.updateAuthUi();
       this.updateCharCounters();
       if (this.currentUser) {
@@ -641,26 +640,19 @@ class SoulLinkApp {
       const tabCurrent = document.getElementById('lobby-tab-current');
       const tabSwitch = document.getElementById('lobby-tab-switch');
       const modeTabsWrap = document.getElementById('lobby-mode-tabs');
-      const overviewCard = document.getElementById('current-room-overview');
-      const joinFieldsBox = document.getElementById('join-create-fields-box');
+      const currentForm = document.getElementById('current-room-form');
+      const joinForm = document.getElementById('join-room-form');
       const modalCard = document.querySelector('#lobby-modal .modal-card');
       const titleEl = document.getElementById('lobby-modal-title');
       const subtitleEl = document.getElementById('lobby-modal-subtitle');
-      const roomIdInput = document.getElementById('input-room-id');
-      const formatSelect = document.getElementById('input-format');
-      const gameSelect = document.getElementById('input-game-version');
 
       modeTabsWrap?.classList.toggle('hidden', !this.room);
       tabCurrent?.classList.toggle('active', isCurrent);
       tabSwitch?.classList.toggle('active', !isCurrent);
 
-      overviewCard?.classList.toggle('hidden', !isCurrent);
-      joinFieldsBox?.classList.toggle('hidden', isCurrent);
+      currentForm?.classList.toggle('hidden', !isCurrent);
+      joinForm?.classList.toggle('hidden', isCurrent);
       modalCard?.classList.toggle('room-wide', isCurrent);
-
-      if (roomIdInput) roomIdInput.disabled = isCurrent;
-      if (formatSelect) formatSelect.disabled = isCurrent;
-      if (gameSelect) gameSelect.disabled = isCurrent;
 
       if (isCurrent && this.room) {
         if (titleEl) titleEl.textContent = `Configurações da Sala: ${this.room.id}`;
@@ -669,8 +661,6 @@ class SoulLinkApp {
         if (titleEl) titleEl.textContent = 'Criar ou Entrar em Sala Soul Link';
         if (subtitleEl) subtitleEl.textContent = 'Configure sua sala cooperativa ou competitiva antes de iniciar.';
       }
-
-      this.updateLobbySubmitLabel();
     };
 
     document.getElementById('lobby-tab-current')?.addEventListener('click', () => this.switchLobbyMode('current'));
@@ -1000,47 +990,45 @@ class SoulLinkApp {
       });
     });
 
-    document.getElementById('generate-seed-btn')?.addEventListener('click', () => {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let seed = 'SEED-';
-      for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
-      const seedEl = document.getElementById('rand-cfg-seed');
-      if (seedEl) {
-        seedEl.value = seed;
-        this.updateCharCounters();
-      }
-      const enabledEl = document.getElementById('rand-cfg-enabled');
-      if (enabledEl && !enabledEl.checked) {
-        enabledEl.checked = true;
-        this.updateRandomizerOptionsUi();
-      }
-      this.showToast(`Seed gerada: ${seed}`, 'info');
-    });
-
-    document.getElementById('rand-cfg-enabled')?.addEventListener('change', (e) => {
-      const seedEl = document.getElementById('rand-cfg-seed');
-      if (e.target.checked && seedEl && !seedEl.value.trim()) {
+    for (const suffix of ['', '-curr']) {
+      document.getElementById(`generate-seed-btn${suffix}`)?.addEventListener('click', () => {
         const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
         let seed = 'SEED-';
         for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
-        seedEl.value = seed;
-        this.updateCharCounters();
-      }
-      this.updateRandomizerOptionsUi();
-    });
+        const seedEl = document.getElementById(`rand-cfg-seed${suffix}`);
+        if (seedEl) {
+          seedEl.value = seed;
+          this.updateCharCounters();
+        }
+        const enabledEl = document.getElementById(`rand-cfg-enabled${suffix}`);
+        if (enabledEl && !enabledEl.checked) {
+          enabledEl.checked = true;
+          this.updateRandomizerOptionsUi();
+        }
+        this.showToast(`Seed gerada: ${seed}`, 'info');
+      });
 
-    document.getElementById('rand-cfg-seed')?.addEventListener('input', (e) => {
-      const hasSeed = Boolean(e.target.value.trim());
-      const enabledEl = document.getElementById('rand-cfg-enabled');
-      if (hasSeed && enabledEl && !enabledEl.checked) {
-        enabledEl.checked = true;
+      document.getElementById(`rand-cfg-enabled${suffix}`)?.addEventListener('change', (e) => {
+        const seedEl = document.getElementById(`rand-cfg-seed${suffix}`);
+        if (e.target.checked && seedEl && !seedEl.value.trim()) {
+          const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+          let seed = 'SEED-';
+          for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
+          seedEl.value = seed;
+          this.updateCharCounters();
+        }
         this.updateRandomizerOptionsUi();
-      }
-    });
+      });
 
-    document.getElementById('input-room-id')?.addEventListener('input', () => {
-      this.updateLobbySubmitLabel();
-    });
+      document.getElementById(`rand-cfg-seed${suffix}`)?.addEventListener('input', (e) => {
+        const hasSeed = Boolean(e.target.value.trim());
+        const enabledEl = document.getElementById(`rand-cfg-enabled${suffix}`);
+        if (hasSeed && enabledEl && !enabledEl.checked) {
+          enabledEl.checked = true;
+          this.updateRandomizerOptionsUi();
+        }
+      });
+    }
 
     document.getElementById('copy-code-btn').addEventListener('click', async () => {
       const codeInput = document.getElementById('input-room-id');
@@ -1073,7 +1061,54 @@ class SoulLinkApp {
       }
     });
 
-    document.getElementById('join-room-form').addEventListener('submit', (e) => {
+    document.getElementById('current-room-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!this.currentUser || !this.room) return;
+
+      const rules = {};
+      for (const r of RULE_LABELS) {
+        const el = document.getElementById(`rule-cfg-${r.key}-curr`);
+        rules[r.key] = el ? el.checked : false;
+      }
+
+      const randEnabled = Boolean(document.getElementById('rand-cfg-enabled-curr')?.checked);
+      const randSeed = (document.getElementById('rand-cfg-seed-curr')?.value || '').trim().slice(0, 24);
+      if (randEnabled && !randSeed) {
+        this.showToast('Informe ou gere uma Seed para ativar o Randomizer da sala.', 'warning');
+        return;
+      }
+
+      const randomizer = {
+        enabled: randEnabled,
+        seed: randSeed,
+        wild: Boolean(document.getElementById('rand-cfg-wild-curr')?.checked),
+        starters: Boolean(document.getElementById('rand-cfg-starters-curr')?.checked),
+        trainers: Boolean(document.getElementById('rand-cfg-trainers-curr')?.checked),
+        items: Boolean(document.getElementById('rand-cfg-items-curr')?.checked),
+        fixImpossibleEvos: Boolean(document.getElementById('rand-cfg-fixImpossibleEvos-curr')?.checked)
+      };
+
+      const playerName = (document.getElementById('input-player-name-curr').value || this.currentUser.username || 'Treinador').trim().slice(0, 20);
+      const password = (document.getElementById('input-room-password-curr').value || '').slice(0, 32);
+
+      if (playerName.length < 2) {
+        this.showToast('Seu nome na sala deve ter pelo menos 2 caracteres.', 'warning');
+        return;
+      }
+
+      this.socket.send({
+        type: 'UPDATE_ROOM_CONFIG',
+        playerName,
+        password,
+        rules,
+        randomizer
+      });
+      localStorage.setItem('sl_player_name', playerName);
+      document.getElementById('lobby-modal').classList.add('hidden');
+      this.showToast('Configurações da sala atualizadas com sucesso!', 'info');
+    });
+
+    document.getElementById('join-room-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       if (!this.currentUser) {
         this.updateAuthUi();
@@ -1119,20 +1154,6 @@ class SoulLinkApp {
       const gameVersion = document.getElementById('input-game-version').value;
       const rawTeam = document.getElementById('input-team').value;
       const team = isCompetitiveFormat(format) ? rawTeam : 'A';
-
-      if (this.room && this.lobbyViewMode === 'current') {
-        this.socket.send({
-          type: 'UPDATE_ROOM_CONFIG',
-          playerName,
-          password,
-          rules,
-          randomizer
-        });
-        localStorage.setItem('sl_player_name', playerName);
-        document.getElementById('lobby-modal').classList.add('hidden');
-        this.showToast('Configurações da sala atualizadas com sucesso!', 'info');
-        return;
-      }
 
       this.activeRoomCode = roomId;
       localStorage.setItem('sl_player_name', playerName);
@@ -1280,6 +1301,29 @@ class SoulLinkApp {
       const muted = this.bridge.toggleMute();
       this.updateAudioUi();
       this.showToast(muted ? 'Áudio silenciado (Mute).' : `Áudio em ${this.bridge.getVolumePercent()}%.`, 'info');
+    });
+
+    let isPixelatedFilter = localStorage.getItem('sl_gba_pixel_filter') !== 'false';
+    const applyFilter = (pixelated) => {
+      isPixelatedFilter = pixelated;
+      try { localStorage.setItem('sl_gba_pixel_filter', String(pixelated)); } catch {}
+      const canvas = document.getElementById('gba-screen');
+      if (canvas) {
+        canvas.style.imageRendering = pixelated ? 'pixelated' : 'auto';
+        canvas.style.setProperty('image-rendering', pixelated ? 'pixelated' : 'auto', 'important');
+      }
+      const filterBtn = document.getElementById('toggle-filter-btn');
+      if (filterBtn) {
+        filterBtn.textContent = pixelated ? 'Filtro: Pixelado (Nítido)' : 'Filtro: Suave (Bilinear)';
+      }
+    };
+    applyFilter(isPixelatedFilter);
+
+    document.getElementById('toggle-filter-btn')?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      applyFilter(!isPixelatedFilter);
+      this.showToast(isPixelatedFilter ? 'Filtro de vídeo: Pixel Art nítido' : 'Filtro de vídeo: Suave bilinear', 'info');
+      this.bridge.canvas?.focus();
     });
 
     document.querySelectorAll('[data-gba-btn]').forEach((btn) => {

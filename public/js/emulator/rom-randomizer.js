@@ -187,6 +187,7 @@ function isValidWildSubTable(bytes, infoPtr, slotCount) {
   const monArrPtr = readU32(bytes, infoOff + 4);
   const monArrOff = romPtrToOffset(monArrPtr, bytes.length);
   if (monArrOff < 0 || monArrOff + slotCount * 4 > bytes.length) return null;
+  if (monArrOff < 0x300000) return null;
 
   let nonZeroCount = 0;
   for (let s = 0; s < slotCount; s++) {
@@ -206,7 +207,7 @@ export function findWildEncounterTables(bytes) {
   const limit = bytes.length - 20 * 15;
   let bestCollected = [];
 
-  for (let i = 0x1000; i <= limit; i += 4) {
+  for (let i = 0x300000; i <= limit; i += 4) {
     if (bytes[i + 2] !== 0 || bytes[i + 3] !== 0) continue;
     const landPtr = readU32(bytes, i + 4);
     const waterPtr = readU32(bytes, i + 8);
