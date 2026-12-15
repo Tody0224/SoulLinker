@@ -218,20 +218,36 @@ export class MgbaBridge {
     } catch {}
   }
 
-  _installGlobalKeyboardInterceptor() {
-    const isTypingTarget = (target) => {
-      if (!target) return false;
-      const tag = target.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-    };
+  _isTypingElement(el) {
+    if (!el) return false;
+    const tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+  }
 
+  _shouldSuppressKeyboard(target) {
+    if (this.isRemapping) return true;
+    if (this._isTypingElement(target) || this._isTypingElement(document.activeElement)) return true;
+    const lobbyOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
+    const controlsOpen = !document.getElementById('controls-modal')?.classList.contains('hidden');
+    const spotlightOpen = !document.getElementById('screen-spotlight-modal')?.classList.contains('hidden');
+    return lobbyOpen || controlsOpen || spotlightOpen;
+  }
+
+  _releaseAllHeldButtons() {
+    for (const btn of Array.from(this._activePressedButtons)) {
+      this.releaseGbaButton(btn);
+    }
+    this._activePressedButtons.clear();
+  }
+
+  _installGlobalKeyboardInterceptor() {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (this.isRemapping || isTypingTarget(e.target)) return;
-        const modalOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
-        const controlsModalOpen = !document.getElementById('controls-modal')?.classList.contains('hidden');
-        if (modalOpen || controlsModalOpen) return;
+        if (this._shouldSuppressKeyboard(e.target)) {
+          this._releaseAllHeldButtons();
+          return;
+        }
 
         const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
         if (!matchedBtn) return;
@@ -260,7 +276,11 @@ export class MgbaBridge {
     window.addEventListener(
       'keyup',
       (e) => {
-        if (this.isRemapping) return;
+        if (this._shouldSuppressKeyboard(e.target)) {
+          this._releaseAllHeldButtons();
+          return;
+        }
+
         const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
         if (!matchedBtn) return;
 
@@ -283,14 +303,40 @@ export class MgbaBridge {
     );
 
     window.addEventListener('blur', () => {
-      for (const btn of Array.from(this._activePressedButtons)) {
-        this.releaseGbaButton(btn);
-      }
-      this._activePressedButtons.clear();
+      this._releaseAllHeldButtons();
       if (this.fastForwardMode === 'hold' && this.fastForwardSpeed > 1) {
         this.setFastForward(1);
       }
     });
+  }
+
+  _withGuardedSdlKeyboardListeners(fn) {
+    const bridge = this;
+    const origAdd = EventTarget.prototype.addEventListener;
+
+    EventTarget.prototype.addEventListener = function patchedAddEventListener(type, listener, options) {
+      if (
+        typeof listener === 'function' &&
+        (type === 'keydown' || type === 'keypress' || type === 'keyup')
+      ) {
+        const wrapped = function guardedSdlKeyListener(evt) {
+          if (bridge._shouldSuppressKeyboard(evt?.target)) {
+            return;
+          }
+          return listener.call(this, evt);
+        };
+        return origAdd.call(this, type, wrapped, options);
+      }
+      return origAdd.call(this, type, listener, options);
+    };
+
+    const restore = () => {
+      EventTarget.prototype.addEventListener = origAdd;
+    };
+
+    return Promise.resolve()
+      .then(fn)
+      .finally(restore);
   }
 
   pressGbaButton(gbaBtn) {
@@ -452,20 +498,30 @@ export class MgbaBridge {
     }
   }
 
-  async loadRomFile(file, options = {}) {
-    const buffer = await file.arrayBuffer();
-    let bytes = new Uint8Array(buffer);
+  async loadRomFile(fileOrInput, options = {}) {
+    let rawBytes;
+    let romFileName;
+    if (fileOrInput instanceof Uint8Array) {
+      rawBytes = new Uint8Array(fileOrInput);
+      romFileName = options.fileName || this.romName || 'pokemon.gba';
+    } else {
+      const buffer = await fileOrInput.arrayBuffer();
+      rawBytes = new Uint8Array(buffer);
+      romFileName = fileOrInput.name;
+    }
+
+    let bytes = rawBytes;
     let randomizerInfo = null;
 
     if (typeof options.transformBytes === 'function') {
-      const transformed = await options.transformBytes(bytes, { fileName: file.name });
+      const transformed = await options.transformBytes(rawBytes, { fileName: romFileName });
       if (transformed && transformed.bytes instanceof Uint8Array) {
         bytes = transformed.bytes;
         randomizerInfo = transformed;
       }
     }
 
-    this.romName = file.name;
+    this.romName = romFileName;
     this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.randomizedSeed = randomizerInfo?.applied ? (randomizerInfo.seed || '') : '';
     this.romTitle = bytes.length >= 0xAC
@@ -489,43 +545,45 @@ export class MgbaBridge {
 
         const cleanCanvas = this.getCleanCanvas();
 
-        this.module = await mGBAFactory({
-          canvas: cleanCanvas,
-          locateFile: (path) => `/vendor/mgba/${path}`
-        });
+        await this._withGuardedSdlKeyboardListeners(async () => {
+          this.module = await mGBAFactory({
+            canvas: cleanCanvas,
+            locateFile: (path) => `/vendor/mgba/${path}`
+          });
 
-        if (typeof this.module.FSInit === 'function') {
-          await this.module.FSInit();
-        }
+          if (typeof this.module.FSInit === 'function') {
+            await this.module.FSInit();
+          }
 
-        for (const dir of ['/roms', '/data', '/data/games', '/data/saves']) {
+          for (const dir of ['/roms', '/data', '/data/games', '/data/saves']) {
+            try {
+              if (typeof this.module.FS.mkdirTree === 'function') {
+                this.module.FS.mkdirTree(dir);
+              } else {
+                this.module.FS.mkdir(dir);
+              }
+            } catch {}
+          }
+
+          const extMatch = romFileName.match(/\.(gba|gbc|gb)$/i);
+          const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
+          const romPath = `/data/games/active_rom.${ext}`;
+
           try {
-            if (typeof this.module.FS.mkdirTree === 'function') {
-              this.module.FS.mkdirTree(dir);
-            } else {
-              this.module.FS.mkdir(dir);
-            }
+            this.module.FS.unlink(romPath);
           } catch {}
-        }
 
-        const extMatch = file.name.match(/\.(gba|gbc|gb)$/i);
-        const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
-        const romPath = `/data/games/active_rom.${ext}`;
+          this.module.FS.writeFile(romPath, bytes);
 
-        try {
-          this.module.FS.unlink(romPath);
-        } catch {}
+          const loaded = this.module.loadGame(romPath);
+          if (loaded === false || loaded === 0) {
+            throw new Error(`loadGame('${romPath}') retornou falso.`);
+          }
 
-        this.module.FS.writeFile(romPath, bytes);
-
-        const loaded = this.module.loadGame(romPath);
-        if (loaded === false || loaded === 0) {
-          throw new Error(`loadGame('${romPath}') retornou falso.`);
-        }
-
-        if (typeof this.module.resumeGame === 'function') {
-          this.module.resumeGame();
-        }
+          if (typeof this.module.resumeGame === 'function') {
+            this.module.resumeGame();
+          }
+        });
 
         if (typeof this.module.setVolume === 'function') {
           this.module.setVolume(this._isMuted ? 0 : this.volume);
@@ -567,6 +625,7 @@ export class MgbaBridge {
     this.stopMainLoopSafely();
     this.romName = romLabel;
     this.romHash = 'demo-emerald-sha1-9f84c2a1b7e0';
+    this.randomizedSeed = '';
     this.mode = 'SANDBOX';
     this.romLoaded = true;
     this.renderSandboxScreen();

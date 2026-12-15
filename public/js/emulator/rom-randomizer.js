@@ -188,21 +188,25 @@ function isValidWildSubTable(bytes, infoPtr, slotCount) {
   const monArrOff = romPtrToOffset(monArrPtr, bytes.length);
   if (monArrOff < 0 || monArrOff + slotCount * 4 > bytes.length) return null;
 
+  let nonZeroCount = 0;
   for (let s = 0; s < slotCount; s++) {
     const entryOff = monArrOff + s * 4;
     const minLvl = bytes[entryOff];
     const maxLvl = bytes[entryOff + 1];
     const sp = readU16(bytes, entryOff + 2);
+    if (sp === 0 && minLvl === 0 && maxLvl === 0) continue;
     if (minLvl < 1 || minLvl > 100 || maxLvl < minLvl || maxLvl > 100) return null;
     if (!VALID_SPECIES_SET.has(sp)) return null;
+    nonZeroCount++;
   }
-  return monArrOff;
+  return nonZeroCount > 0 ? monArrOff : null;
 }
 
 export function findWildEncounterTables(bytes) {
   const limit = bytes.length - 20 * 15;
+  let bestCollected = [];
+
   for (let i = 0x1000; i <= limit; i += 4) {
-    // Primeiro header: mapGroup(u8), mapNum(u8), pad(u16=0), 4 ponteiros (0 ou 0x08xxxxxx)
     if (bytes[i + 2] !== 0 || bytes[i + 3] !== 0) continue;
     const landPtr = readU32(bytes, i + 4);
     const waterPtr = readU32(bytes, i + 8);
@@ -210,7 +214,6 @@ export function findWildEncounterTables(bytes) {
     const fishPtr = readU32(bytes, i + 16);
     if (!landPtr && !waterPtr && !rockPtr && !fishPtr) continue;
 
-    // Checa rapidamente se todos os ponteiros não-nulos apontam para sub-tabelas válidas
     const checkHeader = (off) => {
       if (bytes[off] === 0xff && bytes[off + 1] === 0xff) return 'END';
       if (bytes[off + 2] !== 0 || bytes[off + 3] !== 0) return null;
@@ -247,25 +250,24 @@ export function findWildEncounterTables(bytes) {
     const collected = [];
     let cursor = i;
     let validHeaders = 0;
-    let failed = false;
 
-    while (cursor + 20 <= bytes.length && validHeaders < 300) {
+    while (cursor + 20 <= bytes.length && validHeaders < 350) {
       const res = checkHeader(cursor);
-      if (res === 'END') break;
-      if (!res) {
-        failed = true;
-        break;
-      }
+      if (res === 'END' || !res) break;
       collected.push(...res);
       validHeaders++;
       cursor += 20;
     }
 
-    if (!failed && validHeaders >= 10) {
-      return collected;
+    if (validHeaders >= 10 && collected.length > bestCollected.length) {
+      bestCollected = collected;
+      if (validHeaders >= 35) return bestCollected;
+    }
+    if (validHeaders > 1) {
+      i += (validHeaders - 1) * 20;
     }
   }
-  return [];
+  return bestCollected;
 }
 
 export function randomizeWildEncounters(bytes, rng) {
@@ -276,6 +278,8 @@ export function randomizeWildEncounters(bytes, rng) {
   for (const tbl of subTables) {
     for (let s = 0; s < tbl.count; s++) {
       const spOff = tbl.off + s * 4 + 2;
+      const curSp = readU16(bytes, spOff);
+      if (!VALID_SPECIES_SET.has(curSp)) continue;
       const newSpecies = pickRandomSpecies(rng);
       writeU16(bytes, spOff, newSpecies);
       slotsPatched++;
@@ -309,8 +313,8 @@ export function randomizeStarters(bytes, family, rng) {
     }
   }
 
-  // FireRed / LeafGreen: comandos givepokemon nos scripts do Laboratório do Prof. Oak
-  // Bytecode: 0x79 (givepokemon) + u16 species (1, 4, 7) + u8 level (5) + u16 item (0)
+  // FireRed / LeafGreen: scripts do Laboratório do Prof. Oak usam setvar VAR_TEMP_1 (0x4001) / VAR_0x8003
+  // antes de showmonpic/givemon, ou givemon direto (0x79 + u16 species + u8 level=5 + u16 item=0)
   if (family === 'firered') {
     let foundMask = 0;
     const starterMap = new Map([
@@ -318,6 +322,51 @@ export function randomizeStarters(bytes, family, rng) {
       [4, { idx: 1, bit: 2 }],
       [7, { idx: 2, bit: 4 }]
     ]);
+
+    // Tentativa 1: padrão oficial de FireRed/LeafGreen (setvar <varId>, 1/4/7 perto de showmonpic <varId>, 10, 3 ou givemon <varId>, 5, 0)
+    for (let i = 0x1000; i <= bytes.length - 10; i++) {
+      const isShowMonPicVar = bytes[i] === 0x75 && bytes[i + 3] === 0x0a && bytes[i + 4] === 0x03;
+      const isGiveMonVar = bytes[i] === 0x79 && bytes[i + 3] === 0x05 && bytes[i + 4] === 0x00 && bytes[i + 5] === 0x00;
+      if (!isShowMonPicVar && !isGiveMonVar) continue;
+      const varId = readU16(bytes, i + 1);
+      if (varId < 0x4000) continue;
+
+      const winStart = Math.max(0x1000, i - 1536);
+      const winEnd = Math.min(bytes.length - 5, i + 1536);
+      const byIdx = [[], [], []];
+      for (let k = winStart; k <= winEnd; k++) {
+        if (bytes[k] === 0x16 && readU16(bytes, k + 1) === varId) {
+          const sp = readU16(bytes, k + 3);
+          const target = starterMap.get(sp);
+          if (target) {
+            byIdx[target.idx].push(k + 3);
+          }
+        }
+      }
+      if (byIdx[0].length > 0 && byIdx[1].length > 0 && byIdx[2].length > 0) {
+        let bestTriplet = null;
+        let bestSpan = Infinity;
+        for (const a of byIdx[0]) {
+          for (const b of byIdx[1]) {
+            for (const c of byIdx[2]) {
+              const span = Math.max(a, b, c) - Math.min(a, b, c);
+              if (span <= 800 && span < bestSpan) {
+                bestSpan = span;
+                bestTriplet = [a, b, c];
+              }
+            }
+          }
+        }
+        if (bestTriplet) {
+          writeU16(bytes, bestTriplet[0], chosen[0]);
+          writeU16(bytes, bestTriplet[1], chosen[1]);
+          writeU16(bytes, bestTriplet[2], chosen[2]);
+          return { ok: true, starters: chosen };
+        }
+      }
+    }
+
+    // Tentativa 2: fallback para givemon direto com espécies 1, 4, 7
     for (let i = 0x1000; i <= bytes.length - 15; i++) {
       if (bytes[i] === 0x79 && bytes[i + 3] === 0x05 && bytes[i + 4] === 0x00 && bytes[i + 5] === 0x00) {
         const sp = readU16(bytes, i + 1);
@@ -355,7 +404,7 @@ function validateTrainerEntry(bytes, off) {
   for (let m = 0; m < partySize; m++) {
     const mOff = partyOff + m * stride;
     const iv = readU16(bytes, mOff);
-    const lvl = readU16(bytes, mOff + 2);
+    const lvl = bytes[mOff + 2];
     const sp = readU16(bytes, mOff + 4);
     if (iv > 255 || lvl < 1 || lvl > 100 || !VALID_SPECIES_SET.has(sp)) {
       return null;
@@ -367,33 +416,35 @@ function validateTrainerEntry(bytes, off) {
 
 export function findTrainerParties(bytes) {
   const limit = bytes.length - 40 * 30;
+  let bestParties = [];
+
   for (let i = 0x1000; i <= limit; i += 4) {
-    // Valida sequência de entradas na tabela gTrainers (40 bytes cada)
     if (!validateTrainerEntry(bytes, i + 40)) continue;
 
     let validCount = 0;
+    let emptyRun = 0;
     const parties = [];
-    for (let t = 1; t <= 860 && i + (t + 1) * 40 <= bytes.length; t++) {
+    for (let t = 1; t <= 900 && i + (t + 1) * 40 <= bytes.length; t++) {
       const entryOff = i + t * 40;
       const partySize = bytes[entryOff + 32];
-      if (partySize === 0) continue; // treinador placeholder vazio
-      const parsed = validateTrainerEntry(bytes, entryOff);
-      if (!parsed) {
-        if (validCount < 15) {
-          validCount = 0;
-          break;
-        }
-        break;
+      if (partySize === 0) {
+        emptyRun++;
+        if (emptyRun > 45) break;
+        continue;
       }
+      emptyRun = 0;
+      const parsed = validateTrainerEntry(bytes, entryOff);
+      if (!parsed) break;
       validCount++;
       parties.push(parsed);
     }
 
-    if (validCount >= 15) {
-      return parties;
+    if (validCount >= 15 && parties.length > bestParties.length) {
+      bestParties = parties;
+      if (bestParties.length >= 120) return bestParties;
     }
   }
-  return [];
+  return bestParties;
 }
 
 export function randomizeTrainers(bytes, rng) {

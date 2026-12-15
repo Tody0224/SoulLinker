@@ -107,6 +107,11 @@
         </div>
       </div>
 
+      <div id="rom-sync-bar" class="rom-sync-bar hidden" aria-live="polite">
+        <span id="rom-sync-text" class="rom-sync-text"></span>
+        <button type="button" id="reapply-randomizer-btn" class="btn-xs btn-primary hidden">Aplicar Randomizer</button>
+      </div>
+
       <!-- Barra de Controles Rápidos do Emulador -->
       <div class="emu-toolbar">
         <div class="emu-toolbar-group">
@@ -409,7 +414,7 @@
           </details>
 
           <div class="modal-footer">
-            <button type="submit" class="btn-primary full-width">Criar / Entrar na Sala &amp; Iniciar Monitoramento</button>
+            <button type="submit" id="join-room-submit-btn" class="btn-primary full-width">Criar / Entrar na Sala &amp; Iniciar Monitoramento</button>
           </div>
         </form>
       </div>

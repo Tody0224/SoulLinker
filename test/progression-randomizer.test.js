@@ -254,3 +254,48 @@ test('applyRomRandomizer produces deterministic patches for identical seeds and 
   assert.equal(resUnknown.applied, false);
   assert.ok(resUnknown.warnings.length > 0);
 });
+
+test('applyRomRandomizer patches FireRed setvar + showmonpic starter scripts deterministically', () => {
+  const frRom = new Uint8Array(0x8000);
+  const setAscii = (off, str) => {
+    for (let i = 0; i < str.length; i++) frRom[off + i] = str.charCodeAt(i);
+  };
+  const writeU16 = (off, v) => {
+    frRom[off] = v & 0xff;
+    frRom[off + 1] = (v >>> 8) & 0xff;
+  };
+  setAscii(0xa0, 'POKEMON FIRE');
+  setAscii(0xac, 'BPRE');
+
+  // Unrelated setvar VAR_TEMP_1, 1 earlier in the ROM (should NOT be touched if outside tight triplet)
+  frRom.set([0x16, 0x01, 0x40, 0x01, 0x00], 0x2000);
+
+  // Oak's Lab starter triplet using VAR_TEMP_1 (0x4001) + showmonpic VAR_TEMP_1, 10, 3
+  frRom.set([0x16, 0x01, 0x40, 0x01, 0x00], 0x3000); // Bulbasaur (1)
+  frRom.set([0x16, 0x01, 0x40, 0x04, 0x00], 0x3020); // Charmander (4)
+  frRom.set([0x16, 0x01, 0x40, 0x07, 0x00], 0x3040); // Squirtle (7)
+  frRom.set([0x75, 0x01, 0x40, 0x0a, 0x03], 0x3080); // showmonpic VAR_TEMP_1, 10, 3
+
+  const res = applyRomRandomizer(frRom, {
+    enabled: true,
+    seed: 'KANTO-SEED-1',
+    wild: false,
+    starters: true,
+    trainers: false,
+    items: false,
+    fixImpossibleEvos: false
+  });
+
+  assert.equal(res.applied, true);
+  assert.ok(res.summary.includes('Iniciais randomizados'));
+
+  const s1 = res.bytes[0x3003] | (res.bytes[0x3004] << 8);
+  const s2 = res.bytes[0x3023] | (res.bytes[0x3024] << 8);
+  const s3 = res.bytes[0x3043] | (res.bytes[0x3044] << 8);
+  assert.notDeepEqual([s1, s2, s3], [1, 4, 7]);
+  assert.equal(new Set([s1, s2, s3]).size, 3);
+
+  // Unrelated setvar at 0x2000 remains untouched
+  writeU16(0x2003, res.bytes[0x2003] | (res.bytes[0x2004] << 8));
+  assert.equal(res.bytes[0x2003] | (res.bytes[0x2004] << 8), 1);
+});

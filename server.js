@@ -738,6 +738,26 @@ wss.on('connection', (ws, req) => {
       const playerName = String(msg.playerName || authUser.username || 'Treinador').trim().slice(0, 20) || authUser.username;
       const isHost = room.hostUserId === authUser.id;
 
+      if (isHost && msg.applyLobbyConfig === true) {
+        if (msg.rules && typeof msg.rules === 'object' && Object.keys(msg.rules).length > 0) {
+          room.rules = sanitizeRules({ ...room.rules, ...msg.rules });
+        }
+        if (msg.randomizer && typeof msg.randomizer === 'object') {
+          const prevJson = JSON.stringify(room.randomizer || {});
+          const nextRand = sanitizeRandomizer(msg.randomizer);
+          room.randomizer = nextRand;
+          if (JSON.stringify(nextRand) !== prevJson) {
+            addAudit(
+              room,
+              'INFO',
+              nextRand.enabled
+                ? `${playerName} ativou Randomizer da sala (Seed: ${nextRand.seed}).`
+                : `${playerName} desativou o Randomizer da sala.`
+            );
+          }
+        }
+      }
+
       let player = room.players.find((p) => p.id === playerId);
       if (player) {
         player.name = playerName;

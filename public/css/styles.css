@@ -785,6 +785,45 @@ input:-webkit-autofill:focus {
   justify-content: center;
 }
 
+/* ROM Randomizer Sync Bar */
+.rom-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  background: rgba(139, 92, 246, 0.12);
+  border-top: 1px solid rgba(139, 92, 246, 0.35);
+  font-size: 11px;
+  color: #ddd6fe;
+  flex-shrink: 0;
+}
+
+.rom-sync-bar.warning {
+  background: rgba(245, 158, 11, 0.14);
+  border-top-color: rgba(245, 158, 11, 0.4);
+  color: #fde68a;
+}
+
+.rom-sync-bar.active {
+  background: rgba(16, 185, 129, 0.12);
+  border-top-color: rgba(16, 185, 129, 0.35);
+  color: #a7f3d0;
+}
+
+.rom-sync-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rom-sync-bar .btn-xs {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+}
+
 /* Toolbar */
 .emu-toolbar {
   min-height: 44px;
