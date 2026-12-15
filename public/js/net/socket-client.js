@@ -30,6 +30,10 @@ export class SoulLinkSocketClient {
           this.handlers.onMandatoryRelease(msg);
         } else if (msg.type === 'AUTH_REQUIRED' && this.handlers.onAuthRequired) {
           this.handlers.onAuthRequired(msg.message);
+        } else if (msg.type === 'PLAYER_SCREEN' && this.handlers.onPlayerScreen) {
+          this.handlers.onPlayerScreen(msg);
+        } else if (msg.type === 'PLAYER_SCREEN_OFF' && this.handlers.onPlayerScreenOff) {
+          this.handlers.onPlayerScreenOff(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           this.handlers.onError(msg.message);
         }

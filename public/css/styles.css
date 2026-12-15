@@ -378,7 +378,7 @@ input::placeholder {
   object-fit: contain;
 }
 
-/* Emulator Stage */
+/* Emulator Stage & Group Screens */
 .emulator-stage {
   display: flex;
   flex-direction: column;
@@ -386,29 +386,230 @@ input::placeholder {
   position: relative;
   overflow: hidden;
   height: 100%;
+  min-width: 0;
+}
+
+.stage-viewports {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .screen-wrapper {
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
   background: radial-gradient(circle at center, #12121a 0%, #060609 100%);
-  padding: 16px;
+  padding: 12px;
 }
 
 #gba-screen {
   width: 100%;
   max-width: 560px;
+  max-height: 100%;
   aspect-ratio: 240 / 160;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   background: #000;
   border-radius: 8px;
   box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 20px rgba(139, 92, 246, 0.15);
-  border: 2px solid var(--border);
+  border: 1px solid var(--border);
   outline: none;
+}
+
+.group-screens-dock {
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+  max-height: 215px;
+}
+
+.group-screens-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.group-screens-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.group-screens-title-row strong {
+  font-size: 12px;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.group-screens-summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-screens-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.group-screens-list {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 2px;
+}
+
+.remote-screen-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  width: 186px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.remote-screen-card:hover {
+  border-color: var(--accent);
+  background: var(--bg-card-hover);
+}
+
+.remote-screen-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.remote-screen-name {
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.remote-screen-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.remote-screen-sub.live {
+  color: var(--success);
+}
+
+.remote-screen-frame {
+  width: 100%;
+  aspect-ratio: 240 / 160;
+  background: #060609;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remote-screen-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+
+.remote-screen-empty {
+  font-size: 10px;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 8px;
+}
+
+/* Grid Split Mode */
+.emulator-stage.grid-mode .stage-viewports {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 1px;
+  background: var(--border);
+}
+
+.emulator-stage.grid-mode .group-screens-dock {
+  border-top: none;
+  max-height: none;
+  height: 100%;
+  overflow: hidden;
+  padding: 10px 12px;
+}
+
+.emulator-stage.grid-mode .group-screens-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  flex: 1;
+}
+
+.emulator-stage.grid-mode .remote-screen-card {
+  width: 100%;
+}
+
+.btn-toggle.active {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: var(--success);
+}
+
+.spotlight-modal-card {
+  max-width: 620px;
+}
+
+.spotlight-screen-frame {
+  width: 100%;
+  aspect-ratio: 240 / 160;
+  background: #050508;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.spotlight-screen-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .ff-hud-badge {
@@ -540,6 +741,59 @@ input::placeholder {
   padding: 0 8px;
   outline: none;
   cursor: pointer;
+}
+
+.audio-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 8px 0 0;
+  overflow: hidden;
+}
+
+.btn-audio-mute {
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text-main);
+  height: 100%;
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.btn-audio-mute:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border);
+}
+
+.btn-audio-mute.muted {
+  color: var(--danger);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.audio-slider {
+  width: 72px;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  background: transparent;
+  margin: 0;
+}
+
+.audio-volume-value {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Dropdown Menu */

@@ -38,6 +38,7 @@ export const GBA_BUTTON_LIST = [
 
 const STORAGE_KEYMAP_KEY = 'sl_gba_keymap_v1';
 const STORAGE_FF_MODE_KEY = 'sl_gba_ff_mode_v1'; // 'toggle' | 'hold'
+const STORAGE_AUDIO_VOLUME_KEY = 'sl_gba_audio_volume_v1'; // '0'..'100'
 
 export function formatKeyLabel(code, key = '') {
   if (!code) return '-';
@@ -153,6 +154,16 @@ export class MgbaBridge {
     this._activePressedButtons = new Set();
     this.onFastForwardChange = options.onFastForwardChange || (() => {});
     this.onKeymapChange = options.onKeymapChange || (() => {});
+    this.onAudioChange = options.onAudioChange || (() => {});
+
+    // Volume / Áudio persistido (0..100%)
+    const savedVolRaw = localStorage.getItem(STORAGE_AUDIO_VOLUME_KEY);
+    const parsedVol = savedVolRaw === null ? 60 : Number(savedVolRaw);
+    const initialPercent = Number.isFinite(parsedVol) ? Math.max(0, Math.min(100, Math.round(parsedVol))) : 60;
+    this.volumePercent = initialPercent;
+    this.volume = initialPercent / 100;
+    this._lastNonZeroVolumePercent = initialPercent > 0 ? initialPercent : 60;
+    this._isMuted = initialPercent === 0;
 
     // Controles customizados
     this.keymap = this.loadKeymap();
@@ -376,6 +387,15 @@ export class MgbaBridge {
     fresh.height = current.height || 160;
     fresh.tabIndex = 0;
 
+    // Garante preserveDrawingBuffer: true caso o SDL2 do mGBA use WebGL, permitindo captura ao vivo da tela
+    const origGetContext = fresh.getContext.bind(fresh);
+    fresh.getContext = (type, attrs = {}) => {
+      if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+        return origGetContext(type, { ...attrs, preserveDrawingBuffer: true });
+      }
+      return origGetContext(type, attrs);
+    };
+
     current.parentNode.replaceChild(fresh, current);
     this.canvas = fresh;
     return fresh;
@@ -496,7 +516,7 @@ export class MgbaBridge {
         }
 
         if (typeof this.module.setVolume === 'function') {
-          this.module.setVolume(0.6);
+          this.module.setVolume(this._isMuted ? 0 : this.volume);
         }
 
         this.mode = 'WASM';
@@ -621,14 +641,43 @@ export class MgbaBridge {
     return false;
   }
 
-  toggleMute() {
-    this._isMuted = !this._isMuted;
+  getVolumePercent() {
+    return this._isMuted ? 0 : this.volumePercent;
+  }
+
+  setVolumePercent(percent) {
+    const num = Number(percent);
+    const clamped = Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : 60;
+    this.volumePercent = clamped;
+    this.volume = clamped / 100;
+    this._isMuted = clamped === 0;
+    if (clamped > 0) {
+      this._lastNonZeroVolumePercent = clamped;
+    }
+
+    try {
+      localStorage.setItem(STORAGE_AUDIO_VOLUME_KEY, String(clamped));
+    } catch {}
+
     if (this.mode === 'WASM' && this.module) {
       try {
         if (typeof this.module.setVolume === 'function') {
-          this.module.setVolume(this._isMuted ? 0 : 0.6);
+          this.module.setVolume(this.volume);
         }
       } catch {}
+    }
+
+    this.onAudioChange(this.getVolumePercent(), this._isMuted);
+    return clamped;
+  }
+
+  toggleMute() {
+    if (this._isMuted || this.volumePercent === 0) {
+      const restore = this._lastNonZeroVolumePercent > 0 ? this._lastNonZeroVolumePercent : 60;
+      this.setVolumePercent(restore);
+    } else {
+      this._lastNonZeroVolumePercent = this.volumePercent;
+      this.setVolumePercent(0);
     }
     return this._isMuted;
   }
@@ -977,28 +1026,82 @@ export class MgbaBridge {
   }
 
   renderSandboxScreen(statusLine = 'Monitor de RAM & Soul Link Ativo') {
-    const wrapper = this.canvas?.parentElement;
-    if (!wrapper) return;
+    this._lastSandboxStatus = statusLine;
+    this._drawSandboxCanvas(statusLine);
+    this.hideSandboxOverlay();
+  }
 
-    let overlay = document.getElementById('sandbox-screen-overlay');
-    if (!overlay) {
-      overlay = document.createElement('div');
-      overlay.id = 'sandbox-screen-overlay';
-      overlay.className = 'sandbox-screen-overlay';
-      wrapper.appendChild(overlay);
+  _drawSandboxCanvas(statusLine = 'Monitor de RAM & Soul Link Ativo') {
+    if (!this.canvas) return;
+    try {
+      const ctx = this.canvas.getContext('2d');
+      if (!ctx) return;
+      const w = this.canvas.width || 240;
+      const h = this.canvas.height || 160;
+      ctx.fillStyle = '#0e1018';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = '#8b5cf6';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(6, 6, w - 12, h - 12);
+
+      ctx.fillStyle = '#c4b5fd';
+      ctx.font = 'bold 11px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SOUL LINK SANDBOX', w / 2, 34);
+
+      ctx.fillStyle = '#f4f4f5';
+      ctx.font = '10px sans-serif';
+      ctx.fillText((this.romName || 'Pokemon_Emerald.gba').slice(0, 28), w / 2, 60);
+
+      ctx.fillStyle = '#10b981';
+      ctx.font = 'bold 10px monospace';
+      const ffLabel = this.fastForwardSpeed > 1 ? ` · FF ${this.fastForwardSpeed}x` : '';
+      ctx.fillText(`AO VIVO${ffLabel}`, w / 2, 84);
+
+      ctx.fillStyle = '#a1a1aa';
+      ctx.font = '9px sans-serif';
+      ctx.fillText(String(statusLine).slice(0, 34), w / 2, 110);
+
+      const now = new Date().toLocaleTimeString();
+      ctx.fillStyle = '#71717a';
+      ctx.font = '9px monospace';
+      ctx.fillText(now, w / 2, 134);
+    } catch {}
+  }
+
+  captureFrameDataUrl(width = 180, height = 120, quality = 0.55) {
+    if (!this.romLoaded || !this.canvas || this.canvas.width === 0 || this.canvas.height === 0) {
+      return null;
     }
+    try {
+      if (this.mode === 'SANDBOX') {
+        this._drawSandboxCanvas(this._lastSandboxStatus || 'Modo Sandbox Ativo');
+      }
+      if (!this._captureCanvas) {
+        this._captureCanvas = document.createElement('canvas');
+      }
+      if (this._captureCanvas.width !== width || this._captureCanvas.height !== height) {
+        this._captureCanvas.width = width;
+        this._captureCanvas.height = height;
+      }
+      const ctx = this._captureCanvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(this.canvas, 0, 0, width, height);
 
-    const ffTag = this.fastForwardSpeed > 1 ? ` • ⚡ ${this.fastForwardSpeed}x` : '';
-
-    overlay.innerHTML = `
-      <div class="sandbox-frame">
-        <div class="sandbox-title">EMERALD SOUL LINK ENGINE</div>
-        <div class="sandbox-rom">ROM: ${this._escapeHtml(this.romName || 'Nenhuma ROM')}</div>
-        <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}${this._escapeHtml(ffTag)}</div>
-        <div class="sandbox-status">${this._escapeHtml(statusLine)}</div>
-      </div>
-    `;
-    overlay.classList.remove('hidden');
+      const webpUrl = this._captureCanvas.toDataURL('image/webp', quality);
+      if (webpUrl && webpUrl.startsWith('data:image/webp;base64,')) {
+        return webpUrl;
+      }
+      const jpegUrl = this._captureCanvas.toDataURL('image/jpeg', quality);
+      if (jpegUrl && jpegUrl.startsWith('data:image/jpeg;base64,')) {
+        return jpegUrl;
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   hideSandboxOverlay() {

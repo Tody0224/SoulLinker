@@ -19,7 +19,7 @@
       </div>
       <span id="header-room-title" class="pill">Sem Sala</span>
       <span id="header-format-badge" class="pill pill-accent">EMERALD</span>
-      <span id="header-team-badge" class="pill">Time -</span>
+      <span id="header-team-badge" class="pill hidden">Treinador</span>
     </div>
 
     <div class="topbar-right">
@@ -55,25 +55,42 @@
       <div id="routes-list" class="scroll-area"></div>
     </aside>
 
-    <!-- Centro: Emulador GBA + Controles -->
-    <section class="emulator-stage">
-      <div class="screen-wrapper">
-        <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
+    <!-- Centro: Emulador GBA + Telas do Grupo + Controles -->
+    <section id="emulator-stage" class="emulator-stage">
+      <div class="stage-viewports">
+        <div class="screen-wrapper">
+          <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
 
-        <!-- Indicador visual flutuante quando Fast Forward estiver ativo -->
-        <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">Fast Forward 3x</div>
+          <!-- Indicador visual flutuante quando Fast Forward estiver ativo -->
+          <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward Ativo">Fast Forward 3x</div>
 
-        <div id="rom-overlay" class="rom-overlay">
-          <div class="rom-card">
-            <h2>Carregar ROM de Pokémon (.gba)</h2>
-            <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM em tempo real.</p>
-            <input id="rom-file-input" type="file" accept=".gba" hidden />
-            <input id="sav-file-input" type="file" accept=".sav" hidden />
-            <div class="rom-actions">
-              <button id="select-rom-btn" class="btn-primary">Selecionar ROM .gba</button>
-              <button id="demo-rom-btn" class="btn-secondary">Modo Sandbox (Sem ROM)</button>
+          <div id="rom-overlay" class="rom-overlay">
+            <div class="rom-card">
+              <h2>Carregar ROM de Pokémon (.gba)</h2>
+              <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM em tempo real.</p>
+              <input id="rom-file-input" type="file" accept=".gba" hidden />
+              <input id="sav-file-input" type="file" accept=".sav" hidden />
+              <div class="rom-actions">
+                <button id="select-rom-btn" class="btn-primary">Selecionar ROM .gba</button>
+                <button id="demo-rom-btn" class="btn-secondary">Modo Sandbox (Sem ROM)</button>
+              </div>
             </div>
           </div>
+        </div>
+
+        <!-- Dock Ao Vivo: Telas dos Outros Jogadores do Grupo -->
+        <div id="group-screens-dock" class="group-screens-dock hidden" aria-label="Telas dos jogadores do grupo">
+          <div class="group-screens-header">
+            <div class="group-screens-title-row">
+              <strong>Telas do Grupo</strong>
+              <span id="group-screens-summary" class="group-screens-summary">0 jogadores conectados</span>
+            </div>
+            <div class="group-screens-actions">
+              <button id="toggle-grid-layout-btn" type="button" class="btn-xs">Modo Grade</button>
+              <button id="hide-group-screens-btn" type="button" class="icon-btn">Recolher</button>
+            </div>
+          </div>
+          <div id="group-screens-list" class="group-screens-list"></div>
         </div>
       </div>
 
@@ -94,13 +111,22 @@
             </select>
           </div>
 
+          <div class="audio-control-group" title="Controlar volume do emulador">
+            <button id="audio-mute-quick-btn" type="button" class="btn-xs btn-audio-mute" title="Silenciar ou ativar áudio">Áudio</button>
+            <input id="audio-volume-slider" type="range" min="0" max="100" value="60" class="audio-slider" aria-label="Volume do áudio do emulador" />
+            <span id="audio-volume-value" class="audio-volume-value">60%</span>
+          </div>
+
+          <button id="share-screen-btn" type="button" class="btn-xs btn-toggle active" title="Enviar sua tela ao vivo para os outros jogadores da sala">Transmitir Tela: ON</button>
+          <button id="toggle-group-screens-btn" type="button" class="btn-xs" title="Mostrar ou esconder as telas do grupo">Telas do Grupo (0)</button>
+
           <!-- Menu Suspenso de Save & Emulador -->
           <div class="dropdown-container">
             <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save e áudio">Save / State ▾</button>
             <div id="tools-dropdown-menu" class="dropdown-menu hidden">
               <button type="button" id="quick-save-btn" class="dropdown-item">💾 Quick Save (F5)</button>
               <button type="button" id="quick-load-btn" class="dropdown-item">📂 Quick Load (F9)</button>
-              <button type="button" id="mute-audio-btn" class="dropdown-item">🔇 Mute / Áudio</button>
+              <button type="button" id="mute-audio-btn" class="dropdown-item">🔇 Silenciar Áudio</button>
               <button type="button" id="import-sav-btn" class="dropdown-item">↑ Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item">↓ Exportar .sav</button>
             </div>
@@ -110,10 +136,10 @@
 
     </section>
 
-    <!-- Painel Direito: Times, Regras Ativáveis e Auditoria -->
-    <aside class="sidebar sidebar-right" aria-label="Times e Regras">
+    <!-- Painel Direito: Jogadores/Times, Regras Ativáveis e Auditoria -->
+    <aside id="right-sidebar" class="sidebar sidebar-right" aria-label="Jogadores e Regras">
       <div class="tab-bar">
-        <button class="tab-btn active" data-right-tab="teams">Times</button>
+        <button class="tab-btn active" data-right-tab="teams">Jogadores</button>
         <button class="tab-btn" data-right-tab="rules">Regras Ativas</button>
         <button class="tab-btn" data-right-tab="audit">Auditoria</button>
       </div>
@@ -198,16 +224,16 @@
 
         <form id="join-room-form">
           <div class="form-grid">
-            <label>
+            <label id="player-name-field" class="full-span-field">
               Seu Nome na Sala
               <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
             </label>
-            <label>
+            <label id="team-select-field" class="hidden">
               Seu Time
               <select id="input-team">
                 <option value="A">Time A</option>
                 <option value="B">Time B</option>
-                <option value="C">Time C (apenas 2v2v2)</option>
+                <option id="team-c-option" value="C" hidden disabled>Time C (apenas 2v2v2)</option>
               </select>
             </label>
             <label class="full-span-field">
@@ -222,12 +248,12 @@
             <label>
               Formato da Disputa
               <select id="input-format">
-                <option value="2v2">2v2 — 2 Times de 2 (4 Jogadores)</option>
-                <option value="2v2v2">2v2v2 — 3 Times de 2 (6 Jogadores)</option>
-                <option value="3v3">3v3 — 2 Times de 3 (6 Jogadores)</option>
-                <option value="coop2">Cooperativo — 2 Jogadores (Time Único A)</option>
-                <option value="coop3">Cooperativo — 3 Jogadores (Time Único A)</option>
-                <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição • Time Único A)</option>
+                <option value="2v2">Competitivo 2v2 — 2 Times de 2 (4 Jogadores)</option>
+                <option value="2v2v2">Competitivo 2v2v2 — 3 Times de 2 (6 Jogadores)</option>
+                <option value="3v3">Competitivo 3v3 — 2 Times de 3 (6 Jogadores)</option>
+                <option value="coop2">Cooperativo — 2 Jogadores</option>
+                <option value="coop3">Cooperativo — 3 Jogadores</option>
+                <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição)</option>
               </select>
             </label>
             <label>
@@ -307,6 +333,24 @@
         <button type="button" id="reset-controls-btn" class="btn-secondary">Restaurar Padrão</button>
         <button type="button" id="done-controls-btn" class="btn-primary">Concluir</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal de Foco na Tela de Outro Jogador -->
+  <div id="screen-spotlight-modal" class="modal-backdrop hidden">
+    <div class="modal-card spotlight-modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="spotlight-player-title">Tela do Jogador</h2>
+          <p id="spotlight-player-meta" class="auth-subtitle">Time A</p>
+        </div>
+        <button type="button" id="close-spotlight-btn" class="icon-btn">Fechar</button>
+      </div>
+      <div class="spotlight-screen-frame">
+        <img id="spotlight-screen-img" class="spotlight-screen-img hidden" alt="Tela ampliada do jogador" />
+        <div id="spotlight-empty-state" class="remote-screen-empty">Aguardando transmissão de tela...</div>
+      </div>
+      <div id="spotlight-party-row" class="party-mini-list"></div>
     </div>
   </div>
 

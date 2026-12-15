@@ -42,8 +42,12 @@ const FORMAT_META = {
   '3v3': { label: '3v3 (2 Trios)', teams: ['A', 'B'], perTeam: 3 },
   'coop2': { label: 'Cooperativo 2 Jogadores', teams: ['A'], perTeam: 2 },
   'coop3': { label: 'Cooperativo 3 Jogadores', teams: ['A'], perTeam: 3 },
-  'coop4': { label: 'Cooperativo 4 Jogadores (Sem Competição)', teams: ['A'], perTeam: 4 }
+  'coop4': { label: 'Cooperativo 4 Jogadores', teams: ['A'], perTeam: 4 }
 };
+
+function isCompetitiveRoom(room) {
+  return Boolean(room?.formatMeta?.teams && room.formatMeta.teams.length > 1);
+}
 
 const DEFAULT_RULES = {
   forceSetMode: true,
@@ -446,6 +450,12 @@ function addAudit(room, severity, message) {
   queuePersistRoom(room);
 }
 
+function isValidScreenFrame(frame) {
+  if (typeof frame !== 'string') return false;
+  if (frame.length < 32 || frame.length > 65536) return false;
+  return /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(frame);
+}
+
 function serializeRoom(room) {
   return {
     id: room.id,
@@ -461,6 +471,7 @@ function serializeRoom(room) {
       team: p.team,
       isHost: Boolean(room.hostUserId ? p.id === room.hostUserId : p.isHost),
       connected: p.connected,
+      sharingScreen: Boolean(p.sharingScreen),
       romHash: p.romHash,
       party: p.party
     })),
@@ -595,27 +606,50 @@ wss.on('connection', (ws, req) => {
           team: chosenTeam,
           isHost,
           connected: true,
+          sharingScreen: false,
+          lastFrame: null,
           romHash: null,
           party: [],
           ws
         };
         room.players.push(player);
+        const joinSuffix = isCompetitiveRoom(room) ? ` no Time ${player.team}` : '';
         addAudit(
           room,
           'INFO',
-          `${player.name}${isHost ? ' (Host)' : ''} entrou na sala no Time ${player.team}.`
+          `${player.name}${isHost ? ' (Host)' : ''} entrou na sala${joinSuffix}.`
         );
       }
 
       if (currentRoom && currentRoom !== room && currentPlayer) {
         currentPlayer.connected = false;
+        currentPlayer.sharingScreen = false;
+        currentPlayer.lastFrame = null;
         currentPlayer.ws = null;
+        for (const p of currentRoom.players) {
+          if (p.id !== currentPlayer.id && p.ws && p.ws.readyState === 1) {
+            sendJson(p.ws, { type: 'PLAYER_SCREEN_OFF', playerId: currentPlayer.id });
+          }
+        }
         broadcastRoom(currentRoom);
       }
 
       currentRoom = room;
       currentPlayer = player;
       broadcastRoom(room);
+
+      for (const other of room.players) {
+        if (other.id !== player.id && other.connected && other.sharingScreen && other.lastFrame) {
+          sendJson(ws, {
+            type: 'PLAYER_SCREEN',
+            playerId: other.id,
+            playerName: other.name,
+            team: other.team,
+            frame: other.lastFrame,
+            timestamp: other.lastFrameAt || Date.now()
+          });
+        }
+      }
       return;
     }
 
@@ -624,6 +658,7 @@ wss.on('connection', (ws, req) => {
     const player = currentPlayer;
 
     if (msg.type === 'SWITCH_TEAM') {
+      if (!isCompetitiveRoom(room)) return;
       const targetTeam = msg.team;
       if (!room.formatMeta.teams.includes(targetTeam) || targetTeam === player.team) return;
 
@@ -678,9 +713,10 @@ wss.on('connection', (ws, req) => {
           record.linkStatus === 'RELEASED' ||
           record.members[player.id])
       ) {
+        const scopeMsg = isCompetitiveRoom(room) ? ` para o Time ${player.team}` : '';
         sendJson(ws, {
           type: 'ERROR',
-          message: `1º Encontro: ${routeName} já foi utilizada ou bloqueada para o Time ${player.team}.`
+          message: `1º Encontro: ${routeName} já foi utilizada ou bloqueada${scopeMsg}.`
         });
         return;
       }
@@ -693,7 +729,8 @@ wss.on('connection', (ws, req) => {
             Object.values(r.members).some((m) => m.pokemon && m.pokemon.speciesId === msg.pokemon.speciesId)
         );
         if (isDupe) {
-          const detail = `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName} (Time ${player.team}).`;
+          const teamTag = isCompetitiveRoom(room) ? ` (Time ${player.team})` : '';
+          const detail = `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName}${teamTag}.`;
           addAudit(room, 'VIOLATION', `${player.name}: ${detail}`);
           broadcastRoom(room, { type: 'VIOLATION_ALERT', player: player.name, detail });
           return;
@@ -720,7 +757,8 @@ wss.on('connection', (ws, req) => {
 
       if (msg.status === 'FAILED') {
         record.linkStatus = 'FAILED';
-        addAudit(room, 'DEATH', `${player.name} falhou o encontro em ${routeName} (Time ${player.team}).`);
+        const teamTag = isCompetitiveRoom(room) ? ` (Time ${player.team})` : '';
+        addAudit(room, 'DEATH', `${player.name} falhou o encontro em ${routeName}${teamTag}.`);
         broadcastRoom(room);
         return;
       }
@@ -772,11 +810,12 @@ wss.on('connection', (ws, req) => {
 
         record.linkStatus = capturedCount >= targetCount ? 'LINKED' : 'PARTIAL';
 
+        const teamTag = isCompetitiveRoom(room) ? ` (Time ${player.team})` : '';
         addAudit(
           room,
           record.linkStatus === 'LINKED' ? 'LINK' : 'CAPTURE',
           record.linkStatus === 'LINKED'
-            ? `🔗 Soul Link formado em ${routeName} (Time ${player.team}) — "${record.syncedNickname}"!`
+            ? `🔗 Soul Link formado em ${routeName}${teamTag} — "${record.syncedNickname}"!`
             : `${player.name} capturou ${msg.pokemon.nickname || msg.pokemon.speciesName} em ${routeName}.`
         );
         broadcastRoom(room);
@@ -840,10 +879,11 @@ wss.on('connection', (ws, req) => {
         }
       }
 
+      const teamTag = isCompetitiveRoom(room) ? ` (Time ${player.team})` : '';
       addAudit(
         room,
         'DEATH',
-        `💀 ${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!`
+        `💀 ${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}${teamTag}!`
       );
       broadcastRoom(room);
       return;
@@ -868,6 +908,42 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (msg.type === 'SCREEN_FRAME') {
+      const now = Date.now();
+      if (now - (player._lastFrameServerAt || 0) < 120) return;
+      if (!isValidScreenFrame(msg.frame)) return;
+      player._lastFrameServerAt = now;
+      player.sharingScreen = true;
+      player.lastFrame = msg.frame;
+      player.lastFrameAt = now;
+
+      const payload = JSON.stringify({
+        type: 'PLAYER_SCREEN',
+        playerId: player.id,
+        playerName: player.name,
+        team: player.team,
+        frame: msg.frame,
+        timestamp: now
+      });
+      for (const other of room.players) {
+        if (other.id !== player.id && other.ws && other.ws.readyState === 1) {
+          other.ws.send(payload);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'SCREEN_SHARE_STOP') {
+      player.sharingScreen = false;
+      player.lastFrame = null;
+      for (const other of room.players) {
+        if (other.id !== player.id && other.ws && other.ws.readyState === 1) {
+          sendJson(other.ws, { type: 'PLAYER_SCREEN_OFF', playerId: player.id });
+        }
+      }
+      return;
+    }
+
     if (msg.type === 'RULE_VIOLATION') {
       const detail = String(msg.detail || 'Infração de regra detectada.');
       addAudit(room, 'VIOLATION', `🚨 ${player.name}: ${detail}`);
@@ -882,7 +958,14 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     if (currentRoom && currentPlayer) {
       currentPlayer.connected = false;
+      currentPlayer.sharingScreen = false;
+      currentPlayer.lastFrame = null;
       currentPlayer.ws = null;
+      for (const other of currentRoom.players) {
+        if (other.id !== currentPlayer.id && other.ws && other.ws.readyState === 1) {
+          sendJson(other.ws, { type: 'PLAYER_SCREEN_OFF', playerId: currentPlayer.id });
+        }
+      }
       broadcastRoom(currentRoom);
     }
   });

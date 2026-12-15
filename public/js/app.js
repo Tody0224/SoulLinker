@@ -18,6 +18,12 @@ function getPokeSpriteUrl(speciesId) {
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${dexId}.png`;
 }
 
+const COMPETITIVE_FORMATS = new Set(['2v2', '2v2v2', '3v3']);
+
+function isCompetitiveFormat(format) {
+  return COMPETITIVE_FORMATS.has(format);
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -48,6 +54,13 @@ class SoulLinkApp {
     this.sentEncounterKeys = new Set();
     this.pokeballsUnlocked = false;
     this.hasFishingRod = false;
+
+    this.shareScreenEnabled = true;
+    this.showGroupScreens = true;
+    this.isGridLayout = false;
+    this.remoteScreens = new Map();
+    this.spotlightPlayerId = null;
+    this._lastGroupRosterSig = '';
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = (params.get('room') || params.get('sala') || '').trim();
@@ -87,7 +100,8 @@ class SoulLinkApp {
     this.canvas = document.getElementById('gba-screen');
     this.bridge = new MgbaBridge(this.canvas, {
       onFastForwardChange: (speed) => this.updateFastForwardUi(speed),
-      onKeymapChange: () => this.updateKeysHintDisplay()
+      onKeymapChange: () => this.updateKeysHintDisplay(),
+      onAudioChange: () => this.updateAudioUi()
     });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
@@ -105,23 +119,31 @@ class SoulLinkApp {
         this.currentUser = null;
         this.authToken = null;
         this.room = null;
+        this.remoteScreens.clear();
+        this.renderGroupScreensDock(true);
         this.updateAuthUi();
         this.showAuthError(msg || 'Faça login ou crie uma conta para continuar.');
         document.getElementById('lobby-modal').classList.remove('hidden');
       },
+      onPlayerScreen: (msg) => this.handlePlayerScreen(msg),
+      onPlayerScreenOff: (msg) => this.handlePlayerScreenOff(msg),
       onError: (msg) => this.showToast(msg, 'danger')
     });
 
     this.bindUiEvents();
     this.switchAuthTab('login');
     this.updateAuthUi();
+    this.updateTeamSelectVisibility();
+    this.updateAudioUi();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
+    this.updateScreenShareUi();
     this.checkServerHealth();
     this.bootstrapAuth();
     this.socket.connect();
 
     setInterval(() => this.pollRam(), 500);
+    setInterval(() => this.broadcastLocalScreenFrame(), 250);
   }
 
   authHeaders(extra = {}) {
@@ -203,7 +225,8 @@ class SoulLinkApp {
     const n = document.getElementById('input-player-name')?.value || this.currentUser.username || 'Treinador';
     const f = localStorage.getItem('sl_last_format') || 'coop4';
     const g = localStorage.getItem('sl_game_version') || 'emerald';
-    const t = localStorage.getItem('sl_last_team') || 'A';
+    const rawT = localStorage.getItem('sl_last_team') || 'A';
+    const t = isCompetitiveFormat(f) ? rawT : 'A';
 
     this.activeRoomCode = r;
     this.socket.send({
@@ -335,7 +358,8 @@ class SoulLinkApp {
 
         const sub = document.createElement('span');
         sub.className = 'my-room-sub';
-        sub.textContent = `${r.format} • ${r.gameVersion.toUpperCase()} • Time ${r.team} • ${r.playerCount} jogador(es)`;
+        const teamPart = isCompetitiveFormat(r.format) ? ` • Time ${r.team}` : '';
+        sub.textContent = `${r.format} • ${r.gameVersion.toUpperCase()}${teamPart} • ${r.playerCount} jogador(es)`;
 
         meta.appendChild(title);
         meta.appendChild(sub);
@@ -348,7 +372,8 @@ class SoulLinkApp {
           document.getElementById('input-room-id').value = r.id;
           document.getElementById('input-format').value = r.format;
           document.getElementById('input-game-version').value = r.gameVersion;
-          document.getElementById('input-team').value = r.team || 'A';
+          document.getElementById('input-team').value = isCompetitiveFormat(r.format) ? (r.team || 'A') : 'A';
+          this.updateTeamSelectVisibility();
           document.getElementById('join-room-form')?.requestSubmit();
         });
 
@@ -388,6 +413,7 @@ class SoulLinkApp {
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
       }
+      this.updateTeamSelectVisibility();
       this.updateAuthUi();
       if (this.currentUser) {
         this.refreshMyRooms();
@@ -486,15 +512,75 @@ class SoulLinkApp {
       this.authToken = null;
       this.myRooms = [];
       this.room = null;
+      this.remoteScreens.clear();
+      this.spotlightPlayerId = null;
+      document.getElementById('screen-spotlight-modal')?.classList.add('hidden');
+      this.renderGroupScreensDock(true);
       this.socket.lastJoinPayload = null;
       localStorage.removeItem('sl_last_room');
       document.getElementById('header-room-title').textContent = 'Sem Sala';
-      document.getElementById('header-team-badge').textContent = 'Time -';
+      const badgeEl = document.getElementById('header-team-badge');
+      if (badgeEl) {
+        badgeEl.textContent = 'Treinador';
+        badgeEl.classList.add('hidden');
+      }
       document.getElementById('copy-room-link-btn')?.classList.add('hidden');
       this.switchAuthTab('login');
       this.updateAuthUi();
       document.getElementById('lobby-modal').classList.remove('hidden');
       this.showToast('Você saiu da sua conta.', 'info');
+    });
+
+    document.getElementById('share-screen-btn')?.addEventListener('click', () => {
+      this.shareScreenEnabled = !this.shareScreenEnabled;
+      this.updateScreenShareUi();
+      if (!this.shareScreenEnabled && this.room) {
+        this.socket.send({ type: 'SCREEN_SHARE_STOP' });
+      }
+      this.showToast(
+        this.shareScreenEnabled
+          ? 'Transmissão da sua tela ativada para o grupo.'
+          : 'Transmissão da sua tela pausada.',
+        'info'
+      );
+      this.bridge.canvas?.focus();
+    });
+
+    const toggleDockVisibility = () => {
+      this.showGroupScreens = !this.showGroupScreens;
+      if (!this.showGroupScreens && this.isGridLayout) {
+        this.isGridLayout = false;
+      }
+      this.renderGroupScreensDock(true);
+      this.bridge.canvas?.focus();
+    };
+
+    document.getElementById('toggle-group-screens-btn')?.addEventListener('click', toggleDockVisibility);
+    document.getElementById('hide-group-screens-btn')?.addEventListener('click', () => {
+      this.showGroupScreens = false;
+      this.isGridLayout = false;
+      this.renderGroupScreensDock(true);
+      this.bridge.canvas?.focus();
+    });
+
+    document.getElementById('toggle-grid-layout-btn')?.addEventListener('click', () => {
+      this.isGridLayout = !this.isGridLayout;
+      if (this.isGridLayout) {
+        this.showGroupScreens = true;
+      }
+      this.renderGroupScreensDock(true);
+      this.bridge.canvas?.focus();
+    });
+
+    document.getElementById('close-spotlight-btn')?.addEventListener('click', () => {
+      this.spotlightPlayerId = null;
+      document.getElementById('screen-spotlight-modal')?.classList.add('hidden');
+    });
+    document.getElementById('screen-spotlight-modal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'screen-spotlight-modal') {
+        this.spotlightPlayerId = null;
+        document.getElementById('screen-spotlight-modal')?.classList.add('hidden');
+      }
     });
 
     const expandBtn = document.getElementById('toggle-expand-routes-btn');
@@ -646,6 +732,10 @@ class SoulLinkApp {
       await this.copyRoomInviteLink(roomId, format, game);
     });
 
+    document.getElementById('input-format')?.addEventListener('change', () => {
+      this.updateTeamSelectVisibility();
+    });
+
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
       if (!this.currentUser) {
@@ -665,7 +755,8 @@ class SoulLinkApp {
       const password = document.getElementById('input-room-password').value;
       const format = document.getElementById('input-format').value;
       const gameVersion = document.getElementById('input-game-version').value;
-      const team = document.getElementById('input-team').value;
+      const rawTeam = document.getElementById('input-team').value;
+      const team = isCompetitiveFormat(format) ? rawTeam : 'A';
 
       this.activeRoomCode = roomId;
       localStorage.setItem('sl_player_name', playerName);
@@ -756,10 +847,23 @@ class SoulLinkApp {
       this.showToast(ok ? 'Quick State carregado com sucesso!' : 'Nenhum Quick State encontrado.', ok ? 'info' : 'warning');
     });
 
+    document.getElementById('audio-volume-slider')?.addEventListener('input', (e) => {
+      this.bridge.setVolumePercent(e.target.value);
+      this.updateAudioUi();
+    });
+
+    document.getElementById('audio-mute-quick-btn')?.addEventListener('click', () => {
+      const muted = this.bridge.toggleMute();
+      this.updateAudioUi();
+      this.showToast(muted ? 'Áudio silenciado.' : `Áudio em ${this.bridge.getVolumePercent()}%.`, 'info');
+      this.bridge.canvas?.focus();
+    });
+
     document.getElementById('mute-audio-btn')?.addEventListener('click', () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
       const muted = this.bridge.toggleMute();
-      this.showToast(muted ? 'Áudio silenciado (Mute).' : 'Áudio ativado.', 'info');
+      this.updateAudioUi();
+      this.showToast(muted ? 'Áudio silenciado (Mute).' : `Áudio em ${this.bridge.getVolumePercent()}%.`, 'info');
     });
 
     document.querySelectorAll('[data-gba-btn]').forEach((btn) => {
@@ -858,6 +962,56 @@ class SoulLinkApp {
     }
   }
 
+  updateAudioUi() {
+    const pct = this.bridge.getVolumePercent();
+    const muted = pct === 0;
+    const slider = document.getElementById('audio-volume-slider');
+    const valEl = document.getElementById('audio-volume-value');
+    const quickMuteBtn = document.getElementById('audio-mute-quick-btn');
+    const menuMuteBtn = document.getElementById('mute-audio-btn');
+
+    if (slider && Number(slider.value) !== pct) {
+      slider.value = String(pct);
+    }
+    if (valEl) {
+      valEl.textContent = `${pct}%`;
+    }
+    if (quickMuteBtn) {
+      quickMuteBtn.textContent = muted ? 'Mudo' : 'Áudio';
+      quickMuteBtn.classList.toggle('muted', muted);
+    }
+    if (menuMuteBtn) {
+      menuMuteBtn.textContent = muted ? '🔊 Ativar Áudio' : '🔇 Silenciar Áudio';
+    }
+  }
+
+  updateTeamSelectVisibility() {
+    const formatSelect = document.getElementById('input-format');
+    const teamField = document.getElementById('team-select-field');
+    const playerNameField = document.getElementById('player-name-field');
+    const teamSelect = document.getElementById('input-team');
+    const teamCOption = document.getElementById('team-c-option');
+    if (!formatSelect || !teamField || !teamSelect) return;
+
+    const fmt = formatSelect.value;
+    const isComp = isCompetitiveFormat(fmt);
+
+    teamField.classList.toggle('hidden', !isComp);
+    playerNameField?.classList.toggle('full-span-field', !isComp);
+
+    if (teamCOption) {
+      const allowC = fmt === '2v2v2';
+      teamCOption.hidden = !allowC;
+      teamCOption.disabled = !allowC;
+    }
+
+    if (!isComp) {
+      teamSelect.value = 'A';
+    } else if (fmt !== '2v2v2' && teamSelect.value === 'C') {
+      teamSelect.value = 'A';
+    }
+  }
+
   updateKeysHintDisplay() {
     const hintEl = document.getElementById('keys-hint-display');
     if (!hintEl) return;
@@ -932,6 +1086,282 @@ class SoulLinkApp {
       type: 'ROM_LOADED',
       romHash: info.romHash
     });
+    this.broadcastLocalScreenFrame(true);
+  }
+
+  updateScreenShareUi() {
+    const shareBtn = document.getElementById('share-screen-btn');
+    if (shareBtn) {
+      shareBtn.textContent = this.shareScreenEnabled ? 'Transmitir Tela: ON' : 'Transmitir Tela: OFF';
+      shareBtn.classList.toggle('active', this.shareScreenEnabled);
+    }
+  }
+
+  broadcastLocalScreenFrame(force = false) {
+    if (!this.room || !this.shareScreenEnabled || !this.bridge.isReady() || !this.socket.connected) {
+      return;
+    }
+    const hasOtherConnected = this.room.players.some((p) => p.id !== this.playerId && p.connected);
+    if (!hasOtherConnected && !force) return;
+
+    const frame = this.bridge.captureFrameDataUrl(180, 120, 0.55);
+    if (!frame) return;
+    this.socket.send({
+      type: 'SCREEN_FRAME',
+      frame
+    });
+  }
+
+  isSafeImageFrame(frame) {
+    return (
+      typeof frame === 'string' &&
+      frame.length <= 65536 &&
+      (frame.startsWith('data:image/webp;base64,') || frame.startsWith('data:image/jpeg;base64,'))
+    );
+  }
+
+  updateGroupScreensSummary() {
+    const summaryEl = document.getElementById('group-screens-summary');
+    if (!summaryEl || !this.room) return;
+    const others = (this.room.players || []).filter((p) => p.id !== this.playerId);
+    const connectedOthers = others.filter((p) => p.connected);
+    const liveCount = others.filter((p) => p.connected && (this.remoteScreens.has(p.id) || p.sharingScreen)).length;
+    summaryEl.textContent = `${connectedOthers.length} online · ${liveCount} transmitindo`;
+  }
+
+  handlePlayerScreen(msg) {
+    if (!msg || !msg.playerId || msg.playerId === this.playerId) return;
+    if (!this.isSafeImageFrame(msg.frame)) return;
+
+    this.remoteScreens.set(msg.playerId, {
+      frame: msg.frame,
+      updatedAt: msg.timestamp || Date.now()
+    });
+
+    const img = document.querySelector(`img[data-screen-player-id="${CSS.escape(msg.playerId)}"]`);
+    const emptyEl = document.querySelector(`[data-screen-empty-id="${CSS.escape(msg.playerId)}"]`);
+    const subEl = document.querySelector(`[data-screen-sub-id="${CSS.escape(msg.playerId)}"]`);
+
+    if (img) {
+      img.src = msg.frame;
+      img.classList.remove('hidden');
+    }
+    if (emptyEl) {
+      emptyEl.classList.add('hidden');
+    }
+    if (subEl) {
+      const player = this.room?.players?.find((p) => p.id === msg.playerId);
+      const isComp = isCompetitiveFormat(this.room?.format);
+      subEl.textContent = isComp
+        ? `Time ${player?.team || msg.team || 'A'} · Ao vivo`
+        : 'Ao vivo';
+      subEl.classList.add('live');
+    }
+
+    this.updateGroupScreensSummary();
+
+    if (this.spotlightPlayerId === msg.playerId) {
+      this.updateSpotlightContent(msg.playerId);
+    }
+  }
+
+  handlePlayerScreenOff(msg) {
+    if (!msg || !msg.playerId) return;
+    this.remoteScreens.delete(msg.playerId);
+
+    const img = document.querySelector(`img[data-screen-player-id="${CSS.escape(msg.playerId)}"]`);
+    const emptyEl = document.querySelector(`[data-screen-empty-id="${CSS.escape(msg.playerId)}"]`);
+    const subEl = document.querySelector(`[data-screen-sub-id="${CSS.escape(msg.playerId)}"]`);
+
+    if (img) {
+      img.removeAttribute('src');
+      img.classList.add('hidden');
+    }
+    if (emptyEl) {
+      emptyEl.classList.remove('hidden');
+    }
+    if (subEl) {
+      const player = this.room?.players?.find((p) => p.id === msg.playerId);
+      const isComp = isCompetitiveFormat(this.room?.format);
+      const statusText = player?.connected ? 'Sem vídeo' : 'Offline';
+      subEl.textContent = isComp ? `Time ${player?.team || 'A'} · ${statusText}` : statusText;
+      subEl.classList.remove('live');
+    }
+
+    this.updateGroupScreensSummary();
+
+    if (this.spotlightPlayerId === msg.playerId) {
+      this.updateSpotlightContent(msg.playerId);
+    }
+  }
+
+  openSpotlight(playerId) {
+    this.spotlightPlayerId = playerId;
+    this.updateSpotlightContent(playerId);
+    document.getElementById('screen-spotlight-modal')?.classList.remove('hidden');
+  }
+
+  updateSpotlightContent(playerId) {
+    const player = this.room?.players?.find((p) => p.id === playerId);
+    const titleEl = document.getElementById('spotlight-player-title');
+    const metaEl = document.getElementById('spotlight-player-meta');
+    const imgEl = document.getElementById('spotlight-screen-img');
+    const emptyEl = document.getElementById('spotlight-empty-state');
+    const partyEl = document.getElementById('spotlight-party-row');
+
+    if (titleEl) {
+      titleEl.textContent = player ? `${player.name}${player.isHost ? ' (Host)' : ''}` : 'Tela do Jogador';
+    }
+    const screenInfo = this.remoteScreens.get(playerId);
+    if (metaEl) {
+      const liveText = screenInfo ? 'Ao vivo' : player?.connected ? 'Sem transmissão' : 'Offline';
+      const isComp = isCompetitiveFormat(this.room?.format);
+      metaEl.textContent = player && isComp ? `Time ${player.team} · ${liveText}` : liveText;
+    }
+
+    if (imgEl && emptyEl) {
+      if (screenInfo && this.isSafeImageFrame(screenInfo.frame)) {
+        imgEl.src = screenInfo.frame;
+        imgEl.classList.remove('hidden');
+        emptyEl.classList.add('hidden');
+      } else {
+        imgEl.removeAttribute('src');
+        imgEl.classList.add('hidden');
+        emptyEl.classList.remove('hidden');
+      }
+    }
+
+    if (partyEl) {
+      partyEl.innerHTML = '';
+      if (player && Array.isArray(player.party) && player.party.length > 0) {
+        for (const p of player.party) {
+          const chip = document.createElement('span');
+          chip.className = `party-chip ${p.hp === 0 ? 'fainted' : ''}`;
+          if (p.speciesId) {
+            const spImg = document.createElement('img');
+            spImg.src = getPokeSpriteUrl(p.speciesId);
+            spImg.className = 'poke-sprite-mini';
+            spImg.style.width = '20px';
+            spImg.style.height = '20px';
+            spImg.alt = '';
+            chip.appendChild(spImg);
+          }
+          const label = document.createTextNode(`${p.nickname || p.speciesName} Lv.${Number(p.level)} (${Number(p.hp)}/${Number(p.maxHp)})`);
+          chip.appendChild(label);
+          partyEl.appendChild(chip);
+        }
+      }
+    }
+  }
+
+  renderGroupScreensDock(forceRebuild = false) {
+    const stageEl = document.getElementById('emulator-stage');
+    const dockEl = document.getElementById('group-screens-dock');
+    const listEl = document.getElementById('group-screens-list');
+    const summaryEl = document.getElementById('group-screens-summary');
+    const toggleBtn = document.getElementById('toggle-group-screens-btn');
+    const gridBtn = document.getElementById('toggle-grid-layout-btn');
+
+    if (!dockEl || !listEl || !stageEl) return;
+
+    const others = (this.room?.players || []).filter((p) => p.id !== this.playerId);
+    const connectedOthers = others.filter((p) => p.connected);
+
+    if (toggleBtn) {
+      toggleBtn.textContent = `Telas do Grupo (${connectedOthers.length})`;
+      toggleBtn.classList.toggle('active', this.showGroupScreens && others.length > 0);
+    }
+
+    if (gridBtn) {
+      gridBtn.textContent = this.isGridLayout ? 'Modo Tira' : 'Modo Grade';
+    }
+
+    if (!this.room || others.length === 0 || !this.showGroupScreens) {
+      dockEl.classList.add('hidden');
+      stageEl.classList.remove('grid-mode');
+      if (!this.room) {
+        listEl.innerHTML = '';
+        this._lastGroupRosterSig = '';
+      }
+      return;
+    }
+
+    dockEl.classList.remove('hidden');
+    stageEl.classList.toggle('grid-mode', this.isGridLayout);
+
+    if (summaryEl) {
+      const liveCount = others.filter((p) => p.connected && (this.remoteScreens.has(p.id) || p.sharingScreen)).length;
+      summaryEl.textContent = `${connectedOthers.length} online · ${liveCount} transmitindo`;
+    }
+
+    const rosterSig = JSON.stringify(
+      others.map((p) => ({
+        id: p.id,
+        name: p.name,
+        team: p.team,
+        isHost: p.isHost,
+        connected: p.connected,
+        romHash: Boolean(p.romHash)
+      }))
+    );
+
+    if (!forceRebuild && rosterSig === this._lastGroupRosterSig) {
+      return;
+    }
+    this._lastGroupRosterSig = rosterSig;
+
+    listEl.innerHTML = '';
+    for (const p of others) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'remote-screen-card';
+      card.addEventListener('click', () => this.openSpotlight(p.id));
+
+      const meta = document.createElement('div');
+      meta.className = 'remote-screen-meta';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'remote-screen-name';
+      nameEl.textContent = `${p.name}${p.isHost ? ' [Host]' : ''}`;
+
+      const screenInfo = this.remoteScreens.get(p.id);
+      const subEl = document.createElement('span');
+      subEl.className = `remote-screen-sub ${screenInfo ? 'live' : ''}`;
+      subEl.dataset.screenSubId = p.id;
+      const isComp = isCompetitiveFormat(this.room?.format);
+      const teamPrefix = isComp ? `Time ${p.team} · ` : '';
+      subEl.textContent = screenInfo
+        ? `${teamPrefix}Ao vivo`
+        : `${teamPrefix}${p.connected ? (p.romHash ? 'Sem vídeo' : 'Sem ROM') : 'Offline'}`;
+
+      meta.appendChild(nameEl);
+      meta.appendChild(subEl);
+
+      const frameBox = document.createElement('div');
+      frameBox.className = 'remote-screen-frame';
+
+      const img = document.createElement('img');
+      img.className = `remote-screen-img ${screenInfo ? '' : 'hidden'}`;
+      img.alt = `Tela ao vivo de ${p.name}`;
+      img.dataset.screenPlayerId = p.id;
+      if (screenInfo && this.isSafeImageFrame(screenInfo.frame)) {
+        img.src = screenInfo.frame;
+      }
+
+      const empty = document.createElement('div');
+      empty.className = `remote-screen-empty ${screenInfo ? 'hidden' : ''}`;
+      empty.dataset.screenEmptyId = p.id;
+      empty.textContent = p.connected
+        ? (p.romHash ? 'Aguardando transmissão...' : 'Aguardando carregar ROM...')
+        : 'Jogador offline';
+
+      frameBox.appendChild(img);
+      frameBox.appendChild(empty);
+
+      card.appendChild(meta);
+      card.appendChild(frameBox);
+      listEl.appendChild(card);
+    }
   }
 
   updateConnBadge(ok) {
@@ -1087,10 +1517,20 @@ class SoulLinkApp {
 
     document.getElementById('copy-room-link-btn')?.classList.remove('hidden');
     document.getElementById('close-lobby-btn')?.classList.remove('hidden');
+
+    const isComp = isCompetitiveFormat(room.format);
+    const teamsTabBtn = document.querySelector('[data-right-tab="teams"]');
+    if (teamsTabBtn) {
+      teamsTabBtn.textContent = isComp ? 'Times' : 'Jogadores';
+    }
+    document.getElementById('right-sidebar')?.setAttribute('aria-label', isComp ? 'Times e Regras' : 'Jogadores e Regras');
+
     const teamBadgeEl = document.getElementById('header-team-badge');
     if (me && teamBadgeEl) {
-      teamBadgeEl.textContent = `Time ${me.team} (${me.name})`;
-      teamBadgeEl.title = `Time ${me.team} (${me.name})`;
+      const badgeLabel = isComp ? `Time ${me.team} (${me.name})` : me.name;
+      teamBadgeEl.textContent = badgeLabel;
+      teamBadgeEl.title = badgeLabel;
+      teamBadgeEl.classList.remove('hidden');
     }
 
     try {
@@ -1106,6 +1546,10 @@ class SoulLinkApp {
 
     this.renderRouteMonitor();
     this.renderRightPanel();
+    this.renderGroupScreensDock();
+    if (this.spotlightPlayerId) {
+      this.updateSpotlightContent(this.spotlightPlayerId);
+    }
   }
 
   handleEnforceNickname(cmd) {
@@ -1206,9 +1650,11 @@ class SoulLinkApp {
     const nextRouteObj = hasActiveFilter ? filtered[0] : getNextCaptureRoute();
 
     const waitingPokeballs = this.bridge.isReady() && !this.pokeballsUnlocked;
+    const isComp = isCompetitiveFormat(this.room.format);
+    const routePrefix = isComp ? `Time ${myTeam}: ` : '';
     document.getElementById('route-stats-summary').textContent = waitingPokeballs
-      ? `Time ${myTeam}: Aguardando 1ª Pokébola no jogo para iniciar encontros`
-      : `Time ${myTeam}: ${availableCount} disponiveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+      ? `${routePrefix}Aguardando 1ª Pokébola no jogo para iniciar encontros`
+      : `${routePrefix}${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
 
     const listToRender = this.expandAllRoutes ? filtered : (nextRouteObj ? [nextRouteObj] : []);
 
@@ -1325,18 +1771,31 @@ class SoulLinkApp {
     if (!this.room) return;
 
     if (this.activeRightTab === 'teams') {
+      const me = this.getMe();
+      const isComp = isCompetitiveFormat(this.room.format);
       const teamsHtml = this.room.formatMeta.teams
         .map((teamId) => {
           const members = this.room.players.filter((p) => p.team === teamId);
           const teamRoutes = Object.values(this.room.teamRoutes[teamId] || {});
           const activeLinks = teamRoutes.filter((r) => r.linkStatus === 'LINKED' || r.linkStatus === 'PARTIAL');
           const pendingReleases = teamRoutes.filter((r) => r.linkStatus === 'DEAD_PENDING_RELEASE');
+          const headerTitle = isComp
+            ? `Time ${teamId} (${members.length}/${this.room.formatMeta.perTeam})`
+            : `Grupo Cooperativo (${members.length}/${this.room.formatMeta.perTeam})`;
+          const teamActionHtml = isComp
+            ? (me?.team === teamId
+                ? '<span class="pill pill-accent">Seu Time</span>'
+                : `<button class="btn-xs" data-join-team="${teamId}">Entrar</button>`)
+            : '';
+          const emptyMsg = isComp
+            ? 'Nenhuma dupla/trio neste time ainda.'
+            : 'Nenhum jogador conectado ainda.';
 
           return `
             <div class="team-box">
               <div class="team-box-header">
-                <h4>Time ${teamId} (${members.length}/${this.room.formatMeta.perTeam})</h4>
-                <button class="btn-xs" data-join-team="${teamId}">Entrar</button>
+                <h4>${headerTitle}</h4>
+                ${teamActionHtml}
               </div>
               <div class="team-players">
                 ${
@@ -1362,7 +1821,7 @@ class SoulLinkApp {
                             </div>`;
                         })
                         .join('')
-                    : '<div class="muted">Nenhuma dupla/trio neste time ainda.</div>'
+                    : `<div class="muted">${emptyMsg}</div>`
                 }
               </div>
               ${
