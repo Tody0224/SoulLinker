@@ -55,8 +55,52 @@ const DEFAULT_RULES = {
   permadeathSyncRelease: true,
   syncNicknames: true,
   firstEncounterOnly: true,
-  dupesClause: true
+  dupesClause: true,
+  enforceLevelCap: true,
+  notifyAllItems: false
 };
+
+const DEFAULT_RANDOMIZER = {
+  enabled: false,
+  seed: '',
+  wild: true,
+  starters: true,
+  trainers: true,
+  items: false,
+  fixImpossibleEvos: true
+};
+
+function sanitizeRules(rawRules = {}) {
+  const out = { ...DEFAULT_RULES };
+  if (!rawRules || typeof rawRules !== 'object') return out;
+  for (const key of Object.keys(DEFAULT_RULES)) {
+    if (typeof rawRules[key] === 'boolean') {
+      out[key] = rawRules[key];
+    }
+  }
+  return out;
+}
+
+function sanitizeRandomizer(raw = {}) {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_RANDOMIZER };
+  const cleanSeed = String(raw.seed || '')
+    .replace(/[\r\n\t\0]/g, '')
+    .trim()
+    .slice(0, 24);
+  return {
+    enabled: Boolean(raw.enabled && cleanSeed),
+    seed: cleanSeed,
+    wild: raw.wild !== undefined ? Boolean(raw.wild) : true,
+    starters: raw.starters !== undefined ? Boolean(raw.starters) : true,
+    trainers: raw.trainers !== undefined ? Boolean(raw.trainers) : true,
+    items: raw.items !== undefined ? Boolean(raw.items) : false,
+    fixImpossibleEvos: raw.fixImpossibleEvos !== undefined ? Boolean(raw.fixImpossibleEvos) : true
+  };
+}
+
+function defaultInitialCap(gameVersion) {
+  return gameVersion === 'firered' ? 14 : 15;
+}
 
 const repo = createRepository();
 const rooms = new Map();
@@ -95,13 +139,22 @@ async function bootstrapRooms() {
     const loaded = await repo.loadAllRooms();
     for (const r of loaded) {
       const key = (r.roomKey || r.id).toLowerCase();
+      const gameVer = r.gameVersion === 'firered' ? 'firered' : 'emerald';
       rooms.set(key, {
         ...r,
         roomKey: key,
+        gameVersion: gameVer,
         formatMeta: FORMAT_META[r.format] || FORMAT_META['coop4'],
+        rules: sanitizeRules(r.rules),
+        randomizer: sanitizeRandomizer(r.randomizer),
+        milestoneKeys: new Set(),
         players: (r.players || []).map((p) => ({
           ...p,
           isHost: Boolean(r.hostUserId && p.id === r.hostUserId) || Boolean(p.isHost),
+          badgesCount: Number.isFinite(Number(p.badgesCount)) ? Number(p.badgesCount) : 0,
+          currentLevelCap: Number.isFinite(Number(p.currentLevelCap)) ? Number(p.currentLevelCap) : defaultInitialCap(gameVer),
+          capturesCount: Number.isFinite(Number(p.capturesCount)) ? Number(p.capturesCount) : 0,
+          deathsCount: Number.isFinite(Number(p.deathsCount)) ? Number(p.deathsCount) : 0,
           ws: null,
           connected: false
         }))
@@ -330,6 +383,8 @@ const server = http.createServer(async (req, res) => {
             team: member?.team || 'A',
             playerCount: room.players.length,
             onlineCount: room.players.filter((p) => p.connected).length,
+            randomizerEnabled: Boolean(room.randomizer?.enabled),
+            randomizerSeed: room.randomizer?.seed || '',
             updatedAt: room.updatedAt || Date.now()
           });
         }
@@ -430,7 +485,9 @@ function getOrCreateRoom(roomId, options = {}, hostUser = null) {
     hostUserId: hostUser?.id || '',
     hostName: hostUser?.username || 'Host',
     passwordHash,
-    rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
+    rules: sanitizeRules(options.rules),
+    randomizer: sanitizeRandomizer(options.randomizer),
+    milestoneKeys: new Set(),
     players: [],
     teamRoutes,
     auditLog: [],
@@ -470,6 +527,7 @@ function serializeRoom(room) {
     hostUserId: room.hostUserId,
     hostName: room.hostName,
     rules: room.rules,
+    randomizer: room.randomizer || { ...DEFAULT_RANDOMIZER },
     players: room.players.map((p) => ({
       id: p.id,
       name: p.name,
@@ -478,6 +536,10 @@ function serializeRoom(room) {
       connected: p.connected,
       sharingScreen: Boolean(p.sharingScreen),
       romHash: p.romHash,
+      badgesCount: Number.isFinite(Number(p.badgesCount)) ? Number(p.badgesCount) : 0,
+      currentLevelCap: Number.isFinite(Number(p.currentLevelCap)) ? Number(p.currentLevelCap) : defaultInitialCap(room.gameVersion),
+      capturesCount: Number.isFinite(Number(p.capturesCount)) ? Number(p.capturesCount) : 0,
+      deathsCount: Number.isFinite(Number(p.deathsCount)) ? Number(p.deathsCount) : 0,
       party: p.party
     })),
     teamRoutes: room.teamRoutes,
@@ -585,6 +647,7 @@ wss.on('connection', (ws, req) => {
           format: msg.format,
           gameVersion: msg.gameVersion,
           rules: msg.rules,
+          randomizer: msg.randomizer,
           password: msg.password
         },
         authUser
@@ -615,6 +678,10 @@ wss.on('connection', (ws, req) => {
           sharingScreen: false,
           lastFrame: null,
           romHash: null,
+          badgesCount: 0,
+          currentLevelCap: defaultInitialCap(room.gameVersion),
+          capturesCount: 0,
+          deathsCount: 0,
           party: [],
           ws
         };
@@ -682,15 +749,31 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type === 'UPDATE_RULES') {
       if (!player.isHost || room.hostUserId !== player.id || !msg.rules) return;
-      Object.assign(room.rules, msg.rules);
+      for (const key of Object.keys(DEFAULT_RULES)) {
+        if (typeof msg.rules[key] === 'boolean') {
+          room.rules[key] = msg.rules[key];
+        }
+      }
       addAudit(room, 'INFO', `${player.name} atualizou as regras da sala.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_RANDOMIZER') {
+      if (!player.isHost || room.hostUserId !== player.id || !msg.randomizer) return;
+      room.randomizer = sanitizeRandomizer(msg.randomizer);
+      const statusMsg = room.randomizer.enabled
+        ? `Randomizer ativado (Seed: ${room.randomizer.seed}).`
+        : 'Randomizer desativado pelo Host.';
+      addAudit(room, 'INFO', `${player.name}: ${statusMsg}`);
       broadcastRoom(room);
       return;
     }
 
     if (msg.type === 'ROM_LOADED') {
       player.romHash = msg.romHash || 'loaded';
-      addAudit(room, 'INFO', `${player.name} carregou a ROM (${String(player.romHash).slice(0, 8)}...).`);
+      const randTag = msg.randomizedSeed ? ` [Randomizer Seed: ${String(msg.randomizedSeed).slice(0, 24)}]` : '';
+      addAudit(room, 'INFO', `${player.name} carregou a ROM (${String(player.romHash).slice(0, 8)}...)${randTag}.`);
       broadcastRoom(room);
       return;
     }
@@ -700,6 +783,102 @@ wss.on('connection', (ws, req) => {
         player.party = msg.party.slice(0, 6);
         broadcastRoom(room);
       }
+      return;
+    }
+
+    if (msg.type === 'PLAYER_PROGRESS') {
+      const nextBadges = Number(msg.badgesCount);
+      const nextCap = Number(msg.currentLevelCap);
+      let changed = false;
+      if (Number.isFinite(nextBadges)) {
+        const clamped = Math.max(0, Math.min(8, Math.floor(nextBadges)));
+        if (player.badgesCount !== clamped) {
+          player.badgesCount = clamped;
+          changed = true;
+        }
+      }
+      if (Number.isFinite(nextCap)) {
+        const clampedCap = Math.max(1, Math.min(100, Math.floor(nextCap)));
+        if (player.currentLevelCap !== clampedCap) {
+          player.currentLevelCap = clampedCap;
+          changed = true;
+        }
+      }
+      if (changed) {
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'MILESTONE_EVENT') {
+      const kind = ['BADGE', 'EVOLUTION', 'SHINY', 'LEVEL_CAP'].includes(msg.kind) ? msg.kind : 'INFO';
+      const detail = String(msg.detail || '').replace(/[\r\n\t\0]/g, '').trim().slice(0, 180);
+      const dedupeKey = String(msg.key || '').trim().slice(0, 120);
+      if (!detail) return;
+      if (!room.milestoneKeys) room.milestoneKeys = new Set();
+      if (dedupeKey) {
+        const scopedKey = `${player.id}:${dedupeKey}`;
+        if (room.milestoneKeys.has(scopedKey)) return;
+        room.milestoneKeys.add(scopedKey);
+        if (room.milestoneKeys.size > 600) {
+          const first = room.milestoneKeys.values().next().value;
+          room.milestoneKeys.delete(first);
+        }
+      }
+      const severity = kind === 'LEVEL_CAP' ? 'VIOLATION' : (kind === 'BADGE' || kind === 'SHINY' ? 'LINK' : 'INFO');
+      addAudit(room, severity, `${player.name}: ${detail}`);
+      broadcastRoom(room, {
+        type: 'MILESTONE_ALERT',
+        kind,
+        player: player.name,
+        detail
+      });
+      return;
+    }
+
+    if (msg.type === 'ITEM_EVENT') {
+      const now = Date.now();
+      const itemName = String(msg.itemName || '').replace(/[\r\n\t\0]/g, '').trim().slice(0, 48);
+      if (!itemName) return;
+      const qty = Math.max(1, Math.min(999, Math.floor(Number(msg.quantity) || 1)));
+      const important = Boolean(msg.important);
+      if (!important && !room.rules.notifyAllItems) return;
+
+      const itemKey = `${itemName}:${qty}`;
+      if (player._lastItemKey === itemKey && now - (player._lastItemAt || 0) < 1500) return;
+      player._lastItemKey = itemKey;
+      player._lastItemAt = now;
+
+      const qtyText = qty > 1 ? `${qty}x ` : '';
+      const label = important ? `[Item Raro] ` : '';
+      const message = `${label}${player.name} obteve ${qtyText}${itemName}.`;
+      addAudit(room, 'INFO', message);
+      broadcastRoom(room, {
+        type: 'ITEM_ALERT',
+        player: player.name,
+        itemName,
+        quantity: qty,
+        important
+      });
+      return;
+    }
+
+    if (msg.type === 'ROOM_CHAT') {
+      const now = Date.now();
+      if (now - (player._lastChatAt || 0) < 350) return;
+      const text = String(msg.text || '')
+        .replace(/[\r\n\t\0]/g, ' ')
+        .trim()
+        .slice(0, 120);
+      if (!text) return;
+      player._lastChatAt = now;
+
+      addAudit(room, 'CHAT', `${player.name}: ${text}`);
+      broadcastRoom(room, {
+        type: 'CHAT_MESSAGE',
+        player: player.name,
+        text
+      });
       return;
     }
 
@@ -816,6 +995,7 @@ wss.on('connection', (ws, req) => {
 
         record.linkStatus = capturedCount >= targetCount ? 'LINKED' : 'PARTIAL';
 
+        player.capturesCount = (player.capturesCount || 0) + 1;
         const teamTag = isCompetitiveRoom(room) ? ` (Time ${player.team})` : '';
         addAudit(
           room,
@@ -864,6 +1044,7 @@ wss.on('connection', (ws, req) => {
       const routeId = Number(msg.routeId);
       const record = room.teamRoutes[player.team]?.[routeId];
       const victimName = msg.nickname || msg.speciesName || 'Pokémon';
+      player.deathsCount = (player.deathsCount || 0) + 1;
 
       if (record) {
         if (record.members[player.id]?.pokemon) {

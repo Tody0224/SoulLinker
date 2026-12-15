@@ -76,6 +76,7 @@ function createRepository(options = {}) {
           host_name TEXT NOT NULL DEFAULT 'Host',
           password_hash TEXT,
           rules JSONB NOT NULL DEFAULT '{}'::jsonb,
+          randomizer JSONB NOT NULL DEFAULT '{}'::jsonb,
           players JSONB NOT NULL DEFAULT '[]'::jsonb,
           team_routes JSONB NOT NULL DEFAULT '{}'::jsonb,
           audit_log JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -85,6 +86,7 @@ function createRepository(options = {}) {
       await pool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS room_key TEXT;`);
       await pool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS host_user_id TEXT NOT NULL DEFAULT '';`);
       await pool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS host_name TEXT NOT NULL DEFAULT 'Host';`);
+      await pool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS randomizer JSONB NOT NULL DEFAULT '{}'::jsonb;`);
       await pool.query(`ALTER TABLE rooms ADD COLUMN IF NOT EXISTS players JSONB NOT NULL DEFAULT '[]'::jsonb;`);
       await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS rooms_room_key_idx ON rooms (room_key);`);
 
@@ -212,6 +214,10 @@ function createRepository(options = {}) {
       isHost: Boolean(p.isHost),
       connected: false,
       romHash: p.romHash || null,
+      badgesCount: Number.isFinite(Number(p.badgesCount)) ? Number(p.badgesCount) : 0,
+      currentLevelCap: Number.isFinite(Number(p.currentLevelCap)) ? Number(p.currentLevelCap) : null,
+      capturesCount: Number.isFinite(Number(p.capturesCount)) ? Number(p.capturesCount) : 0,
+      deathsCount: Number.isFinite(Number(p.deathsCount)) ? Number(p.deathsCount) : 0,
       party: Array.isArray(p.party) ? p.party : []
     }));
   }
@@ -220,7 +226,7 @@ function createRepository(options = {}) {
     await init();
     if (mode === 'postgres') {
       const res = await pool.query(
-        `SELECT id, room_key, format, game_version, host_user_id, host_name, password_hash, rules, players, team_routes, audit_log, updated_at
+        `SELECT id, room_key, format, game_version, host_user_id, host_name, password_hash, rules, randomizer, players, team_routes, audit_log, updated_at
          FROM rooms
          ORDER BY updated_at DESC`
       );
@@ -233,6 +239,7 @@ function createRepository(options = {}) {
         hostName: row.host_name || 'Host',
         passwordHash: row.password_hash || null,
         rules: row.rules || {},
+        randomizer: row.randomizer || {},
         players: sanitizePlayersForStorage(row.players),
         teamRoutes: row.team_routes || {},
         auditLog: Array.isArray(row.audit_log) ? row.audit_log : [],
@@ -250,6 +257,7 @@ function createRepository(options = {}) {
       hostName: r.hostName || 'Host',
       passwordHash: r.passwordHash || null,
       rules: r.rules || {},
+      randomizer: r.randomizer || {},
       players: sanitizePlayersForStorage(r.players),
       teamRoutes: r.teamRoutes || {},
       auditLog: Array.isArray(r.auditLog) ? r.auditLog : [],
@@ -265,8 +273,8 @@ function createRepository(options = {}) {
 
     if (mode === 'postgres') {
       await pool.query(
-        `INSERT INTO rooms (id, room_key, format, game_version, host_user_id, host_name, password_hash, rules, players, team_routes, audit_log, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, NOW())
+        `INSERT INTO rooms (id, room_key, format, game_version, host_user_id, host_name, password_hash, rules, randomizer, players, team_routes, audit_log, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb, NOW())
          ON CONFLICT (room_key) DO UPDATE SET
            format = EXCLUDED.format,
            game_version = EXCLUDED.game_version,
@@ -274,6 +282,7 @@ function createRepository(options = {}) {
            host_name = EXCLUDED.host_name,
            password_hash = EXCLUDED.password_hash,
            rules = EXCLUDED.rules,
+           randomizer = EXCLUDED.randomizer,
            players = EXCLUDED.players,
            team_routes = EXCLUDED.team_routes,
            audit_log = EXCLUDED.audit_log,
@@ -287,6 +296,7 @@ function createRepository(options = {}) {
           room.hostName || 'Host',
           room.passwordHash || null,
           JSON.stringify(room.rules || {}),
+          JSON.stringify(room.randomizer || {}),
           JSON.stringify(storedPlayers),
           JSON.stringify(room.teamRoutes || {}),
           JSON.stringify(room.auditLog || [])
@@ -304,6 +314,7 @@ function createRepository(options = {}) {
       hostName: room.hostName || 'Host',
       passwordHash: room.passwordHash || null,
       rules: room.rules || {},
+      randomizer: room.randomizer || {},
       players: storedPlayers,
       teamRoutes: room.teamRoutes || {},
       auditLog: room.auditLog || [],

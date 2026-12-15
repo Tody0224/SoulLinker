@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getLevelCapInfo,
+  getSpeciesGrowthRate,
+  expForLevel,
+  levelFromExp,
+  diffBagInventories
+} from '../public/js/data/gen3-progression.js';
+import { clampPokemonStructXp } from '../public/js/emulator/gen3-memory.js';
+import { isValidGen3PokemonAt } from '../public/js/emulator/mgba-bridge.js';
+import { applyRomRandomizer } from '../public/js/emulator/rom-randomizer.js';
+
+const SUBSTRUCTURE_ORDERS = [
+  'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
+  'AGEM', 'AGME', 'AEGM', 'AEMG', 'AMGE', 'AMEG',
+  'EGAM', 'EGMA', 'EAGM', 'EAMG', 'EMGA', 'EMAG',
+  'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
+];
+
+function buildValidGen3PokemonSlot({ pid = 0x12345678, otId = 0x00011223, species = 277, level = 15, exp = 1800, hp = 40, maxHp = 40 }) {
+  const bytes = new Uint8Array(100);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0x00, pid >>> 0, true);
+  view.setUint32(0x04, otId >>> 0, true);
+
+  const decrypted = new Uint8Array(48);
+  const decView = new DataView(decrypted.buffer);
+  const order = SUBSTRUCTURE_ORDERS[pid % 24];
+  const growthIndex = order.indexOf('G') * 12;
+  const miscIndex = order.indexOf('M') * 12;
+
+  decView.setUint16(growthIndex + 0x00, species, true);
+  decView.setUint32(growthIndex + 0x04, exp >>> 0, true);
+  decrypted[miscIndex + 0x01] = 16; // Route 101
+
+  let checksum = 0;
+  for (let i = 0; i < 48; i += 2) {
+    checksum = (checksum + decView.getUint16(i, true)) & 0xffff;
+  }
+  view.setUint16(0x1c, checksum, true);
+
+  const key = (pid ^ otId) >>> 0;
+  for (let i = 0; i < 48; i += 4) {
+    view.setUint32(0x20 + i, (decView.getUint32(i, true) ^ key) >>> 0, true);
+  }
+
+  bytes[0x54] = level;
+  view.setUint16(0x56, hp, true);
+  view.setUint16(0x58, maxHp, true);
+  return bytes;
+}
+
+function buildSyntheticEmeraldRom() {
+  const bytes = new Uint8Array(0x40000);
+  const setAscii = (off, str) => {
+    for (let i = 0; i < str.length; i++) bytes[off + i] = str.charCodeAt(i);
+  };
+  const writeU16 = (off, v) => {
+    bytes[off] = v & 0xff;
+    bytes[off + 1] = (v >>> 8) & 0xff;
+  };
+  const writeU32 = (off, v) => {
+    bytes[off] = v & 0xff;
+    bytes[off + 1] = (v >>> 8) & 0xff;
+    bytes[off + 2] = (v >>> 16) & 0xff;
+    bytes[off + 3] = (v >>> 24) & 0xff;
+  };
+
+  setAscii(0xa0, 'POKEMON EMER');
+  setAscii(0xac, 'BPEE');
+
+  // 1. Evolution Table at 0x2000
+  const evoBase = 0x2000;
+  // Species 1 (Bulbasaur): Lv16 -> 2
+  writeU16(evoBase + 1 * 40, 4);
+  writeU16(evoBase + 1 * 40 + 2, 16);
+  writeU16(evoBase + 1 * 40 + 4, 2);
+  // Species 2 (Ivysaur): Lv32 -> 3
+  writeU16(evoBase + 2 * 40, 4);
+  writeU16(evoBase + 2 * 40 + 2, 32);
+  writeU16(evoBase + 2 * 40 + 4, 3);
+  // Species 4 (Charmander): Lv16 -> 5
+  writeU16(evoBase + 4 * 40, 4);
+  writeU16(evoBase + 4 * 40 + 2, 16);
+  writeU16(evoBase + 4 * 40 + 4, 5);
+  // Species 64 (Kadabra): EVO_TRADE (5) -> 65 (Alakazam)
+  writeU16(evoBase + 64 * 40, 5);
+  writeU16(evoBase + 64 * 40 + 2, 0);
+  writeU16(evoBase + 64 * 40 + 4, 65);
+  // Species 95 (Onix): EVO_TRADE_ITEM (6) -> 208 (Steelix)
+  writeU16(evoBase + 95 * 40, 6);
+  writeU16(evoBase + 95 * 40 + 2, 199);
+  writeU16(evoBase + 95 * 40 + 4, 208);
+
+  // 2. Starters at 0x7000
+  writeU16(0x7000, 277);
+  writeU16(0x7002, 280);
+  writeU16(0x7004, 283);
+
+  // 3. Wild Encounters Headers at 0x8000 (12 headers + terminator)
+  let wildInfoCursor = 0x9000;
+  let wildMonCursor = 0xa000;
+  for (let h = 0; h < 12; h++) {
+    const hdrOff = 0x8000 + h * 20;
+    bytes[hdrOff] = 0;
+    bytes[hdrOff + 1] = h;
+    writeU32(hdrOff + 4, 0x08000000 + wildInfoCursor);
+    bytes[wildInfoCursor] = 20;
+    writeU32(wildInfoCursor + 4, 0x08000000 + wildMonCursor);
+    for (let s = 0; s < 12; s++) {
+      bytes[wildMonCursor + s * 4] = 2;
+      bytes[wildMonCursor + s * 4 + 1] = 4;
+      writeU16(wildMonCursor + s * 4 + 2, 286); // Poochyena
+    }
+    wildInfoCursor += 8;
+    wildMonCursor += 48;
+  }
+  bytes[0x8000 + 12 * 20] = 0xff;
+  bytes[0x8000 + 12 * 20 + 1] = 0xff;
+
+  // 4. Trainers at 0x10000 (20 entries of 40 bytes)
+  let trainerMonCursor = 0x12000;
+  for (let t = 1; t <= 18; t++) {
+    const tOff = 0x10000 + t * 40;
+    bytes[tOff] = 0; // no custom moves
+    bytes[tOff + 32] = 2; // party size
+    writeU32(tOff + 36, 0x08000000 + trainerMonCursor);
+    for (let m = 0; m < 2; m++) {
+      writeU16(trainerMonCursor, 50); // IV
+      writeU16(trainerMonCursor + 2, 10 + m); // level
+      writeU16(trainerMonCursor + 4, 261);
+      trainerMonCursor += 8;
+    }
+  }
+
+  // 5. Overworld Field Item Scripts at 0x15000 (1 regular item + 1 Key Item)
+  const itemScriptOff = 0x15000;
+  // Potion (item 13, qty 1) -> SHOULD randomize
+  bytes.set([0x1a, 0x00, 0x80, 13, 0, 0x1a, 0x01, 0x80, 1, 0, 0x09, 0x01], itemScriptOff);
+  // Old Rod (item 262, qty 1) -> Key Item, MUST NOT randomize!
+  bytes.set([0x1a, 0x00, 0x80, 262 & 0xff, 262 >> 8, 0x1a, 0x01, 0x80, 1, 0, 0x09, 0x00], itemScriptOff + 16);
+
+  return bytes;
+}
+
+test('getLevelCapInfo returns accurate caps for Emerald and FireRed gyms', () => {
+  assert.equal(getLevelCapInfo('emerald', 0).cap, 15);
+  assert.equal(getLevelCapInfo('emerald', 3).cap, 29);
+  assert.equal(getLevelCapInfo('emerald', 8).cap, 58);
+
+  assert.equal(getLevelCapInfo('firered', 0).cap, 14);
+  assert.equal(getLevelCapInfo('firered', 4).cap, 43);
+  assert.equal(getLevelCapInfo('firered', 8).cap, 63);
+});
+
+test('expForLevel and levelFromExp follow Gen 3 growth curves consistently', () => {
+  // Treecko (#252) -> Medium Slow
+  const treeckoRate = getSpeciesGrowthRate(252);
+  const lv15Exp = expForLevel(treeckoRate, 15);
+  const lv16Exp = expForLevel(treeckoRate, 16);
+  assert.equal(levelFromExp(treeckoRate, lv15Exp), 15);
+  assert.equal(levelFromExp(treeckoRate, lv16Exp - 1), 15);
+  assert.equal(levelFromExp(treeckoRate, lv16Exp), 16);
+});
+
+test('clampPokemonStructXp locks XP in RAM at Level Cap and preserves valid Gen 3 checksum', () => {
+  const rate = getSpeciesGrowthRate(252); // Treecko = National 252
+  const capExp15 = expForLevel(rate, 15);
+  const overExp16 = expForLevel(rate, 16) + 250;
+
+  const overSlot = buildValidGen3PokemonSlot({
+    species: 277, // Treecko internal ID
+    level: 16,
+    exp: overExp16
+  });
+  assert.equal(isValidGen3PokemonAt(overSlot, 0), true);
+
+  const lockRes = clampPokemonStructXp(overSlot, 15);
+  assert.equal(lockRes.clamped, true);
+  assert.equal(lockRes.newLevel, 15);
+  assert.equal(lockRes.newExp, capExp15);
+  assert.equal(isValidGen3PokemonAt(lockRes.bytes, 0), true);
+
+  // Already below cap: untouched
+  const legalSlot = buildValidGen3PokemonSlot({
+    species: 277,
+    level: 14,
+    exp: expForLevel(rate, 14)
+  });
+  const legalRes = clampPokemonStructXp(legalSlot, 15);
+  assert.equal(legalRes.clamped, false);
+});
+
+test('diffBagInventories filters rare items by default and includes common items when notifyAllItems is true', () => {
+  const prev = new Map([[4, 5], [13, 2]]);
+  const next = new Map([[4, 10], [13, 3], [68, 1], [314, 1]]); // +5 Poke Ball, +1 Potion, +1 Rare Candy, +1 TM26
+
+  const rareOnly = diffBagInventories(prev, next, false);
+  assert.deepEqual(
+    rareOnly.map((e) => e.itemName),
+    ['Rare Candy', 'TM26 Earthquake']
+  );
+
+  const allItems = diffBagInventories(prev, next, true);
+  assert.equal(allItems.length, 4);
+});
+
+test('applyRomRandomizer produces deterministic patches for identical seeds and protects Key Items', () => {
+  const romA = buildSyntheticEmeraldRom();
+  const romB = buildSyntheticEmeraldRom();
+  const cfg = {
+    enabled: true,
+    seed: 'HOENN-2026',
+    wild: true,
+    starters: true,
+    trainers: true,
+    items: true,
+    fixImpossibleEvos: true
+  };
+
+  const resA = applyRomRandomizer(romA, cfg);
+  const resB = applyRomRandomizer(romB, cfg);
+
+  assert.equal(resA.applied, true);
+  assert.equal(resB.applied, true);
+  assert.deepEqual(resA.bytes, resB.bytes);
+
+  // Starters changed deterministically from [277, 280, 283]
+  const startersAfter = [
+    resA.bytes[0x7000] | (resA.bytes[0x7001] << 8),
+    resA.bytes[0x7002] | (resA.bytes[0x7003] << 8),
+    resA.bytes[0x7004] | (resA.bytes[0x7005] << 8)
+  ];
+  assert.notDeepEqual(startersAfter, [277, 280, 283]);
+
+  // Trade evos converted to Level 36 / 37
+  assert.equal(resA.bytes[0x2000 + 64 * 40], 4);
+  assert.equal(resA.bytes[0x2000 + 64 * 40 + 2], 36);
+  assert.equal(resA.bytes[0x2000 + 95 * 40], 4);
+  assert.equal(resA.bytes[0x2000 + 95 * 40 + 2], 37);
+
+  // Key Item (Old Rod = 262) at 0x15010 + 3 MUST stay untouched
+  const oldRodAfter = resA.bytes[0x15010 + 3] | (resA.bytes[0x15010 + 4] << 8);
+  assert.equal(oldRodAfter, 262);
+
+  // Different seed produces different ROM
+  const resC = applyRomRandomizer(buildSyntheticEmeraldRom(), { ...cfg, seed: 'KANTO-999' });
+  assert.notDeepEqual(resA.bytes, resC.bytes);
+
+  // Unrecognized ROM fails safely
+  const unknown = new Uint8Array(0x2000);
+  const resUnknown = applyRomRandomizer(unknown, cfg);
+  assert.equal(resUnknown.applied, false);
+  assert.ok(resUnknown.warnings.length > 0);
+});

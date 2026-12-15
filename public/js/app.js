@@ -1,6 +1,8 @@
 import { getRoutesForGame, SPECIES_NAMES } from './data/routes-gen3.js';
+import { getLevelCapInfo } from './data/gen3-progression.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
+import { applyRomRandomizer, DEFAULT_RANDOMIZER_CONFIG } from './emulator/rom-randomizer.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
 const RULE_LABELS = [
@@ -9,7 +11,9 @@ const RULE_LABELS = [
   { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
   { key: 'syncNicknames', title: 'Apelidos Obrigatórios e Sincronizados', desc: 'Sincroniza e injeta o apelido nos parceiros do mesmo time.' },
   { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.' },
-  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' }
+  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' },
+  { key: 'enforceLevelCap', title: 'Bloquear XP no Level Cap (RAM)', desc: 'Trava o XP na RAM no teto do próximo ginásio (desmarcado: apenas alerta).' },
+  { key: 'notifyAllItems', title: 'Notificar Todos os Itens', desc: 'Desmarcado: alerta itens raros, TMs, pedras e itens-chave; marcado: todos os itens.' }
 ];
 
 function getPokeSpriteUrl(speciesId) {
@@ -54,6 +58,10 @@ class SoulLinkApp {
     this.sentEncounterKeys = new Set();
     this.pokeballsUnlocked = false;
     this.hasFishingRod = false;
+    this.lastSyncedBadgesCount = null;
+    this.lastSyncedCap = null;
+    this.currentBadgesCount = 0;
+    this.currentLevelCapInfo = getLevelCapInfo('emerald', 0);
 
     this.shareScreenEnabled = true;
     this.showGroupScreens = true;
@@ -134,8 +142,11 @@ class SoulLinkApp {
     this.switchAuthTab('login');
     this.updateAuthUi();
     this.updateTeamSelectVisibility();
+    this.updateRandomizerOptionsUi();
     this.updateCharCounters();
     this.updateAudioUi();
+    this.updateLevelCapBanner();
+    this.updateChatBarVisibility();
     this.updateKeysHintDisplay();
     this.updateFastForwardUi(1);
     this.updateScreenShareUi();
@@ -415,8 +426,24 @@ class SoulLinkApp {
         document.getElementById('input-room-id').value = String(this.room.id || '').slice(0, 32);
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
+        for (const r of RULE_LABELS) {
+          const el = document.getElementById(`rule-cfg-${r.key}`);
+          if (el && this.room.rules && typeof this.room.rules[r.key] === 'boolean') {
+            el.checked = this.room.rules[r.key];
+          }
+        }
+        const rand = { ...DEFAULT_RANDOMIZER_CONFIG, ...(this.room.randomizer || {}) };
+        const randEnabledEl = document.getElementById('rand-cfg-enabled');
+        const randSeedEl = document.getElementById('rand-cfg-seed');
+        if (randEnabledEl) randEnabledEl.checked = Boolean(rand.enabled);
+        if (randSeedEl) randSeedEl.value = String(rand.seed || '').slice(0, 24);
+        for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
+          const chk = document.getElementById(`rand-cfg-${k}`);
+          if (chk) chk.checked = Boolean(rand[k]);
+        }
       }
       this.updateTeamSelectVisibility();
+      this.updateRandomizerOptionsUi();
       this.updateAuthUi();
       this.updateCharCounters();
       if (this.currentUser) {
@@ -733,6 +760,35 @@ class SoulLinkApp {
       });
     });
 
+    document.getElementById('generate-seed-btn')?.addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let seed = 'SEED-';
+      for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
+      const seedEl = document.getElementById('rand-cfg-seed');
+      if (seedEl) {
+        seedEl.value = seed;
+        this.updateCharCounters();
+      }
+      const enabledEl = document.getElementById('rand-cfg-enabled');
+      if (enabledEl && !enabledEl.checked) {
+        enabledEl.checked = true;
+        this.updateRandomizerOptionsUi();
+      }
+      this.showToast(`Seed gerada: ${seed}`, 'info');
+    });
+
+    document.getElementById('rand-cfg-enabled')?.addEventListener('change', (e) => {
+      const seedEl = document.getElementById('rand-cfg-seed');
+      if (e.target.checked && seedEl && !seedEl.value.trim()) {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let seed = 'SEED-';
+        for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
+        seedEl.value = seed;
+        this.updateCharCounters();
+      }
+      this.updateRandomizerOptionsUi();
+    });
+
     document.getElementById('copy-code-btn').addEventListener('click', async () => {
       const codeInput = document.getElementById('input-room-id');
       await this.copyTextToClipboard(codeInput.value, 'Código da sala copiado para a área de transferência!', codeInput);
@@ -756,6 +812,14 @@ class SoulLinkApp {
       this.updateTeamSelectVisibility();
     });
 
+    document.getElementById('input-game-version')?.addEventListener('change', () => {
+      if (!this.room) {
+        const ver = document.getElementById('input-game-version')?.value || 'emerald';
+        this.currentLevelCapInfo = getLevelCapInfo(ver, 0);
+        this.updateLevelCapBanner();
+      }
+    });
+
     document.getElementById('join-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
       if (!this.currentUser) {
@@ -767,8 +831,25 @@ class SoulLinkApp {
       const rules = {};
       for (const r of RULE_LABELS) {
         const el = document.getElementById(`rule-cfg-${r.key}`);
-        rules[r.key] = el ? el.checked : true;
+        rules[r.key] = el ? el.checked : false;
       }
+
+      const randEnabled = Boolean(document.getElementById('rand-cfg-enabled')?.checked);
+      const randSeed = (document.getElementById('rand-cfg-seed')?.value || '').trim().slice(0, 24);
+      if (randEnabled && !randSeed) {
+        this.showToast('Informe ou gere uma Seed para ativar o Randomizer da sala.', 'warning');
+        return;
+      }
+
+      const randomizer = {
+        enabled: randEnabled,
+        seed: randSeed,
+        wild: Boolean(document.getElementById('rand-cfg-wild')?.checked),
+        starters: Boolean(document.getElementById('rand-cfg-starters')?.checked),
+        trainers: Boolean(document.getElementById('rand-cfg-trainers')?.checked),
+        items: Boolean(document.getElementById('rand-cfg-items')?.checked),
+        fixImpossibleEvos: Boolean(document.getElementById('rand-cfg-fixImpossibleEvos')?.checked)
+      };
 
       const playerName = (document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador').trim().slice(0, 20);
       const roomId = (document.getElementById('input-room-id').value || 'emerald-link').trim().slice(0, 32);
@@ -803,7 +884,8 @@ class SoulLinkApp {
         format,
         gameVersion,
         team,
-        rules
+        rules,
+        randomizer
       });
 
       document.getElementById('lobby-modal').classList.add('hidden');
@@ -818,7 +900,26 @@ class SoulLinkApp {
       this.sentEncounterKeys.clear();
       this.pokeballsUnlocked = false;
       this.hasFishingRod = false;
-      const info = await this.bridge.loadRomFile(file);
+
+      const randConfig = this.room?.randomizer;
+      const info = await this.bridge.loadRomFile(file, {
+        transformBytes: (rawBytes) => {
+          if (randConfig && randConfig.enabled && randConfig.seed) {
+            return applyRomRandomizer(rawBytes, randConfig);
+          }
+          return { bytes: rawBytes, applied: false, summary: [], warnings: [] };
+        }
+      });
+
+      if (info.randomizerInfo?.applied) {
+        this.showToast(
+          `Randomizer aplicado (Seed: ${info.randomizerInfo.seed}) — ${info.randomizerInfo.summary.join(', ')}.`,
+          'info'
+        );
+      } else if (info.randomizerInfo?.warnings?.length) {
+        this.showToast(info.randomizerInfo.warnings[0], 'warning');
+      }
+
       this.onRomReady(info);
     });
 
@@ -921,8 +1022,21 @@ class SoulLinkApp {
         document.querySelectorAll('[data-right-tab]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         this.activeRightTab = btn.dataset.rightTab;
+        this.updateChatBarVisibility();
         this.renderRightPanel();
       });
+    });
+
+    document.getElementById('room-chat-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!this.room) return;
+      const input = document.getElementById('chat-input');
+      if (!input) return;
+      const text = input.value.trim().slice(0, 120);
+      if (!text) return;
+      this.socket.send({ type: 'ROOM_CHAT', text });
+      input.value = '';
+      this.updateCharCounters();
     });
   }
 
@@ -978,7 +1092,7 @@ class SoulLinkApp {
     }
 
     if (btn) {
-      btn.textContent = speed > 1 ? `Fast Forward: ${speed}x` : 'Ativar Fast Forward';
+      btn.textContent = speed > 1 ? `Fast Forward ${speed}x` : 'Fast Forward';
       btn.classList.toggle('active', speed > 1);
     }
 
@@ -1040,6 +1154,65 @@ class SoulLinkApp {
     } else if (fmt !== '2v2v2' && teamSelect.value === 'C') {
       teamSelect.value = 'A';
     }
+  }
+
+  updateRandomizerOptionsUi() {
+    const enabled = Boolean(document.getElementById('rand-cfg-enabled')?.checked);
+    const box = document.getElementById('rand-options-box');
+    if (!box) return;
+    box.classList.toggle('disabled', !enabled);
+    box.querySelectorAll('input, button').forEach((el) => {
+      if (el.id !== 'generate-seed-btn') {
+        el.disabled = !enabled;
+      }
+    });
+  }
+
+  updateChatBarVisibility() {
+    const chatBar = document.getElementById('room-chat-bar');
+    if (!chatBar) return;
+    const show = Boolean(this.room && this.activeRightTab === 'audit');
+    chatBar.classList.toggle('hidden', !show);
+  }
+
+  updateRomRandomizerBanner() {
+    const banner = document.getElementById('rom-randomizer-banner');
+    if (!banner) return;
+    const rand = this.room?.randomizer;
+    if (!rand || !rand.enabled || !rand.seed) {
+      banner.classList.add('hidden');
+      banner.textContent = '';
+      return;
+    }
+    const parts = [];
+    if (rand.wild) parts.push('Selvagens');
+    if (rand.starters) parts.push('Iniciais');
+    if (rand.trainers) parts.push('Treinadores');
+    if (rand.items) parts.push('Itens');
+    if (rand.fixImpossibleEvos) parts.push('Evoluções');
+    banner.textContent = `Randomizer da Sala Ativo (Seed: ${rand.seed}) — Camadas: ${parts.join(', ') || 'Padrão'}. Sua ROM limpa será patchada localmente.`;
+    banner.classList.remove('hidden');
+  }
+
+  updateLevelCapBanner(party = []) {
+    const banner = document.getElementById('level-cap-banner');
+    const valEl = document.getElementById('level-cap-value');
+    const modeEl = document.getElementById('level-cap-mode-badge');
+    const gymEl = document.getElementById('level-cap-gym-label');
+    if (!banner || !valEl || !modeEl || !gymEl) return;
+
+    const gameVer = this.room?.gameVersion || document.getElementById('input-game-version')?.value || 'emerald';
+    const badges = Number.isFinite(Number(this.currentBadgesCount)) ? Number(this.currentBadgesCount) : 0;
+    const capInfo = this.currentLevelCapInfo || getLevelCapInfo(gameVer, badges);
+    const enforceRam = this.room?.rules ? Boolean(this.room.rules.enforceLevelCap) : true;
+
+    valEl.textContent = `Lv. ${capInfo.cap}`;
+    modeEl.textContent = enforceRam ? 'Trava RAM' : 'Apenas Aviso';
+    modeEl.className = `pill ${enforceRam ? 'pill-accent' : ''}`;
+    gymEl.textContent = `${capInfo.gym} · ${badges}/8 insígnias`;
+
+    const anyAtOrOverCap = Array.isArray(party) && party.some((m) => m.level >= capInfo.cap);
+    banner.classList.toggle('warning', anyAtOrOverCap);
   }
 
   updateSingleCharCounter(inputEl, counterEl) {
@@ -1132,7 +1305,8 @@ class SoulLinkApp {
     this.bridge.canvas?.focus();
     this.socket.send({
       type: 'ROM_LOADED',
-      romHash: info.romHash
+      romHash: info.romHash,
+      randomizedSeed: info.randomizerInfo?.applied ? info.randomizerInfo.seed : ''
     });
     this.broadcastLocalScreenFrame(true);
   }
@@ -1140,7 +1314,7 @@ class SoulLinkApp {
   updateScreenShareUi() {
     const shareBtn = document.getElementById('share-screen-btn');
     if (shareBtn) {
-      shareBtn.textContent = this.shareScreenEnabled ? 'Transmitir Tela: ON' : 'Transmitir Tela: OFF';
+      shareBtn.textContent = this.shareScreenEnabled ? 'Transmitir: ON' : 'Transmitir: OFF';
       shareBtn.classList.toggle('active', this.shareScreenEnabled);
     }
   }
@@ -1316,7 +1490,7 @@ class SoulLinkApp {
     const connectedOthers = others.filter((p) => p.connected);
 
     if (toggleBtn) {
-      toggleBtn.textContent = `Telas do Grupo (${connectedOthers.length})`;
+      toggleBtn.textContent = `Grupo (${connectedOthers.length})`;
       toggleBtn.classList.toggle('active', this.showGroupScreens && others.length > 0);
     }
 
@@ -1472,6 +1646,60 @@ class SoulLinkApp {
       onViolation: (detail) => {
         this.socket.send({ type: 'RULE_VIOLATION', detail });
       },
+      onBadgeEarned: (badgesCount, capInfo) => {
+        this.socket.send({
+          type: 'MILESTONE_EVENT',
+          kind: 'BADGE',
+          key: `badge:${badgesCount}`,
+          detail: `Conquistou a ${badgesCount}a insígnia — Novo Level Cap: Lv. ${capInfo.cap} (${capInfo.gym}).`
+        });
+        this.showToast(`Insígnia ${badgesCount}/8 conquistada! Novo Level Cap: Lv. ${capInfo.cap}.`, 'info');
+      },
+      onLevelCapLocked: (mon, capInfo) => {
+        const label = mon.nickname || mon.speciesName;
+        this.socket.send({
+          type: 'MILESTONE_EVENT',
+          kind: 'LEVEL_CAP',
+          key: `caplock:${mon.pid}:${capInfo.cap}`,
+          detail: `XP de ${label} travado na RAM no Level Cap (Lv. ${capInfo.cap}).`
+        });
+        this.showToast(`Level Cap (Lv. ${capInfo.cap}): XP de ${label} travado na RAM.`, 'warning');
+      },
+      onLevelCapExceeded: (mon, capInfo) => {
+        const label = mon.nickname || mon.speciesName;
+        this.socket.send({
+          type: 'MILESTONE_EVENT',
+          kind: 'LEVEL_CAP',
+          key: `capwarn:${mon.pid}:${mon.level}:${capInfo.cap}`,
+          detail: `${label} ultrapassou o Level Cap (${mon.level} > ${capInfo.cap}).`
+        });
+      },
+      onItemGained: (evt) => {
+        this.socket.send({
+          type: 'ITEM_EVENT',
+          itemName: evt.itemName,
+          category: evt.category,
+          quantity: evt.quantity,
+          important: evt.important
+        });
+      },
+      onPokemonEvolved: ({ fromSpeciesName, mon }) => {
+        const label = mon.nickname || fromSpeciesName;
+        this.socket.send({
+          type: 'MILESTONE_EVENT',
+          kind: 'EVOLUTION',
+          key: `evo:${mon.pid}:${mon.speciesId}`,
+          detail: `${label} evoluiu para ${mon.speciesName}!`
+        });
+      },
+      onShinyFound: (mon) => {
+        this.socket.send({
+          type: 'MILESTONE_EVENT',
+          kind: 'SHINY',
+          key: `shiny:${mon.pid}`,
+          detail: `Encontrou um ${mon.speciesName} SHINY!`
+        });
+      },
       onNewCapture: (mon) => {
         const targetRouteId = normalizeStarterRoute(mon);
         sendEncounterOnce(targetRouteId, mon);
@@ -1507,6 +1735,23 @@ class SoulLinkApp {
     });
 
     if (state) {
+      this.currentBadgesCount = state.badgesCount ?? 0;
+      this.currentLevelCapInfo = state.levelCapInfo || getLevelCapInfo(this.room.gameVersion, this.currentBadgesCount);
+      this.updateLevelCapBanner(state.party || []);
+
+      if (
+        this.lastSyncedBadgesCount !== this.currentBadgesCount ||
+        this.lastSyncedCap !== this.currentLevelCapInfo.cap
+      ) {
+        this.lastSyncedBadgesCount = this.currentBadgesCount;
+        this.lastSyncedCap = this.currentLevelCapInfo.cap;
+        this.socket.send({
+          type: 'PLAYER_PROGRESS',
+          badgesCount: this.currentBadgesCount,
+          currentLevelCap: this.currentLevelCapInfo.cap
+        });
+      }
+
       const unlockedNow = Boolean(state.pokeballsUnlocked);
       const rodNow = Boolean(state.hasFishingRod);
       if (unlockedNow !== this.pokeballsUnlocked || rodNow !== this.hasFishingRod) {
@@ -1541,6 +1786,14 @@ class SoulLinkApp {
     this.monitor.setGameVersion(room.gameVersion);
 
     const me = this.getMe();
+    if (me && Number.isFinite(Number(me.badgesCount)) && !this.bridge.isReady()) {
+      this.currentBadgesCount = Number(me.badgesCount);
+      this.currentLevelCapInfo = getLevelCapInfo(room.gameVersion, this.currentBadgesCount);
+    } else if (!this.bridge.isReady()) {
+      this.currentBadgesCount = 0;
+      this.currentLevelCapInfo = getLevelCapInfo(room.gameVersion, 0);
+    }
+
     const shortFormatMap = {
       '2v2': '2v2',
       '2v2v2': '2v2v2',
@@ -1590,8 +1843,19 @@ class SoulLinkApp {
 
     if (evt?.type === 'VIOLATION_ALERT') {
       this.showToast(`[Alerta] ${evt.player}: ${evt.detail}`, 'danger');
+    } else if (evt?.type === 'MILESTONE_ALERT') {
+      const variant = evt.kind === 'LEVEL_CAP' ? 'warning' : 'info';
+      this.showToast(`${evt.player}: ${evt.detail}`, variant);
+    } else if (evt?.type === 'ITEM_ALERT') {
+      const qtyTxt = evt.quantity > 1 ? `${evt.quantity}x ` : '';
+      this.showToast(`${evt.player} obteve ${qtyTxt}${evt.itemName}.`, 'info');
+    } else if (evt?.type === 'CHAT_MESSAGE' && this.activeRightTab !== 'audit' && evt.player !== me?.name) {
+      this.showToast(`${evt.player}: ${evt.text}`, 'info');
     }
 
+    this.updateLevelCapBanner();
+    this.updateRomRandomizerBanner();
+    this.updateChatBarVisibility();
     this.renderRouteMonitor();
     this.renderRightPanel();
     this.renderGroupScreensDock();
@@ -1865,6 +2129,12 @@ class SoulLinkApp {
                                 <span>${m.connected ? '[Online]' : '[Offline]'} ${escapeHtml(m.name)} ${m.isHost ? '[Host]' : ''}</span>
                                 <span class="muted">${m.romHash ? 'ROM OK' : 'Sem ROM'}</span>
                               </div>
+                              <div class="player-stats-line">
+                                <span class="stat-chip">Insígnias: ${Number(m.badgesCount || 0)}/8</span>
+                                <span class="stat-chip">Teto: Lv. ${Number(m.currentLevelCap || getLevelCapInfo(this.room.gameVersion, m.badgesCount || 0).cap)}</span>
+                                <span class="stat-chip">Capturas: ${Number(m.capturesCount || 0)}</span>
+                                <span class="stat-chip">Baixas: ${Number(m.deathsCount || 0)}</span>
+                              </div>
                               ${partyHtml}
                             </div>`;
                         })
@@ -1874,11 +2144,11 @@ class SoulLinkApp {
               </div>
               ${
                 pendingReleases.length
-                  ? `<div class="release-warning">Atencao: ${pendingReleases.length} rota(s) aguardando Release obrigatorio!</div>`
+                  ? `<div class="release-warning">Atenção: ${pendingReleases.length} rota(s) aguardando Release obrigatório!</div>`
                   : ''
               }
               <div class="team-links-preview">
-                <div class="sub-label">Vinculos Ativos (${activeLinks.length})</div>
+                <div class="sub-label">Vínculos Ativos (${activeLinks.length})</div>
                 ${
                   activeLinks.length
                     ? activeLinks
@@ -1889,7 +2159,7 @@ class SoulLinkApp {
                         </div>`
                         )
                         .join('')
-                    : '<div class="muted">Nenhum vinculo formado ainda.</div>'
+                    : '<div class="muted">Nenhum vínculo formado ainda.</div>'
                 }
               </div>
             </div>
@@ -1906,20 +2176,28 @@ class SoulLinkApp {
     } else if (this.activeRightTab === 'rules') {
       const me = this.getMe();
       const isHost = Boolean(me?.isHost);
+      const rand = { ...DEFAULT_RANDOMIZER_CONFIG, ...(this.room.randomizer || {}) };
+      const randLayers = [
+        rand.wild ? 'Encontros Selvagens' : null,
+        rand.starters ? 'Iniciais' : null,
+        rand.trainers ? 'Treinadores e Líderes' : null,
+        rand.items ? 'Itens no Chão' : null,
+        rand.fixImpossibleEvos ? 'Evoluções por Troca por Nível' : null
+      ].filter(Boolean);
 
       container.innerHTML = `
         <div class="rules-panel">
           <p class="muted">${
             isHost
-              ? 'Como criador da sala, voce pode ativar ou desativar regras em tempo real:'
+              ? 'Como criador da sala, você pode ativar ou desativar regras em tempo real:'
               : 'Regras configuradas pelo criador da sala (somente leitura):'
           }</p>
           ${RULE_LABELS.map(
             (r) => `
-            <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px;">
+            <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px; gap:8px;">
               <div class="rule-info" style="display:flex; flex-direction:column; gap:2px;">
                 <strong>${escapeHtml(r.title)}</strong>
-                <span class="muted">${escapeHtml(r.desc)}</span>
+                <span class="muted" style="margin-bottom:0;">${escapeHtml(r.desc)}</span>
               </div>
               <input type="checkbox" data-live-rule="${r.key}" ${this.room.rules[r.key] ? 'checked' : ''} ${
                 isHost ? '' : 'disabled'
@@ -1927,6 +2205,19 @@ class SoulLinkApp {
             </label>
           `
           ).join('')}
+
+          <div class="team-box" style="margin-top:10px;">
+            <div class="team-box-header" style="margin-bottom:6px;">
+              <h4>Randomizer da Sala</h4>
+              <span class="pill ${rand.enabled ? 'pill-accent' : ''}">${rand.enabled ? 'Ativo' : 'Desativado'}</span>
+            </div>
+            ${
+              rand.enabled
+                ? `<div class="muted" style="margin-bottom:6px;">Seed compartilhada: <strong style="color:var(--text-main);">${escapeHtml(rand.seed)}</strong></div>
+                   <div class="muted" style="margin-bottom:0;">Opções: ${escapeHtml(randLayers.join(' · ') || 'Nenhuma selecionada')}</div>`
+                : `<div class="muted" style="margin-bottom:0;">ROM padrão sem patch de Randomizer nesta sala.</div>`
+            }
+          </div>
         </div>
       `;
 

@@ -39,6 +39,14 @@
         <span id="route-stats-summary" class="sub-caption">Aguardando sala...</span>
       </div>
 
+      <div id="level-cap-banner" class="level-cap-banner" aria-live="polite">
+        <div class="level-cap-row">
+          <span class="level-cap-title">Teto Atual: <strong id="level-cap-value" class="tabular-nums">Lv. 15</strong></span>
+          <span id="level-cap-mode-badge" class="pill pill-accent">Trava RAM</span>
+        </div>
+        <div id="level-cap-gym-label" class="level-cap-sub">1º Ginásio (Roxanne) · 0/8 insígnias</div>
+      </div>
+
       <div class="route-controls">
         <div class="field-label-row">
           <label for="route-search" class="field-sub-label">Buscar rota</label>
@@ -72,6 +80,7 @@
             <div class="rom-card">
               <h2>Carregar ROM de Pokémon (.gba)</h2>
               <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM em tempo real.</p>
+              <div id="rom-randomizer-banner" class="rom-randomizer-banner hidden"></div>
               <input id="rom-file-input" type="file" accept=".gba" hidden />
               <input id="sav-file-input" type="file" accept=".sav" hidden />
               <div class="rom-actions">
@@ -105,7 +114,7 @@
 
           <!-- Controles de Fast Forward -->
           <div class="ff-control-group" title="Acelerar emulação (Fast Forward)">
-            <button id="ff-toggle-btn" type="button" class="btn-xs btn-ff" title="Ativar ou desativar Fast Forward manualmente">Ativar Fast Forward</button>
+            <button id="ff-toggle-btn" type="button" class="btn-xs btn-ff" title="Ativar ou desativar Fast Forward manualmente">Fast Forward</button>
             <select id="ff-speed-select" class="ff-select" title="Velocidade do Fast Forward">
               <option value="2">2x</option>
               <option value="3" selected>3x</option>
@@ -121,8 +130,8 @@
             <span id="audio-volume-value" class="audio-volume-value">60%</span>
           </div>
 
-          <button id="share-screen-btn" type="button" class="btn-xs btn-toggle active" title="Enviar sua tela ao vivo para os outros jogadores da sala">Transmitir Tela: ON</button>
-          <button id="toggle-group-screens-btn" type="button" class="btn-xs" title="Mostrar ou esconder as telas do grupo">Telas do Grupo (0)</button>
+          <button id="share-screen-btn" type="button" class="btn-xs btn-toggle active" title="Enviar sua tela ao vivo para os outros jogadores da sala">Transmitir: ON</button>
+          <button id="toggle-group-screens-btn" type="button" class="btn-xs" title="Mostrar ou esconder as telas do grupo">Grupo (0)</button>
 
           <!-- Menu Suspenso de Save & Emulador -->
           <div class="dropdown-container">
@@ -148,6 +157,18 @@
         <button class="tab-btn" data-right-tab="audit">Auditoria</button>
       </div>
       <div id="right-panel-content" class="scroll-area"></div>
+      <div id="room-chat-bar" class="room-chat-bar hidden">
+        <form id="room-chat-form" class="room-chat-form">
+          <div class="field-label-row">
+            <label for="chat-input" class="field-sub-label">Mensagem Rápida</label>
+            <span class="char-counter" data-counter-for="chat-input">0/120</span>
+          </div>
+          <div class="room-chat-input-row">
+            <input id="chat-input" type="text" maxlength="120" placeholder="Enviar mensagem para a sala..." autocomplete="off" />
+            <button type="submit" class="btn-xs btn-primary">Enviar</button>
+          </div>
+        </form>
+      </div>
     </aside>
   </main>
 
@@ -324,6 +345,58 @@
                 <input id="rule-cfg-dupesClause" type="checkbox" checked />
                 <span><strong>Dupes Clause</strong></span>
               </label>
+              <label class="chk-row">
+                <input id="rule-cfg-enforceLevelCap" type="checkbox" checked />
+                <span><strong>Bloquear XP no Level Cap</strong> (RAM)</span>
+              </label>
+              <label class="chk-row">
+                <input id="rule-cfg-notifyAllItems" type="checkbox" />
+                <span><strong>Notificar Todos os Itens</strong></span>
+              </label>
+            </div>
+          </details>
+
+          <details id="randomizer-collapse" class="rules-collapse">
+            <summary class="rules-summary">Randomizer da Sala (Seed) ▾</summary>
+            <div class="randomizer-config-wrap">
+              <label class="chk-row randomizer-master-row">
+                <input id="rand-cfg-enabled" type="checkbox" />
+                <span><strong>Ativar Randomizer por Seed nesta sala</strong></span>
+              </label>
+              <div id="rand-options-box" class="randomizer-options-box disabled">
+                <label class="seed-field-label">
+                  <span class="field-label-row">
+                    <span>Seed Compartilhada</span>
+                    <span class="char-counter" data-counter-for="rand-cfg-seed">0/24</span>
+                  </span>
+                  <div class="code-input-row">
+                    <input id="rand-cfg-seed" type="text" maxlength="24" placeholder="Ex: HOENN-2026 (máx. 24)" />
+                    <button type="button" id="generate-seed-btn" class="btn-xs" title="Gerar Seed aleatória">Gerar Seed</button>
+                  </div>
+                </label>
+                <div class="rules-grid">
+                  <label class="chk-row">
+                    <input id="rand-cfg-wild" type="checkbox" checked />
+                    <span><strong>Encontros Selvagens</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rand-cfg-starters" type="checkbox" checked />
+                    <span><strong>Pokémon Iniciais</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rand-cfg-trainers" type="checkbox" checked />
+                    <span><strong>Treinadores e Líderes</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rand-cfg-items" type="checkbox" />
+                    <span><strong>Itens no Chão</strong> (Seguro)</span>
+                  </label>
+                  <label class="chk-row full-span-chk">
+                    <input id="rand-cfg-fixImpossibleEvos" type="checkbox" checked />
+                    <span><strong>Liberar Evoluções por Troca por Nível</strong></span>
+                  </label>
+                </div>
+              </div>
             </div>
           </details>
 

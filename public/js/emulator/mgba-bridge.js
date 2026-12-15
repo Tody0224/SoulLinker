@@ -78,7 +78,7 @@ const _SUBSTRUCTURE_ORDERS_G = [
  * Valida rapidamente se os 100 bytes em `heap[slotAddr..slotAddr+100]` correspondem a um
  * Pokémon legítimo da 3ª Geração (checksum oficial de 16 bits + espécie válida).
  */
-function isValidGen3PokemonAt(heap, slotAddr) {
+export function isValidGen3PokemonAt(heap, slotAddr) {
   if (slotAddr < 0 || slotAddr + 100 > heap.length) return false;
 
   const level = heap[slotAddr + 0x54];
@@ -138,6 +138,7 @@ export class MgbaBridge {
     this.romTitle = '';
     this.romGameCode = '';
     this.romHash = '';
+    this.randomizedSeed = '';
     this.virtualRam = new Uint8Array(0x04000000);
     this.sandboxParty = [];
     this.cachedEwramBase = null;
@@ -451,11 +452,22 @@ export class MgbaBridge {
     }
   }
 
-  async loadRomFile(file) {
+  async loadRomFile(file, options = {}) {
     const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
+    let bytes = new Uint8Array(buffer);
+    let randomizerInfo = null;
+
+    if (typeof options.transformBytes === 'function') {
+      const transformed = await options.transformBytes(bytes, { fileName: file.name });
+      if (transformed && transformed.bytes instanceof Uint8Array) {
+        bytes = transformed.bytes;
+        randomizerInfo = transformed;
+      }
+    }
+
     this.romName = file.name;
-    this.romHash = await this.computeSha1(buffer);
+    this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    this.randomizedSeed = randomizerInfo?.applied ? (randomizerInfo.seed || '') : '';
     this.romTitle = bytes.length >= 0xAC
       ? String.fromCharCode(...bytes.slice(0xA0, 0xAC)).replace(/\0+$/, '').trim()
       : '';
@@ -528,7 +540,12 @@ export class MgbaBridge {
           this.setFastForward(this.fastForwardSpeed);
         }
 
-        return { mode: 'WASM', romName: this.romName, romHash: this.romHash };
+        return {
+          mode: 'WASM',
+          romName: this.romName,
+          romHash: this.romHash,
+          randomizerInfo
+        };
       } catch (err) {
         console.warn('[mGBA Bridge] Falha ao iniciar core WASM, usando fallback Sandbox:', err);
         this.stopMainLoopSafely();
@@ -538,7 +555,12 @@ export class MgbaBridge {
     this.mode = 'SANDBOX';
     this.romLoaded = true;
     this.renderSandboxScreen();
-    return { mode: 'SANDBOX', romName: this.romName, romHash: this.romHash };
+    return {
+      mode: 'SANDBOX',
+      romName: this.romName,
+      romHash: this.romHash,
+      randomizerInfo
+    };
   }
 
   activateSandboxDemo(romLabel = 'Pokemon_Emerald.gba') {
