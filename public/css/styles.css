@@ -18,7 +18,7 @@
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #ef4444;
-  --topbar-h: 52px;
+  --topbar-h: 46px;
   color-scheme: dark;
 }
 
@@ -112,6 +112,12 @@ html, body {
   }
 }
 
+@media (max-width: 560px) {
+  #header-room-title {
+    display: none;
+  }
+}
+
 .pill-accent {
   color: #c4b5fd;
   border-color: rgba(139, 92, 246, 0.4);
@@ -140,9 +146,56 @@ html, body {
 .workspace.left-collapsed.right-collapsed { grid-template-columns: 0px 1fr 0px; }
 
 @media (max-width: 1420px) {
-  .workspace { grid-template-columns: 268px 1fr 280px; }
-  .workspace.left-collapsed { grid-template-columns: 0px 1fr 280px; }
-  .workspace.right-collapsed { grid-template-columns: 268px 1fr 0px; }
+  .workspace { grid-template-columns: 240px 1fr 250px; }
+  .workspace.left-collapsed { grid-template-columns: 0px 1fr 250px; }
+  .workspace.right-collapsed { grid-template-columns: 240px 1fr 0px; }
+}
+
+@media (max-width: 1180px) {
+  .workspace { grid-template-columns: 210px 1fr 220px; }
+  .workspace.left-collapsed { grid-template-columns: 0px 1fr 220px; }
+  .workspace.right-collapsed { grid-template-columns: 210px 1fr 0px; }
+}
+
+@media (max-width: 960px) {
+  .workspace,
+  .workspace.left-collapsed,
+  .workspace.right-collapsed,
+  .workspace.left-collapsed.right-collapsed {
+    position: relative;
+    grid-template-columns: 1fr;
+  }
+
+  .workspace .sidebar-left,
+  .workspace .sidebar-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(290px, 86vw);
+    z-index: 35;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.7);
+    transition: transform 0.2s ease, opacity 0.2s ease;
+  }
+
+  .workspace .sidebar-left {
+    left: 0;
+    transform: translateX(0);
+  }
+
+  .workspace.left-collapsed .sidebar-left {
+    transform: translateX(-105%);
+    pointer-events: none;
+  }
+
+  .workspace .sidebar-right {
+    right: 0;
+    transform: translateX(0);
+  }
+
+  .workspace.right-collapsed .sidebar-right {
+    transform: translateX(105%);
+    pointer-events: none;
+  }
 }
 
 .sidebar {
@@ -319,19 +372,23 @@ input:-webkit-autofill:focus {
 
 .filter-pills {
   display: flex;
-  gap: 4px;
+  gap: 3px;
 }
 
 .filter-btn {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   background: var(--bg-card);
   border: 1px solid var(--border);
   color: var(--text-muted);
-  padding: 4px 6px;
+  padding: 4px 4px;
   border-radius: 6px;
   cursor: pointer;
   font-size: 10px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   transition: all 0.15s;
 }
 
@@ -508,7 +565,7 @@ input:-webkit-autofill:focus {
   justify-content: center;
   position: relative;
   background: radial-gradient(circle at center, #12121a 0%, #060609 100%);
-  padding: 12px;
+  padding: 6px;
 }
 
 #gba-screen {
@@ -844,13 +901,13 @@ input:-webkit-autofill:focus {
 
 /* Toolbar */
 .emu-toolbar {
-  min-height: 44px;
+  min-height: 38px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 8px;
+  padding: 4px 8px;
 }
 
 .emu-toolbar-group {
@@ -2024,8 +2081,8 @@ input:-webkit-autofill:focus {
 /* Toast Stack */
 .toast-stack {
   position: fixed;
-  bottom: 20px;
-  right: 20px;
+  bottom: 52px;
+  right: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;

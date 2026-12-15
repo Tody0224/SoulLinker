@@ -593,17 +593,40 @@ class SoulLinkApp {
   }
 
   bindUiEvents() {
+    const syncSidebarToggleLabels = () => {
+      const ws = document.getElementById('workspace');
+      if (!ws) return;
+      const leftCollapsed = ws.classList.contains('left-collapsed');
+      const rightCollapsed = ws.classList.contains('right-collapsed');
+      const leftBtn = document.getElementById('toggle-left-btn');
+      const rightBtn = document.getElementById('toggle-right-btn');
+      if (leftBtn) leftBtn.textContent = leftCollapsed ? 'Rotas ▶' : '◀ Rotas';
+      if (rightBtn) rightBtn.textContent = rightCollapsed ? '◀ Painel' : 'Painel ▶';
+    };
+
+    const wsEl = document.getElementById('workspace');
+    if (wsEl && window.innerWidth <= 960) {
+      wsEl.classList.add('left-collapsed', 'right-collapsed');
+    }
+    syncSidebarToggleLabels();
+
+    wsEl?.addEventListener('transitionend', (e) => {
+      if (e.target === wsEl) {
+        this.bridge.syncDisplayCanvasScale();
+      }
+    });
+
     document.getElementById('toggle-left-btn').addEventListener('click', () => {
       const ws = document.getElementById('workspace');
       ws.classList.toggle('left-collapsed');
-      const collapsed = ws.classList.contains('left-collapsed');
-      document.getElementById('toggle-left-btn').textContent = collapsed ? 'Rotas ▶' : '◀ Rotas';
+      syncSidebarToggleLabels();
+      requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
     });
     document.getElementById('toggle-right-btn').addEventListener('click', () => {
       const ws = document.getElementById('workspace');
       ws.classList.toggle('right-collapsed');
-      const collapsed = ws.classList.contains('right-collapsed');
-      document.getElementById('toggle-right-btn').textContent = collapsed ? '◀ Painel' : 'Painel ▶';
+      syncSidebarToggleLabels();
+      requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
     });
 
     this.populateCurrentRoomForm = () => {
