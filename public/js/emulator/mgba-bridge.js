@@ -8,6 +8,8 @@
  *  - Localização exata e validada por checksum da EWRAM / IWRAM no heap WebAssembly
  */
 
+import { computeGbaDisplaySize, GBA_NATIVE_WIDTH, GBA_NATIVE_HEIGHT } from './display-scale.js';
+
 export const DEFAULT_KEYMAP = {
   Up: { code: 'ArrowUp', label: '↑' },
   Down: { code: 'ArrowDown', label: '↓' },
@@ -146,6 +148,7 @@ export class MgbaBridge {
     this.detectedLayout = null;
     this.lastScanAt = 0;
     this._loggedDetection = false;
+    this._lastDisplaySizing = null;
 
     // Fast Forward state
     this.fastForwardSpeed = 1; // 1, 2, 3, 4
@@ -171,6 +174,16 @@ export class MgbaBridge {
     this.isRemapping = false;
 
     this._installGlobalKeyboardInterceptor();
+
+    const wrapper = this.canvas?.parentElement || document.querySelector('.screen-wrapper');
+    if (typeof ResizeObserver !== 'undefined' && wrapper) {
+      this._wrapperResizeObserver = new ResizeObserver(() => {
+        this.syncDisplayCanvasScale();
+      });
+      this._wrapperResizeObserver.observe(wrapper);
+    }
+    window.addEventListener('resize', () => this.syncDisplayCanvasScale());
+    this.syncDisplayCanvasScale();
   }
 
   loadKeymap() {
@@ -424,17 +437,49 @@ export class MgbaBridge {
     return this.setFastForward(next);
   }
 
-  getCleanCanvas() {
-    const current = document.getElementById('gba-screen') || this.canvas;
-    if (!current || !current.parentNode) return this.canvas;
+  syncDisplayCanvasScale() {
+    if (!this.canvas) return null;
+    const wrapper = this.canvas.parentElement || document.querySelector('.screen-wrapper');
+    if (!wrapper) return null;
 
+    const style = getComputedStyle(wrapper);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const availW = wrapper.clientWidth - padX - 2;
+    const availH = wrapper.clientHeight - padY - 2;
+    if (availW <= 1 || availH <= 1) return null;
+
+    const sizing = computeGbaDisplaySize(availW, availH, window.devicePixelRatio || 1);
+    this._lastDisplaySizing = sizing;
+    this.canvas.style.width = `${sizing.cssWidth}px`;
+    this.canvas.style.height = `${sizing.cssHeight}px`;
+    return sizing;
+  }
+
+  getVideoInfo() {
+    const rect = this.canvas ? this.canvas.getBoundingClientRect() : { width: 0, height: 0 };
+    const computed = this.canvas ? getComputedStyle(this.canvas) : null;
+    return {
+      displayWidth: rect.width,
+      displayHeight: rect.height,
+      physicalScale: this._lastDisplaySizing?.physicalScale || 0,
+      isIntegerPhysical: Boolean(this._lastDisplaySizing?.isIntegerPhysical),
+      dpr: window.devicePixelRatio || 1,
+      canvasWidth: this.canvas?.width || 0,
+      canvasHeight: this.canvas?.height || 0,
+      imageRendering: computed?.imageRendering || ''
+    };
+  }
+
+  getCleanCanvas() {
+    const old = this.canvas;
     const fresh = document.createElement('canvas');
-    fresh.id = current.id || 'gba-screen';
-    fresh.width = current.width || 240;
-    fresh.height = current.height || 160;
+    fresh.id = 'gba-screen';
+    fresh.width = GBA_NATIVE_WIDTH;
+    fresh.height = GBA_NATIVE_HEIGHT;
     fresh.tabIndex = 0;
 
-    // Garante preserveDrawingBuffer: true caso o SDL2 do mGBA use WebGL, permitindo captura ao vivo da tela
+    // Garante preserveDrawingBuffer: true para que a captura de transmissão do grupo leia o frame completo
     const origGetContext = fresh.getContext.bind(fresh);
     fresh.getContext = (type, attrs = {}) => {
       if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
@@ -443,8 +488,15 @@ export class MgbaBridge {
       return origGetContext(type, attrs);
     };
 
-    current.parentNode.replaceChild(fresh, current);
+    if (old && old.parentNode) {
+      old.parentNode.replaceChild(fresh, old);
+    } else {
+      const wrapper = document.querySelector('.screen-wrapper');
+      if (wrapper) wrapper.prepend(fresh);
+    }
+
     this.canvas = fresh;
+    this.syncDisplayCanvasScale();
     return fresh;
   }
 
@@ -498,6 +550,31 @@ export class MgbaBridge {
     }
   }
 
+  readCurrentSaveBytes() {
+    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return null;
+    try {
+      if (typeof this.module.FSSync === 'function') {
+        this.module.FSSync();
+      }
+    } catch {}
+    const savName = (this.romName || 'pokemon_emerald.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
+    const candidates = [
+      this.module.saveName,
+      '/data/saves/active_rom.sav',
+      `/data/saves/${savName}`,
+      `/roms/${savName}`
+    ].filter(Boolean);
+    for (const p of candidates) {
+      try {
+        const data = this.module.FS.readFile(p);
+        if (data && data.length > 0) {
+          return new Uint8Array(data);
+        }
+      } catch {}
+    }
+    return null;
+  }
+
   async loadRomFile(fileOrInput, options = {}) {
     let rawBytes;
     let romFileName;
@@ -509,6 +586,8 @@ export class MgbaBridge {
       rawBytes = new Uint8Array(buffer);
       romFileName = fileOrInput.name;
     }
+
+    const preservedSaveBytes = options.preserveSave ? this.readCurrentSaveBytes() : null;
 
     let bytes = rawBytes;
     let randomizerInfo = null;
@@ -568,12 +647,16 @@ export class MgbaBridge {
           const extMatch = romFileName.match(/\.(gba|gbc|gb)$/i);
           const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
           const romPath = `/data/games/active_rom.${ext}`;
+          const savePath = '/data/saves/active_rom.sav';
 
           try {
             this.module.FS.unlink(romPath);
           } catch {}
 
           this.module.FS.writeFile(romPath, bytes);
+          if (preservedSaveBytes && preservedSaveBytes.length > 0) {
+            this.module.FS.writeFile(savePath, preservedSaveBytes);
+          }
 
           const loaded = this.module.loadGame(romPath);
           if (loaded === false || loaded === 0) {
@@ -592,7 +675,9 @@ export class MgbaBridge {
         this.mode = 'WASM';
         this.romLoaded = true;
         this.hideSandboxOverlay();
-        this.canvas.focus();
+        this.syncDisplayCanvasScale();
+        requestAnimationFrame(() => this.syncDisplayCanvasScale());
+        this.canvas?.focus();
 
         if (this.fastForwardSpeed > 1) {
           this.setFastForward(this.fastForwardSpeed);
@@ -602,7 +687,8 @@ export class MgbaBridge {
           mode: 'WASM',
           romName: this.romName,
           romHash: this.romHash,
-          randomizerInfo
+          randomizerInfo,
+          savePreserved: Boolean(preservedSaveBytes && preservedSaveBytes.length > 0)
         };
       } catch (err) {
         console.warn('[mGBA Bridge] Falha ao iniciar core WASM, usando fallback Sandbox:', err);
@@ -612,22 +698,26 @@ export class MgbaBridge {
 
     this.mode = 'SANDBOX';
     this.romLoaded = true;
+    this.getCleanCanvas();
     this.renderSandboxScreen();
     return {
       mode: 'SANDBOX',
       romName: this.romName,
       romHash: this.romHash,
-      randomizerInfo
+      randomizerInfo,
+      savePreserved: false
     };
   }
 
   activateSandboxDemo(romLabel = 'Pokemon_Emerald.gba') {
     this.stopMainLoopSafely();
+    this.module = null;
     this.romName = romLabel;
     this.romHash = 'demo-emerald-sha1-9f84c2a1b7e0';
     this.randomizedSeed = '';
     this.mode = 'SANDBOX';
     this.romLoaded = true;
+    this.getCleanCanvas();
     this.renderSandboxScreen();
     return { mode: 'SANDBOX', romName: this.romName, romHash: this.romHash };
   }
@@ -665,25 +755,18 @@ export class MgbaBridge {
   }
 
   exportSaveFile() {
-    if (this.mode === 'WASM' && this.module && this.module.FS) {
+    const data = this.readCurrentSaveBytes();
+    if (data && data.length > 0) {
       try {
         const savName = (this.romName || 'pokemon_emerald.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
-        const candidates = ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
-        for (const p of candidates) {
-          try {
-            const data = this.module.FS.readFile(p);
-            if (data && data.length > 0) {
-              const blob = new Blob([data], { type: 'application/octet-stream' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = savName;
-              a.click();
-              URL.revokeObjectURL(url);
-              return true;
-            }
-          } catch {}
-        }
+        const blob = new Blob([data], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = savName;
+        a.click();
+        URL.revokeObjectURL(url);
+        return true;
       } catch (err) {
         console.warn('[mGBA Bridge] Erro ao exportar .sav:', err);
       }
@@ -1115,39 +1198,45 @@ export class MgbaBridge {
   _drawSandboxCanvas(statusLine = 'Monitor de RAM & Soul Link Ativo') {
     if (!this.canvas) return;
     try {
+      const w = 720;
+      const h = 480;
+      if (this.canvas.width !== w || this.canvas.height !== h) {
+        this.canvas.width = w;
+        this.canvas.height = h;
+      }
       const ctx = this.canvas.getContext('2d');
       if (!ctx) return;
-      const w = this.canvas.width || 240;
-      const h = this.canvas.height || 160;
       ctx.fillStyle = '#0e1018';
       ctx.fillRect(0, 0, w, h);
 
       ctx.strokeStyle = '#8b5cf6';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(6, 6, w - 12, h - 12);
+      ctx.lineWidth = 4;
+      ctx.strokeRect(18, 18, w - 36, h - 36);
 
       ctx.fillStyle = '#c4b5fd';
-      ctx.font = 'bold 11px monospace';
+      ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('SOUL LINK SANDBOX', w / 2, 34);
+      ctx.fillText('SOUL LINK SANDBOX', w / 2, 110);
 
       ctx.fillStyle = '#f4f4f5';
-      ctx.font = '10px sans-serif';
-      ctx.fillText((this.romName || 'Pokemon_Emerald.gba').slice(0, 28), w / 2, 60);
+      ctx.font = '600 24px system-ui, -apple-system, sans-serif';
+      ctx.fillText((this.romName || 'Pokemon_Emerald.gba').slice(0, 32), w / 2, 182);
 
       ctx.fillStyle = '#10b981';
-      ctx.font = 'bold 10px monospace';
+      ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
       const ffLabel = this.fastForwardSpeed > 1 ? ` · FF ${this.fastForwardSpeed}x` : '';
-      ctx.fillText(`AO VIVO${ffLabel}`, w / 2, 84);
+      ctx.fillText(`AO VIVO${ffLabel}`, w / 2, 250);
 
       ctx.fillStyle = '#a1a1aa';
-      ctx.font = '9px sans-serif';
-      ctx.fillText(String(statusLine).slice(0, 34), w / 2, 110);
+      ctx.font = '20px system-ui, -apple-system, sans-serif';
+      ctx.fillText(String(statusLine).slice(0, 46), w / 2, 326);
 
       const now = new Date().toLocaleTimeString();
       ctx.fillStyle = '#71717a';
-      ctx.font = '9px monospace';
-      ctx.fillText(now, w / 2, 134);
+      ctx.font = '18px monospace';
+      ctx.fillText(now, w / 2, 396);
+
+      this.syncDisplayCanvasScale();
     } catch {}
   }
 

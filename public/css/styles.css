@@ -139,6 +139,12 @@ html, body {
 .workspace.right-collapsed { grid-template-columns: 310px 1fr 0px; }
 .workspace.left-collapsed.right-collapsed { grid-template-columns: 0px 1fr 0px; }
 
+@media (max-width: 1420px) {
+  .workspace { grid-template-columns: 268px 1fr 280px; }
+  .workspace.left-collapsed { grid-template-columns: 0px 1fr 280px; }
+  .workspace.right-collapsed { grid-template-columns: 268px 1fr 0px; }
+}
+
 .sidebar {
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -506,23 +512,21 @@ input:-webkit-autofill:focus {
 }
 
 #gba-screen {
-  width: min(calc(100cqw - 24px), calc((100cqh - 24px) * 1.5), 720px);
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
+  box-sizing: content-box;
+  width: 480px;
+  height: 320px;
+  max-width: calc(100% - 2px);
+  max-height: calc(100% - 2px);
   aspect-ratio: 240 / 160;
-  image-rendering: auto;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
   background: #000;
-  border-radius: 8px;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 20px rgba(139, 92, 246, 0.15);
-  border: 1px solid var(--border);
+  border-radius: 4px;
+  border: none;
+  box-shadow: 0 0 0 1px var(--border), 0 20px 40px rgba(0, 0, 0, 0.6), 0 0 20px rgba(139, 92, 246, 0.15);
   outline: none;
   display: block;
-}
-
-.screen-wrapper.pixelated-video #gba-screen {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  flex-shrink: 0;
 }
 
 .group-screens-dock {
@@ -1283,8 +1287,9 @@ input:-webkit-autofill:focus {
 }
 
 .lobby-mode-tabs {
-  display: inline-grid;
-  grid-template-columns: auto auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   background: var(--bg-app);
   border: 1px solid var(--border);
@@ -1404,6 +1409,21 @@ input:-webkit-autofill:focus {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.curr-rom-patch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.enter-room-note {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  margin-top: 2px;
 }
 
 .lobby-rand-rom-status.active {
@@ -1758,8 +1778,15 @@ input:-webkit-autofill:focus {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  max-height: 110px;
+  max-height: 170px;
   overflow-y: auto;
+}
+
+.my-rooms-empty {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  padding: 6px 2px 2px;
 }
 
 .my-room-item {

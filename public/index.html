@@ -150,7 +150,6 @@
               <button type="button" id="mute-audio-btn" class="dropdown-item">Silenciar Áudio</button>
               <button type="button" id="import-sav-btn" class="dropdown-item">Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item">Exportar .sav</button>
-              <button type="button" id="toggle-filter-btn" class="dropdown-item">Filtro: Suave (Nítido)</button>
             </div>
           </div>
         </div>
@@ -246,22 +245,23 @@
             <input id="register-password-confirm" type="password" required minlength="4" maxlength="64" placeholder="Repita a senha (máx. 64 caracteres)" autocomplete="new-password" />
           </label>
           <div class="modal-footer">
-            <button type="submit" id="register-submit-btn" class="btn-primary full-width">Criar Conta &amp; Avançar</button>
+            <button type="submit" id="register-submit-btn" class="btn-primary full-width">Criar Conta</button>
           </div>
         </form>
       </div>
 
-      <!-- ETAPA 2: SALA ATUAL OU ENTRAR/CRIAR SALA -->
+      <!-- ETAPA 2: SALA ATUAL, ENTRAR EM SALA E CRIAR SALA -->
       <div id="room-step" class="room-step hidden">
         <div class="modal-header lobby-header-row">
           <div>
-            <h2 id="lobby-modal-title">Criar ou Entrar em Sala Soul Link</h2>
-            <p id="lobby-modal-subtitle" class="auth-subtitle">Configure sua sala cooperativa ou competitiva antes de iniciar.</p>
+            <h2 id="lobby-modal-title">Entrar em Sala Soul Link</h2>
+            <p id="lobby-modal-subtitle" class="auth-subtitle">Entre com o código de uma sala existente ou acesse suas salas salvas.</p>
           </div>
           <div class="lobby-header-actions">
-            <div id="lobby-mode-tabs" class="lobby-mode-tabs hidden" role="tablist">
-              <button type="button" id="lobby-tab-current" class="auth-tab-btn active" role="tab" aria-selected="true">Sala Atual</button>
-              <button type="button" id="lobby-tab-switch" class="auth-tab-btn" role="tab" aria-selected="false">Trocar / Criar Sala</button>
+            <div id="lobby-mode-tabs" class="lobby-mode-tabs" role="tablist">
+              <button type="button" id="lobby-tab-current" class="auth-tab-btn hidden" role="tab" aria-selected="false">Sala Atual</button>
+              <button type="button" id="lobby-tab-enter" class="auth-tab-btn active" role="tab" aria-selected="true">Entrar em Sala</button>
+              <button type="button" id="lobby-tab-create" class="auth-tab-btn" role="tab" aria-selected="false">Criar Sala</button>
             </div>
             <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
           </div>
@@ -276,7 +276,7 @@
                   <span>Conectado como <strong id="logged-username-text-curr">@Treinador</strong></span>
                   <span id="db-mode-caption-curr" class="auth-db-caption">Banco de dados conectado</span>
                 </div>
-                <button type="button" id="logout-btn-curr" class="btn-xs">Sair / Trocar Conta</button>
+                <button type="button" id="logout-btn-curr" class="btn-xs">Sair da Conta</button>
               </div>
 
               <label class="lobby-field">
@@ -312,7 +312,7 @@
 
               <label class="lobby-field">
                 <span class="field-label-row">
-                  <span>Senha da Sala (Opcional)</span>
+                  <span>Alterar Senha da Sala (Opcional)</span>
                   <span class="char-counter" data-counter-for="input-room-password-curr">0/32</span>
                 </span>
                 <input id="input-room-password-curr" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
@@ -405,18 +405,97 @@
                       </label>
                     </div>
                   </div>
+
+                  <div id="curr-rom-patch-status" class="lobby-rand-rom-status">
+                    <span id="curr-rom-patch-text">Nenhuma ROM .gba carregada ainda.</span>
+                    <div class="curr-rom-patch-actions">
+                      <button type="button" id="curr-apply-rom-patch-btn" class="btn-xs btn-primary hidden">Aplicar Patch (Manter Save)</button>
+                      <button type="button" id="curr-select-rom-btn" class="btn-xs hidden">Carregar ROM .gba</button>
+                      <button type="button" id="curr-download-rom-btn" class="btn-xs hidden">Baixar ROM (.gba)</button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
 
           <div class="modal-footer lobby-modal-footer">
-            <button type="submit" class="btn-primary full-width">Salvar Configurações da Sala</button>
+            <button type="submit" class="btn-primary full-width">Salvar Configurações</button>
           </div>
         </form>
 
-        <!-- FORMULÁRIO 2: CRIAR / ENTRAR EM SALA -->
-        <form id="join-room-form" class="lobby-subform">
+        <!-- FORMULÁRIO 2: ENTRAR EM SALA EXISTENTE -->
+        <form id="enter-room-form" class="lobby-subform">
+          <div class="lobby-two-col">
+            <div class="lobby-col lobby-col-left">
+              <div class="auth-logged-bar">
+                <div class="auth-logged-info">
+                  <span>Conectado como <strong id="logged-username-text-enter">@Treinador</strong></span>
+                  <span id="db-mode-caption-enter" class="auth-db-caption">Banco de dados conectado</span>
+                </div>
+                <button type="button" id="logout-btn-enter" class="btn-xs">Sair da Conta</button>
+              </div>
+
+              <label class="lobby-field">
+                <span class="field-label-row">
+                  <span>Seu Nome na Sala</span>
+                  <span class="char-counter" data-counter-for="input-enter-player-name">9/20</span>
+                </span>
+                <input id="input-enter-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
+              </label>
+
+              <div id="my-rooms-section" class="my-rooms-section">
+                <div class="my-rooms-title">Suas Salas Salvas</div>
+                <div id="my-rooms-list" class="my-rooms-list"></div>
+                <div id="my-rooms-empty" class="my-rooms-empty">Você ainda não participou de nenhuma sala. Digite um código ao lado ou abra a aba Criar Sala.</div>
+              </div>
+            </div>
+
+            <div class="lobby-col lobby-col-right">
+              <div class="lobby-section-card">
+                <div class="lobby-section-head">
+                  <div class="lobby-section-title">Entrar por Código da Sala</div>
+                  <span class="auth-db-caption">Para salas já criadas por você ou outro Host</span>
+                </div>
+
+                <label class="lobby-field">
+                  <span class="field-label-row">
+                    <span>Código da Sala</span>
+                    <span class="char-counter" data-counter-for="input-enter-room-id">0/32</span>
+                  </span>
+                  <input id="input-enter-room-id" type="text" required minlength="3" maxlength="32" placeholder="Ex: SOUL-ABCD-1234" />
+                </label>
+
+                <label class="lobby-field">
+                  <span class="field-label-row">
+                    <span>Senha da Sala (se protegida)</span>
+                    <span class="char-counter" data-counter-for="input-enter-room-password">0/32</span>
+                  </span>
+                  <input id="input-enter-room-password" type="password" placeholder="Deixe vazio se a sala for aberta" maxlength="32" autocomplete="current-password" />
+                </label>
+
+                <label class="lobby-field">
+                  <span>Preferência de Time (Salas Competitivas)</span>
+                  <select id="input-enter-team">
+                    <option value="">Automático (primeira vaga livre)</option>
+                    <option value="A">Time A</option>
+                    <option value="B">Time B</option>
+                    <option value="C">Time C (apenas 2v2v2)</option>
+                  </select>
+                </label>
+
+                <p class="enter-room-note">As regras e a Seed do Randomizer configuradas pelo Host serão sincronizadas automaticamente ao entrar.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer lobby-modal-footer">
+            <button type="submit" id="enter-room-submit-btn" class="btn-primary full-width">Entrar na Sala</button>
+          </div>
+        </form>
+
+        <!-- FORMULÁRIO 3: CRIAR NOVA SALA -->
+        <form id="create-room-form" class="lobby-subform hidden">
           <div class="lobby-two-col">
             <div class="lobby-col lobby-col-left">
               <div class="auth-logged-bar">
@@ -424,7 +503,7 @@
                   <span>Conectado como <strong id="logged-username-text">@Treinador</strong></span>
                   <span id="db-mode-caption" class="auth-db-caption">Banco de dados conectado</span>
                 </div>
-                <button type="button" id="logout-btn" class="btn-xs">Sair / Trocar Conta</button>
+                <button type="button" id="logout-btn" class="btn-xs">Sair da Conta</button>
               </div>
 
               <label class="lobby-field">
@@ -435,22 +514,15 @@
                 <input id="input-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
               </label>
 
-              <div id="my-rooms-section" class="my-rooms-section hidden">
-                <div class="my-rooms-title">Suas Salas Salvas</div>
-                <div id="my-rooms-list" class="my-rooms-list"></div>
-              </div>
-
               <div class="form-grid">
                 <label class="full-span-field">
                   <span class="field-label-row">
-                    <span>Código da Sala</span>
-                    <span class="char-counter" data-counter-for="input-room-id">12/32</span>
+                    <span>Código da Nova Sala</span>
+                    <span class="char-counter" data-counter-for="input-room-id">0/32</span>
                   </span>
                   <div class="code-input-row">
-                    <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="emerald-link" placeholder="3 a 32 caracteres" />
-                    <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
-                    <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar</button>
-                    <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite">Link</button>
+                    <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="" placeholder="Ex: SOUL-HOENN-01" />
+                    <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código aleatório">Gerar</button>
                   </div>
                 </label>
                 <label>
@@ -582,7 +654,7 @@
           </div>
 
           <div class="modal-footer lobby-modal-footer">
-            <button type="submit" id="join-room-submit-btn" class="btn-primary full-width">Criar / Entrar na Sala &amp; Iniciar Monitoramento</button>
+            <button type="submit" id="create-room-submit-btn" class="btn-primary full-width">Criar Sala</button>
           </div>
         </form>
       </div>

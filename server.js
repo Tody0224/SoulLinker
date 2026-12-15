@@ -712,6 +712,24 @@ wss.on('connection', (ws, req) => {
 
       const normalizedRoomKey = String(msg.roomId || 'emerald-link').trim().slice(0, 32).toLowerCase();
       const existingRoom = rooms.get(normalizedRoomKey);
+      const joinIntent = msg.intent === 'join' || msg.intent === 'create' ? msg.intent : '';
+
+      if (joinIntent === 'join' && !existingRoom) {
+        sendJson(ws, {
+          type: 'ERROR',
+          message: 'Sala não encontrada. Confira o código ou use a aba "Criar Sala".'
+        });
+        return;
+      }
+
+      if (joinIntent === 'create' && existingRoom) {
+        sendJson(ws, {
+          type: 'ERROR',
+          message: 'Já existe uma sala com esse código. Escolha outro código ou use a aba "Entrar em Sala".'
+        });
+        return;
+      }
+
       if (existingRoom && existingRoom.passwordHash) {
         const isExistingMember =
           existingRoom.hostUserId === authUser.id ||
