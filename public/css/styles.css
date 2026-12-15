@@ -1344,9 +1344,10 @@ input:-webkit-autofill:focus {
 }
 
 .lobby-mode-tabs {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  align-items: stretch;
   gap: 4px;
   background: var(--bg-app);
   border: 1px solid var(--border);
@@ -1355,9 +1356,13 @@ input:-webkit-autofill:focus {
 }
 
 .lobby-mode-tabs .auth-tab-btn {
-  padding: 5px 12px;
+  padding: 6px 12px;
   font-size: 11px;
   white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
 .lobby-two-col {
@@ -1527,6 +1532,14 @@ input:-webkit-autofill:focus {
   }
   .lobby-header-actions {
     justify-content: space-between;
+    width: 100%;
+  }
+  .lobby-mode-tabs {
+    flex: 1;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .lobby-mode-tabs .auth-tab-btn {
+    padding: 6px 8px;
   }
   .lobby-modal-footer {
     flex-direction: column;
