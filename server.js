@@ -133,6 +133,30 @@ async function flushPersistRoom(room) {
   }
 }
 
+function cancelPendingRoomWrite(roomKey) {
+  if (pendingRoomWrites.has(roomKey)) {
+    clearTimeout(pendingRoomWrites.get(roomKey));
+    pendingRoomWrites.delete(roomKey);
+  }
+}
+
+function isSameOriginOrHeaderVerified(req) {
+  if (String(req.headers.authorization || '').startsWith('Bearer ')) {
+    return true;
+  }
+  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest') {
+    return true;
+  }
+  const origin = req.headers.origin;
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === String(host).split(',')[0].trim();
+  } catch {
+    return false;
+  }
+}
+
 async function bootstrapRooms() {
   try {
     await repo.init();
@@ -394,6 +418,63 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       console.error('[Rooms] Erro ao listar salas:', err);
       sendHttpJson(res, 500, { error: 'Erro ao listar suas salas.' });
+    }
+    return;
+  }
+
+  if (pathname.startsWith('/api/rooms/') && req.method === 'DELETE') {
+    await bootstrapReady;
+    try {
+      if (!isSameOriginOrHeaderVerified(req)) {
+        sendHttpJson(res, 403, { error: 'Origem da requisição não autorizada.' });
+        return;
+      }
+
+      const user = await resolveAuthenticatedUser(req);
+      if (!user) {
+        sendHttpJson(res, 401, { error: 'Autenticação necessária.' });
+        return;
+      }
+
+      const rawRoomId = pathname.slice('/api/rooms/'.length).trim();
+      const roomKey = rawRoomId.slice(0, 32).toLowerCase();
+      if (!roomKey || roomKey === 'mine' || rawRoomId.includes('/')) {
+        sendHttpJson(res, 400, { error: 'Código da sala inválido.' });
+        return;
+      }
+
+      const room = rooms.get(roomKey);
+      if (!room) {
+        sendHttpJson(res, 404, { error: 'Sala não encontrada.' });
+        return;
+      }
+
+      if (!room.hostUserId || room.hostUserId !== user.id) {
+        sendHttpJson(res, 403, { error: 'Apenas o criador (Host) da sala pode apagá-la.' });
+        return;
+      }
+
+      cancelPendingRoomWrite(roomKey);
+      rooms.delete(roomKey);
+      await repo.deleteRoom(roomKey);
+
+      for (const p of room.players) {
+        if (typeof p.detachDeletedRoom === 'function') {
+          p.detachDeletedRoom();
+        }
+        if (p.ws && p.ws.readyState === 1) {
+          sendJson(p.ws, {
+            type: 'ROOM_DELETED',
+            roomId: room.id,
+            deletedBy: user.username
+          });
+        }
+      }
+
+      sendHttpJson(res, 200, { ok: true, deletedRoomId: room.id });
+    } catch (err) {
+      console.error('[Rooms] Erro ao apagar sala:', err);
+      sendHttpJson(res, 500, { error: 'Erro interno ao apagar sala.' });
     }
     return;
   }
@@ -709,6 +790,12 @@ wss.on('connection', (ws, req) => {
 
       currentRoom = room;
       currentPlayer = player;
+      player.detachDeletedRoom = () => {
+        if (currentRoom === room) {
+          currentRoom = null;
+          currentPlayer = null;
+        }
+      };
       broadcastRoom(room);
 
       for (const other of room.players) {
@@ -726,7 +813,11 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
-    if (!currentRoom || !currentPlayer) return;
+    if (!currentRoom || !currentPlayer || !rooms.has(currentRoom.roomKey)) {
+      currentRoom = null;
+      currentPlayer = null;
+      return;
+    }
     const room = currentRoom;
     const player = currentPlayer;
 
@@ -1143,7 +1234,7 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    if (currentRoom && currentPlayer) {
+    if (currentRoom && currentPlayer && rooms.has(currentRoom.roomKey)) {
       currentPlayer.connected = false;
       currentPlayer.sharingScreen = false;
       currentPlayer.lastFrame = null;

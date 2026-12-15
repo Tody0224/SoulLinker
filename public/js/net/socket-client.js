@@ -34,6 +34,8 @@ export class SoulLinkSocketClient {
           this.handlers.onPlayerScreen(msg);
         } else if (msg.type === 'PLAYER_SCREEN_OFF' && this.handlers.onPlayerScreenOff) {
           this.handlers.onPlayerScreenOff(msg);
+        } else if (msg.type === 'ROOM_DELETED' && this.handlers.onRoomDeleted) {
+          this.handlers.onRoomDeleted(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           this.handlers.onError(msg.message);
         }

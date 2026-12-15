@@ -129,4 +129,10 @@ test('PostgreSQL repository issues parameterized queries for users, rooms, and h
   assert.equal(rooms.length, 1);
   assert.equal(rooms[0].hostUserId, 'usr_host_1');
   assert.equal(rooms[0].hostName, 'Brendan');
+
+  const deleted = await repo.deleteRoom('SOUL-TEST');
+  assert.equal(deleted, false); // mock query returns no rowCount
+  const deleteCall = queries.find((q) => q.sql.includes('DELETE FROM rooms'));
+  assert.ok(deleteCall);
+  assert.deepEqual(deleteCall.params, ['soul-test']);
 });

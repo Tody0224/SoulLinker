@@ -1543,6 +1543,60 @@ input:-webkit-autofill:focus {
   color: var(--text-muted);
 }
 
+.my-room-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-danger-xs {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.btn-danger-xs:hover {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.btn-danger-xs.armed {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.current-room-host-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+}
+
+.current-room-host-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.danger-zone-box {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.danger-zone-box h4 {
+  color: #fca5a5;
+}
+
 /* Audit & Rules panel */
 .audit-feed {
   display: flex;

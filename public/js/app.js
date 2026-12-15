@@ -135,6 +135,7 @@ class SoulLinkApp {
       },
       onPlayerScreen: (msg) => this.handlePlayerScreen(msg),
       onPlayerScreenOff: (msg) => this.handlePlayerScreenOff(msg),
+      onRoomDeleted: (msg) => this.handleRoomDeleted(msg.roomId, msg.deletedBy),
       onError: (msg) => this.showToast(msg, 'danger')
     });
 
@@ -329,6 +330,119 @@ class SoulLinkApp {
 
     document.getElementById('close-lobby-auth-btn')?.classList.toggle('hidden', !this.room);
     document.getElementById('close-lobby-btn')?.classList.toggle('hidden', !this.room);
+
+    const hostBar = document.getElementById('current-room-host-bar');
+    const hostRoomNameEl = document.getElementById('current-room-host-name');
+    const isHostOfActiveRoom = Boolean(isLoggedIn && this.room && this.getMe()?.isHost);
+    if (hostBar) {
+      hostBar.classList.toggle('hidden', !isHostOfActiveRoom);
+    }
+    if (hostRoomNameEl && isHostOfActiveRoom) {
+      hostRoomNameEl.textContent = this.room.id;
+    }
+  }
+
+  bindTwoStepDelete(btn, idleLabel, confirmLabel, onConfirmed) {
+    if (!btn) return;
+    let armTimer = null;
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.classList.add('armed');
+        btn.textContent = confirmLabel;
+        clearTimeout(armTimer);
+        armTimer = setTimeout(() => {
+          btn.dataset.armed = '0';
+          btn.classList.remove('armed');
+          btn.textContent = idleLabel;
+        }, 4000);
+        return;
+      }
+      clearTimeout(armTimer);
+      btn.dataset.armed = '0';
+      btn.classList.remove('armed');
+      btn.disabled = true;
+      btn.textContent = 'Apagando...';
+      try {
+        await onConfirmed();
+      } finally {
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = idleLabel;
+        }
+      }
+    });
+  }
+
+  async deleteRoom(roomId) {
+    const cleanId = String(roomId || '').trim();
+    if (!cleanId) return false;
+    try {
+      const res = await fetch(`/api/rooms/${encodeURIComponent(cleanId)}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: this.authHeaders({ 'X-Requested-With': 'XMLHttpRequest' })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        this.showToast(data.error || 'Não foi possível apagar a sala.', 'danger');
+        return false;
+      }
+      if (!this.room || this.room.id.toLowerCase() !== cleanId.toLowerCase()) {
+        this.showToast(`Sala "${data.deletedRoomId || cleanId}" apagada.`, 'info');
+        await this.refreshMyRooms();
+      }
+      return true;
+    } catch {
+      this.showToast('Erro de conexão ao tentar apagar a sala.', 'danger');
+      return false;
+    }
+  }
+
+  handleRoomDeleted(roomId, deletedBy = '') {
+    const removedActive = Boolean(this.room && (!roomId || this.room.id.toLowerCase() === String(roomId).toLowerCase()));
+    if (removedActive) {
+      this.room = null;
+      this.activeRoomCode = '';
+      this.hasPendingInviteUrl = false;
+      this.socket.lastJoinPayload = null;
+      localStorage.removeItem('sl_last_room');
+      this.remoteScreens.clear();
+      this.spotlightPlayerId = null;
+      document.getElementById('screen-spotlight-modal')?.classList.add('hidden');
+      this.renderGroupScreensDock(true);
+
+      document.getElementById('header-room-title').textContent = 'Sem Sala';
+      document.getElementById('header-room-title')?.removeAttribute('title');
+      document.getElementById('copy-room-link-btn')?.classList.add('hidden');
+      const badgeEl = document.getElementById('header-team-badge');
+      if (badgeEl) {
+        badgeEl.textContent = 'Treinador';
+        badgeEl.classList.add('hidden');
+      }
+      const routesEl = document.getElementById('routes-list');
+      if (routesEl) routesEl.innerHTML = '';
+      const rightEl = document.getElementById('right-panel-content');
+      if (rightEl) rightEl.innerHTML = '';
+      document.getElementById('route-stats-summary').textContent = 'Aguardando sala...';
+
+      try {
+        const cleanUrl = window.location.pathname || '/';
+        if (window.location.search) {
+          window.history.replaceState(null, '', cleanUrl);
+        }
+      } catch {}
+
+      this.updateLevelCapBanner();
+      this.updateRomRandomizerBanner();
+      this.updateChatBarVisibility();
+      this.updateAuthUi();
+      document.getElementById('lobby-modal')?.classList.remove('hidden');
+    }
+
+    this.refreshMyRooms();
+    const byText = deletedBy ? ` por ${deletedBy}` : '';
+    this.showToast(`Sala "${roomId}" apagada${byText}.`, 'info');
   }
 
   async refreshMyRooms() {
@@ -377,6 +491,9 @@ class SoulLinkApp {
         meta.appendChild(title);
         meta.appendChild(sub);
 
+        const actions = document.createElement('div');
+        actions.className = 'my-room-actions';
+
         const joinBtn = document.createElement('button');
         joinBtn.type = 'button';
         joinBtn.className = 'btn-xs btn-primary';
@@ -390,9 +507,20 @@ class SoulLinkApp {
           this.updateCharCounters();
           document.getElementById('join-room-form')?.requestSubmit();
         });
+        actions.appendChild(joinBtn);
+
+        if (r.isHost) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-xs btn-danger-xs';
+          delBtn.textContent = 'Apagar';
+          delBtn.title = `Apagar sala ${r.id}`;
+          this.bindTwoStepDelete(delBtn, 'Apagar', 'Confirmar?', () => this.deleteRoom(r.id));
+          actions.appendChild(delBtn);
+        }
 
         row.appendChild(meta);
-        row.appendChild(joinBtn);
+        row.appendChild(actions);
         listEl.appendChild(row);
       }
 
@@ -468,6 +596,13 @@ class SoulLinkApp {
 
     document.getElementById('auth-tab-login')?.addEventListener('click', () => this.switchAuthTab('login'));
     document.getElementById('auth-tab-register')?.addEventListener('click', () => this.switchAuthTab('register'));
+
+    this.bindTwoStepDelete(
+      document.getElementById('delete-current-room-btn'),
+      'Apagar Sala',
+      'Confirmar Exclusão?',
+      () => this.deleteRoom(this.room?.id)
+    );
 
     document.getElementById('login-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2218,6 +2353,17 @@ class SoulLinkApp {
                 : `<div class="muted" style="margin-bottom:0;">ROM padrão sem patch de Randomizer nesta sala.</div>`
             }
           </div>
+          ${
+            isHost
+              ? `<div class="team-box danger-zone-box" style="margin-top:10px;">
+                   <div class="team-box-header" style="margin-bottom:6px;">
+                     <h4>Gerenciamento da Sala</h4>
+                     <button type="button" id="rules-delete-room-btn" class="btn-xs btn-danger-xs">Apagar Sala</button>
+                   </div>
+                   <div class="muted" style="margin-bottom:0;">Remove esta sala e todo o registro de rotas e auditoria permanentemente.</div>
+                 </div>`
+              : ''
+          }
         </div>
       `;
 
@@ -2230,6 +2376,12 @@ class SoulLinkApp {
             });
           });
         });
+        this.bindTwoStepDelete(
+          document.getElementById('rules-delete-room-btn'),
+          'Apagar Sala',
+          'Confirmar Exclusão?',
+          () => this.deleteRoom(this.room?.id)
+        );
       }
     } else if (this.activeRightTab === 'audit') {
       container.innerHTML = `

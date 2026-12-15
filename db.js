@@ -323,6 +323,28 @@ function createRepository(options = {}) {
     writeLocalRooms(all);
   }
 
+  async function deleteRoom(roomIdOrKey) {
+    await init();
+    const roomKey = String(roomIdOrKey || '').trim().toLowerCase();
+    if (!roomKey) return false;
+
+    if (mode === 'postgres') {
+      const res = await pool.query(
+        `DELETE FROM rooms WHERE room_key = $1`,
+        [roomKey]
+      );
+      return (res.rowCount || 0) > 0;
+    }
+
+    const all = readLocalRooms();
+    if (!Object.prototype.hasOwnProperty.call(all, roomKey)) {
+      return false;
+    }
+    delete all[roomKey];
+    writeLocalRooms(all);
+    return true;
+  }
+
   return {
     mode,
     pool,
@@ -331,7 +353,8 @@ function createRepository(options = {}) {
     findUserByUsername,
     findUserById,
     loadAllRooms,
-    upsertRoom
+    upsertRoom,
+    deleteRoom
   };
 }
 
