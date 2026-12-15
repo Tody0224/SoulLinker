@@ -881,6 +881,50 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (msg.type === 'UPDATE_ROOM_CONFIG') {
+      const nextName = String(msg.playerName || '').trim().slice(0, 20);
+      let changed = false;
+      if (nextName.length >= 2 && nextName !== player.name) {
+        player.name = nextName;
+        changed = true;
+      }
+
+      if (player.isHost && room.hostUserId === player.id) {
+        if (msg.rules && typeof msg.rules === 'object') {
+          const nextRules = sanitizeRules({ ...room.rules, ...msg.rules });
+          if (JSON.stringify(nextRules) !== JSON.stringify(room.rules)) {
+            room.rules = nextRules;
+            changed = true;
+            addAudit(room, 'INFO', `${player.name} atualizou as regras da sala.`);
+          }
+        }
+        if (msg.randomizer && typeof msg.randomizer === 'object') {
+          const prevJson = JSON.stringify(room.randomizer || {});
+          const nextRand = sanitizeRandomizer(msg.randomizer);
+          room.randomizer = nextRand;
+          if (JSON.stringify(nextRand) !== prevJson) {
+            changed = true;
+            addAudit(
+              room,
+              'INFO',
+              nextRand.enabled
+                ? `${player.name} atualizou o Randomizer da sala (Seed: ${nextRand.seed}).`
+                : `${player.name} desativou o Randomizer da sala.`
+            );
+          }
+        }
+        if (typeof msg.password === 'string' && msg.password.length > 0) {
+          room.passwordHash = hashPassword(msg.password.slice(0, 32));
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        broadcastRoom(room);
+      }
+      return;
+    }
+
     if (msg.type === 'ROM_LOADED') {
       player.romHash = msg.romHash || 'loaded';
       const randTag = msg.randomizedSeed ? ` [Randomizer Seed: ${String(msg.randomizedSeed).slice(0, 24)}]` : '';

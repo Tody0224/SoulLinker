@@ -562,28 +562,67 @@ class SoulLinkApp {
       if (document.activeElement === this.bridge.canvas) {
         this.bridge.canvas?.blur();
       }
-      if (this.room) {
+
+      const hasActiveRoom = Boolean(this.room);
+      this.lobbyViewMode = hasActiveRoom ? 'current' : 'switch';
+      this.switchLobbyMode(this.lobbyViewMode);
+
+      if (hasActiveRoom) {
         document.getElementById('input-room-id').value = String(this.room.id || '').slice(0, 32);
         document.getElementById('input-format').value = this.room.format;
         document.getElementById('input-game-version').value = this.room.gameVersion;
+        document.getElementById('current-room-overview-id').textContent = this.room.id;
+        const isComp = isCompetitiveFormat(this.room.format);
+        const formatLabel = this.room.formatMeta?.label || this.room.format;
+        document.getElementById('current-room-overview-meta').textContent = `${formatLabel} • ${this.room.gameVersion.toUpperCase()} • ${this.room.players.length} jogador(es)`;
+        const me = this.getMe();
+        const isHost = Boolean(me?.isHost);
+        const roleTagEl = document.getElementById('current-room-role-tag');
+        if (roleTagEl) {
+          roleTagEl.textContent = isHost ? 'Host da Sala' : 'Membro da Sala';
+          roleTagEl.className = `lobby-role-tag ${isHost ? 'pill-accent' : ''}`;
+        }
         for (const r of RULE_LABELS) {
           const el = document.getElementById(`rule-cfg-${r.key}`);
           if (el && this.room.rules && typeof this.room.rules[r.key] === 'boolean') {
             el.checked = this.room.rules[r.key];
+            el.disabled = !isHost;
           }
         }
         const rand = { ...DEFAULT_RANDOMIZER_CONFIG, ...(this.room.randomizer || {}) };
         const randEnabledEl = document.getElementById('rand-cfg-enabled');
         const randSeedEl = document.getElementById('rand-cfg-seed');
         const randCollapseEl = document.getElementById('randomizer-collapse');
-        if (randEnabledEl) randEnabledEl.checked = Boolean(rand.enabled);
-        if (randSeedEl) randSeedEl.value = String(rand.seed || '').slice(0, 24);
-        if (randCollapseEl && rand.enabled) randCollapseEl.open = true;
+        if (randEnabledEl) {
+          randEnabledEl.checked = Boolean(rand.enabled);
+          randEnabledEl.disabled = !isHost;
+        }
+        if (randSeedEl) {
+          randSeedEl.value = String(rand.seed || '').slice(0, 24);
+          randSeedEl.disabled = !isHost;
+        }
         for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
           const chk = document.getElementById(`rand-cfg-${k}`);
-          if (chk) chk.checked = Boolean(rand[k]);
+          if (chk) {
+            chk.checked = Boolean(rand[k]);
+            chk.disabled = !isHost;
+          }
+        }
+      } else {
+        for (const r of RULE_LABELS) {
+          const el = document.getElementById(`rule-cfg-${r.key}`);
+          if (el) el.disabled = false;
+        }
+        const randEnabledEl = document.getElementById('rand-cfg-enabled');
+        const randSeedEl = document.getElementById('rand-cfg-seed');
+        if (randEnabledEl) randEnabledEl.disabled = false;
+        if (randSeedEl) randSeedEl.disabled = false;
+        for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
+          const chk = document.getElementById(`rand-cfg-${k}`);
+          if (chk) chk.disabled = false;
         }
       }
+
       this.updateTeamSelectVisibility();
       this.updateRandomizerOptionsUi();
       this.updateLobbySubmitLabel();
@@ -594,6 +633,57 @@ class SoulLinkApp {
       }
       document.getElementById('lobby-modal').classList.remove('hidden');
     };
+
+    this.switchLobbyMode = (mode) => {
+      this.lobbyViewMode = mode === 'current' && this.room ? 'current' : 'switch';
+      const isCurrent = this.lobbyViewMode === 'current';
+
+      const tabCurrent = document.getElementById('lobby-tab-current');
+      const tabSwitch = document.getElementById('lobby-tab-switch');
+      const modeTabsWrap = document.getElementById('lobby-mode-tabs');
+      const overviewCard = document.getElementById('current-room-overview');
+      const joinFieldsBox = document.getElementById('join-create-fields-box');
+      const modalCard = document.querySelector('#lobby-modal .modal-card');
+      const titleEl = document.getElementById('lobby-modal-title');
+      const subtitleEl = document.getElementById('lobby-modal-subtitle');
+      const roomIdInput = document.getElementById('input-room-id');
+      const formatSelect = document.getElementById('input-format');
+      const gameSelect = document.getElementById('input-game-version');
+
+      modeTabsWrap?.classList.toggle('hidden', !this.room);
+      tabCurrent?.classList.toggle('active', isCurrent);
+      tabSwitch?.classList.toggle('active', !isCurrent);
+
+      overviewCard?.classList.toggle('hidden', !isCurrent);
+      joinFieldsBox?.classList.toggle('hidden', isCurrent);
+      modalCard?.classList.toggle('room-wide', isCurrent);
+
+      if (roomIdInput) roomIdInput.disabled = isCurrent;
+      if (formatSelect) formatSelect.disabled = isCurrent;
+      if (gameSelect) gameSelect.disabled = isCurrent;
+
+      if (isCurrent && this.room) {
+        if (titleEl) titleEl.textContent = `Configurações da Sala: ${this.room.id}`;
+        if (subtitleEl) subtitleEl.textContent = 'Gerencie as regras, seed do randomizer e nome na sala ativa.';
+      } else {
+        if (titleEl) titleEl.textContent = 'Criar ou Entrar em Sala Soul Link';
+        if (subtitleEl) subtitleEl.textContent = 'Configure sua sala cooperativa ou competitiva antes de iniciar.';
+      }
+
+      this.updateLobbySubmitLabel();
+    };
+
+    document.getElementById('lobby-tab-current')?.addEventListener('click', () => this.switchLobbyMode('current'));
+    document.getElementById('lobby-tab-switch')?.addEventListener('click', () => this.switchLobbyMode('switch'));
+
+    document.getElementById('current-copy-code-btn')?.addEventListener('click', async () => {
+      if (!this.room) return;
+      await this.copyTextToClipboard(this.room.id, 'Código da sala copiado!', document.getElementById('input-room-id'));
+    });
+    document.getElementById('current-copy-link-btn')?.addEventListener('click', async () => {
+      if (!this.room) return;
+      await this.copyRoomInviteLink(this.room.id, this.room.format, this.room.gameVersion);
+    });
 
     document.getElementById('open-lobby-btn').addEventListener('click', openLobbyModal);
     document.getElementById('header-account-btn')?.addEventListener('click', openLobbyModal);
@@ -1030,6 +1120,20 @@ class SoulLinkApp {
       const rawTeam = document.getElementById('input-team').value;
       const team = isCompetitiveFormat(format) ? rawTeam : 'A';
 
+      if (this.room && this.lobbyViewMode === 'current') {
+        this.socket.send({
+          type: 'UPDATE_ROOM_CONFIG',
+          playerName,
+          password,
+          rules,
+          randomizer
+        });
+        localStorage.setItem('sl_player_name', playerName);
+        document.getElementById('lobby-modal').classList.add('hidden');
+        this.showToast('Configurações da sala atualizadas com sucesso!', 'info');
+        return;
+      }
+
       this.activeRoomCode = roomId;
       localStorage.setItem('sl_player_name', playerName);
       localStorage.setItem('sl_last_room', roomId);
@@ -1076,6 +1180,29 @@ class SoulLinkApp {
         return;
       }
       await this.loadRomWithRoomRandomizer(this._lastCleanRomBytes, this._lastCleanRomName || 'pokemon.gba');
+    });
+
+    document.getElementById('download-patched-rom-btn')?.addEventListener('click', () => {
+      if (!this._lastCleanRomBytes) {
+        this.showToast('Nenhuma ROM limpa carregada para exportar.', 'warning');
+        return;
+      }
+      const randConfig = this.room?.randomizer;
+      const res = (randConfig && randConfig.enabled && String(randConfig.seed || '').trim())
+        ? applyRomRandomizer(this._lastCleanRomBytes, randConfig)
+        : { bytes: this._lastCleanRomBytes };
+      const blob = new Blob([res.bytes], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const baseName = (this._lastCleanRomName || 'pokemon.gba').replace(/\.[^/.]+$/, '');
+      const seedTag = randConfig?.enabled && randConfig?.seed ? `_rand_${randConfig.seed}` : '_vanilla';
+      a.download = `${baseName}${seedTag}.gba`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.showToast('ROM patchada exportada com sucesso!', 'info');
     });
 
     const savInput = document.getElementById('sav-file-input');
@@ -1455,6 +1582,11 @@ class SoulLinkApp {
     }
 
     this._lastWarnedRandMismatchSig = '';
+
+    const downloadBtn = document.getElementById('download-patched-rom-btn');
+    if (downloadBtn) {
+      downloadBtn.classList.toggle('hidden', !this._lastCleanRomBytes);
+    }
 
     if (hasRoomRand && this._lastAppliedRandSig === roomSig) {
       btn.classList.add('hidden');

@@ -791,23 +791,23 @@ input:-webkit-autofill:focus {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px;
-  background: rgba(139, 92, 246, 0.12);
-  border-top: 1px solid rgba(139, 92, 246, 0.35);
+  padding: 7px 14px;
+  background: rgba(139, 92, 246, 0.14);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.38);
   font-size: 11px;
   color: #ddd6fe;
   flex-shrink: 0;
 }
 
 .rom-sync-bar.warning {
-  background: rgba(245, 158, 11, 0.14);
-  border-top-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom-color: rgba(245, 158, 11, 0.45);
   color: #fde68a;
 }
 
 .rom-sync-bar.active {
-  background: rgba(16, 185, 129, 0.12);
-  border-top-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.14);
+  border-bottom-color: rgba(16, 185, 129, 0.38);
   color: #a7f3d0;
 }
 
@@ -816,6 +816,14 @@ input:-webkit-autofill:focus {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 500;
+}
+
+.rom-sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .rom-sync-bar .btn-xs {
@@ -1242,10 +1250,183 @@ input:-webkit-autofill:focus {
 }
 
 #lobby-modal .modal-card {
-  max-width: 520px;
-  max-height: calc(100vh - 24px);
-  padding: 15px 18px;
+  max-width: 460px;
+  max-height: calc(100vh - 28px);
+  padding: 18px 22px;
   overflow-y: auto;
+  transition: max-width 0.15s ease;
+}
+
+#lobby-modal .modal-card.room-wide {
+  max-width: min(94vw, 940px);
+}
+
+.lobby-header-row {
+  gap: 14px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.lobby-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lobby-mode-tabs {
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  gap: 4px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 3px;
+}
+
+.lobby-mode-tabs .auth-tab-btn {
+  padding: 5px 11px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.lobby-two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.lobby-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.lobby-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.lobby-section-card {
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-section-card.read-only-card {
+  opacity: 0.85;
+}
+
+.lobby-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lobby-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.lobby-role-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #ddd6fe;
+  flex-shrink: 0;
+}
+
+.current-room-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lobby-join-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-rand-rom-status {
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.lobby-rand-rom-status.active {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+  color: #a7f3d0;
+}
+
+.lobby-rand-rom-status.warning {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fde68a;
+}
+
+.lobby-modal-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.lobby-modal-footer .btn-primary {
+  flex: 1;
+}
+
+.lobby-modal-footer .btn-secondary {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 820px) {
+  .lobby-two-col {
+    grid-template-columns: 1fr;
+  }
+  .lobby-header-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .lobby-header-actions {
+    justify-content: space-between;
+  }
+  .lobby-modal-footer {
+    flex-direction: column;
+  }
+  .lobby-modal-footer .btn-secondary {
+    width: 100%;
+  }
 }
 
 .modal-header {

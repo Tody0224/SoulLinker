@@ -69,6 +69,14 @@
 
     <!-- Centro: Emulador GBA + Telas do Grupo + Controles -->
     <section id="emulator-stage" class="emulator-stage">
+      <div id="rom-sync-bar" class="rom-sync-bar hidden" aria-live="polite">
+        <span id="rom-sync-text" class="rom-sync-text"></span>
+        <div class="rom-sync-actions">
+          <button type="button" id="reapply-randomizer-btn" class="btn-xs btn-primary hidden">Aplicar Randomizer</button>
+          <button type="button" id="download-patched-rom-btn" class="btn-xs hidden">Baixar ROM Patchada (.gba)</button>
+        </div>
+      </div>
+
       <div class="stage-viewports">
         <div class="screen-wrapper">
           <canvas id="gba-screen" width="240" height="160" tabindex="0"></canvas>
@@ -105,11 +113,6 @@
           </div>
           <div id="group-screens-list" class="group-screens-list"></div>
         </div>
-      </div>
-
-      <div id="rom-sync-bar" class="rom-sync-bar hidden" aria-live="polite">
-        <span id="rom-sync-text" class="rom-sync-text"></span>
-        <button type="button" id="reapply-randomizer-btn" class="btn-xs btn-primary hidden">Aplicar Randomizer</button>
       </div>
 
       <!-- Barra de Controles Rápidos do Emulador -->
@@ -247,174 +250,220 @@
         </form>
       </div>
 
-      <!-- ETAPA 2: CRIAÇÃO OU ENTRADA EM SALA -->
+      <!-- ETAPA 2: SALA ATUAL OU ENTRAR/CRIAR SALA -->
       <div id="room-step" class="room-step hidden">
-        <div class="modal-header">
-          <h2>Criar ou Entrar em Sala Soul Link</h2>
-          <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
-        </div>
-
-        <div class="auth-logged-bar">
-          <div class="auth-logged-info">
-            <span>Conectado como <strong id="logged-username-text">@Treinador</strong></span>
-            <span id="db-mode-caption" class="auth-db-caption">Banco de dados conectado</span>
+        <div class="modal-header lobby-header-row">
+          <div>
+            <h2 id="lobby-modal-title">Criar ou Entrar em Sala Soul Link</h2>
+            <p id="lobby-modal-subtitle" class="auth-subtitle">Configure sua sala cooperativa ou competitiva antes de iniciar.</p>
           </div>
-          <button type="button" id="logout-btn" class="btn-xs">Sair / Trocar Conta</button>
-        </div>
-
-        <div id="my-rooms-section" class="my-rooms-section hidden">
-          <div class="my-rooms-title">Suas Salas Salvas</div>
-          <div id="my-rooms-list" class="my-rooms-list"></div>
-        </div>
-
-        <div id="current-room-host-bar" class="current-room-host-bar hidden">
-          <div class="current-room-host-info">
-            <span>Sala ativa: <strong id="current-room-host-name"></strong></span>
-            <span class="auth-db-caption">Como Host, você pode encerrar e apagar esta sala definitivamente.</span>
+          <div class="lobby-header-actions">
+            <div id="lobby-mode-tabs" class="lobby-mode-tabs hidden" role="tablist">
+              <button type="button" id="lobby-tab-current" class="auth-tab-btn active" role="tab" aria-selected="true">Sala Atual</button>
+              <button type="button" id="lobby-tab-switch" class="auth-tab-btn" role="tab" aria-selected="false">Trocar / Criar Sala</button>
+            </div>
+            <button type="button" id="close-lobby-btn" class="icon-btn hidden">X</button>
           </div>
-          <button type="button" id="delete-current-room-btn" class="btn-xs btn-danger-xs">Apagar Sala</button>
         </div>
 
         <form id="join-room-form">
-          <div class="form-grid">
-            <label id="player-name-field" class="full-span-field">
-              <span class="field-label-row">
-                <span>Seu Nome na Sala</span>
-                <span class="char-counter" data-counter-for="input-player-name">9/20</span>
-              </span>
-              <input id="input-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
-            </label>
-            <label id="team-select-field" class="hidden">
-              Seu Time
-              <select id="input-team">
-                <option value="A">Time A</option>
-                <option value="B">Time B</option>
-                <option id="team-c-option" value="C" hidden disabled>Time C (apenas 2v2v2)</option>
-              </select>
-            </label>
-            <label class="full-span-field">
-              <span class="field-label-row">
-                <span>Código da Sala</span>
-                <span class="char-counter" data-counter-for="input-room-id">12/32</span>
-              </span>
-              <div class="code-input-row">
-                <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="emerald-link" placeholder="3 a 32 caracteres" />
-                <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
-                <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
-                <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
+          <div class="lobby-two-col">
+            <!-- COLUNA ESQUERDA: CONTA, SALA ATUAL OU ENTRAR/CRIAR -->
+            <div class="lobby-col lobby-col-left">
+              <div class="auth-logged-bar">
+                <div class="auth-logged-info">
+                  <span>Conectado como <strong id="logged-username-text">@Treinador</strong></span>
+                  <span id="db-mode-caption" class="auth-db-caption">Banco de dados conectado</span>
+                </div>
+                <button type="button" id="logout-btn" class="btn-xs">Sair / Trocar Conta</button>
               </div>
-            </label>
-            <label>
-              Formato da Disputa
-              <select id="input-format">
-                <option value="2v2">Competitivo 2v2 — 2 Times de 2 (4 Jogadores)</option>
-                <option value="2v2v2">Competitivo 2v2v2 — 3 Times de 2 (6 Jogadores)</option>
-                <option value="3v3">Competitivo 3v3 — 2 Times de 3 (6 Jogadores)</option>
-                <option value="coop2">Cooperativo — 2 Jogadores</option>
-                <option value="coop3">Cooperativo — 3 Jogadores</option>
-                <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição)</option>
-              </select>
-            </label>
-            <label>
-              Jogo Base
-              <select id="input-game-version">
-                <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
-                <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-              </select>
-            </label>
-            <label class="full-span-field">
-              <span class="field-label-row">
-                <span>Senha da Sala (Opcional)</span>
-                <span class="char-counter" data-counter-for="input-room-password">0/32</span>
-              </span>
-              <input id="input-room-password" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
-            </label>
-          </div>
 
-          <details class="rules-collapse">
-            <summary class="rules-summary">Regras da Sala (Opcional) ▾</summary>
-            <div class="rules-grid">
-              <label class="chk-row">
-                <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-                <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
+              <label id="player-name-field" class="lobby-field">
+                <span class="field-label-row">
+                  <span>Seu Nome na Sala</span>
+                  <span class="char-counter" data-counter-for="input-player-name">9/20</span>
+                </span>
+                <input id="input-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
               </label>
-              <label class="chk-row">
-                <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
-                <span><strong>Proibir Itens em Batalha</strong></span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-                <span><strong>Pokémon Morreu = Release</strong></span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-syncNicknames" type="checkbox" checked />
-                <span><strong>Apelidos Sincronizados</strong></span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
-                <span><strong>1º Encontro por Rota</strong></span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-dupesClause" type="checkbox" checked />
-                <span><strong>Dupes Clause</strong></span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-enforceLevelCap" type="checkbox" checked />
-                <span><strong>Bloquear XP no Level Cap</strong> (RAM)</span>
-              </label>
-              <label class="chk-row">
-                <input id="rule-cfg-notifyAllItems" type="checkbox" />
-                <span><strong>Notificar Todos os Itens</strong></span>
-              </label>
-            </div>
-          </details>
 
-          <details id="randomizer-collapse" class="rules-collapse">
-            <summary class="rules-summary">Randomizer da Sala (Seed) ▾</summary>
-            <div class="randomizer-config-wrap">
-              <label class="chk-row randomizer-master-row">
-                <input id="rand-cfg-enabled" type="checkbox" />
-                <span><strong>Ativar Randomizer por Seed nesta sala</strong></span>
-              </label>
-              <div id="rand-options-box" class="randomizer-options-box disabled">
-                <label class="seed-field-label">
-                  <span class="field-label-row">
-                    <span>Seed Compartilhada</span>
-                    <span class="char-counter" data-counter-for="rand-cfg-seed">0/24</span>
-                  </span>
-                  <div class="code-input-row">
-                    <input id="rand-cfg-seed" type="text" maxlength="24" placeholder="Ex: HOENN-2026 (máx. 24)" />
-                    <button type="button" id="generate-seed-btn" class="btn-xs" title="Gerar Seed aleatória">Gerar Seed</button>
+              <!-- MODO A: QUANDO JÁ ESTÁ NA SALA (CONFIGURAR SALA ATUAL) -->
+              <div id="current-room-overview" class="lobby-section-card hidden">
+                <div class="lobby-section-head">
+                  <div>
+                    <div class="lobby-section-title">Sala Ativa: <strong id="current-room-overview-id">-</strong></div>
+                    <div id="current-room-overview-meta" class="auth-db-caption">-</div>
                   </div>
-                </label>
-                <div class="rules-grid">
-                  <label class="chk-row">
-                    <input id="rand-cfg-wild" type="checkbox" checked />
-                    <span><strong>Encontros Selvagens</strong></span>
+                  <span id="current-room-role-tag" class="lobby-role-tag">Host</span>
+                </div>
+
+                <div class="current-room-actions-row">
+                  <button type="button" id="current-copy-code-btn" class="btn-xs">Copiar Código</button>
+                  <button type="button" id="current-copy-link-btn" class="btn-xs">Copiar Link de Convite</button>
+                </div>
+
+                <div id="current-room-host-bar" class="current-room-host-bar hidden">
+                  <div class="current-room-host-info">
+                    <span>Gerenciamento de Host: <strong id="current-room-host-name"></strong></span>
+                    <span class="auth-db-caption">Encerra e remove esta sala definitivamente para todos.</span>
+                  </div>
+                  <button type="button" id="delete-current-room-btn" class="btn-xs btn-danger-xs">Apagar Sala</button>
+                </div>
+              </div>
+
+              <!-- MODO B: QUANDO NÃO ESTÁ NA SALA OU QUER TROCAR/CRIAR OUTRA -->
+              <div id="join-create-fields-box" class="lobby-join-fields">
+                <div id="my-rooms-section" class="my-rooms-section hidden">
+                  <div class="my-rooms-title">Suas Salas Salvas</div>
+                  <div id="my-rooms-list" class="my-rooms-list"></div>
+                </div>
+
+                <div class="form-grid">
+                  <label class="full-span-field">
+                    <span class="field-label-row">
+                      <span>Código da Sala</span>
+                      <span class="char-counter" data-counter-for="input-room-id">12/32</span>
+                    </span>
+                    <div class="code-input-row">
+                      <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="emerald-link" placeholder="3 a 32 caracteres" />
+                      <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código seguro">Gerar</button>
+                      <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar Código</button>
+                      <button type="button" id="copy-link-btn" class="btn-xs" title="Copiar link de convite da sala">Copiar Link</button>
+                    </div>
                   </label>
-                  <label class="chk-row">
-                    <input id="rand-cfg-starters" type="checkbox" checked />
-                    <span><strong>Pokémon Iniciais</strong></span>
+                  <label>
+                    Formato da Disputa
+                    <select id="input-format">
+                      <option value="2v2">Competitivo 2v2 — 2 Times de 2 (4 Jogadores)</option>
+                      <option value="2v2v2">Competitivo 2v2v2 — 3 Times de 2 (6 Jogadores)</option>
+                      <option value="3v3">Competitivo 3v3 — 2 Times de 3 (6 Jogadores)</option>
+                      <option value="coop2">Cooperativo — 2 Jogadores</option>
+                      <option value="coop3">Cooperativo — 3 Jogadores</option>
+                      <option value="coop4" selected>Cooperativo — 4 Jogadores (Sem Competição)</option>
+                    </select>
                   </label>
-                  <label class="chk-row">
-                    <input id="rand-cfg-trainers" type="checkbox" checked />
-                    <span><strong>Treinadores e Líderes</strong></span>
+                  <label>
+                    Jogo Base
+                    <select id="input-game-version">
+                      <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
+                      <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
+                    </select>
                   </label>
-                  <label class="chk-row">
-                    <input id="rand-cfg-items" type="checkbox" />
-                    <span><strong>Itens no Chão</strong> (Seguro)</span>
-                  </label>
-                  <label class="chk-row full-span-chk">
-                    <input id="rand-cfg-fixImpossibleEvos" type="checkbox" checked />
-                    <span><strong>Liberar Evoluções por Troca por Nível</strong></span>
+                  <label id="team-select-field" class="hidden full-span-field">
+                    Seu Time
+                    <select id="input-team">
+                      <option value="A">Time A</option>
+                      <option value="B">Time B</option>
+                      <option id="team-c-option" value="C" hidden disabled>Time C (apenas 2v2v2)</option>
+                    </select>
                   </label>
                 </div>
               </div>
-            </div>
-          </details>
 
-          <div class="modal-footer">
+              <label id="room-password-field" class="lobby-field">
+                <span class="field-label-row">
+                  <span id="room-password-label">Senha da Sala (Opcional)</span>
+                  <span class="char-counter" data-counter-for="input-room-password">0/32</span>
+                </span>
+                <input id="input-room-password" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
+              </label>
+            </div>
+
+            <!-- COLUNA DIREITA: REGRAS & RANDOMIZER DA SALA -->
+            <div class="lobby-col lobby-col-right">
+              <div id="lobby-rules-card" class="lobby-section-card">
+                <div class="lobby-section-head">
+                  <div class="lobby-section-title">Regras da Sala</div>
+                  <span id="lobby-rules-scope-note" class="auth-db-caption">Aplicadas para todos os jogadores</span>
+                </div>
+                <div class="rules-grid">
+                  <label class="chk-row">
+                    <input id="rule-cfg-forceSetMode" type="checkbox" checked />
+                    <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
+                    <span><strong>Proibir Itens em Batalha</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+                    <span><strong>Pokémon Morreu = Release</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-syncNicknames" type="checkbox" checked />
+                    <span><strong>Apelidos Sincronizados</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
+                    <span><strong>1º Encontro por Rota</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-dupesClause" type="checkbox" checked />
+                    <span><strong>Dupes Clause</strong></span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-enforceLevelCap" type="checkbox" checked />
+                    <span><strong>Bloquear XP no Level Cap</strong> (RAM)</span>
+                  </label>
+                  <label class="chk-row">
+                    <input id="rule-cfg-notifyAllItems" type="checkbox" />
+                    <span><strong>Notificar Todos os Itens</strong></span>
+                  </label>
+                </div>
+              </div>
+
+              <div id="randomizer-config-card" class="lobby-section-card">
+                <div class="lobby-section-head">
+                  <div class="lobby-section-title">Randomizer da Sala (Seed)</div>
+                  <span class="auth-db-caption">Patch local automático na ROM .gba</span>
+                </div>
+                <div class="randomizer-config-wrap">
+                  <label class="chk-row randomizer-master-row">
+                    <input id="rand-cfg-enabled" type="checkbox" />
+                    <span><strong>Ativar Randomizer por Seed nesta sala</strong></span>
+                  </label>
+                  <div id="rand-options-box" class="randomizer-options-box disabled">
+                    <label class="seed-field-label">
+                      <span class="field-label-row">
+                        <span>Seed Compartilhada</span>
+                        <span class="char-counter" data-counter-for="rand-cfg-seed">0/24</span>
+                      </span>
+                      <div class="code-input-row">
+                        <input id="rand-cfg-seed" type="text" maxlength="24" placeholder="Ex: HOENN-2026 (máx. 24)" />
+                        <button type="button" id="generate-seed-btn" class="btn-xs" title="Gerar Seed aleatória">Gerar Seed</button>
+                      </div>
+                    </label>
+                    <div class="rules-grid">
+                      <label class="chk-row">
+                        <input id="rand-cfg-wild" type="checkbox" checked />
+                        <span><strong>Encontros Selvagens</strong></span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-starters" type="checkbox" checked />
+                        <span><strong>Pokémon Iniciais</strong></span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-trainers" type="checkbox" checked />
+                        <span><strong>Treinadores e Líderes</strong></span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-items" type="checkbox" />
+                        <span><strong>Itens no Chão</strong> (Seguro)</span>
+                      </label>
+                      <label class="chk-row full-span-chk">
+                        <input id="rand-cfg-fixImpossibleEvos" type="checkbox" checked />
+                        <span><strong>Liberar Evoluções por Troca por Nível</strong></span>
+                      </label>
+                    </div>
+                  </div>
+                  <div id="lobby-rand-rom-status" class="lobby-rand-rom-status"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer lobby-modal-footer">
             <button type="submit" id="join-room-submit-btn" class="btn-primary full-width">Criar / Entrar na Sala &amp; Iniciar Monitoramento</button>
+            <button type="button" id="save-and-apply-rom-btn" class="btn-secondary hidden">Salvar &amp; Aplicar na ROM Atual</button>
           </div>
         </form>
       </div>
