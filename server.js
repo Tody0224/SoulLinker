@@ -821,7 +821,7 @@ wss.on('connection', (ws, req) => {
           room,
           record.linkStatus === 'LINKED' ? 'LINK' : 'CAPTURE',
           record.linkStatus === 'LINKED'
-            ? `🔗 Soul Link formado em ${routeName}${teamTag} — "${record.syncedNickname}"!`
+            ? `Soul Link formado em ${routeName}${teamTag} — "${record.syncedNickname}"!`
             : `${player.name} capturou ${msg.pokemon.nickname || msg.pokemon.speciesName} em ${routeName}.`
         );
         broadcastRoom(room);
@@ -889,7 +889,7 @@ wss.on('connection', (ws, req) => {
       addAudit(
         room,
         'DEATH',
-        `💀 ${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}${teamTag}!`
+        `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}${teamTag}!`
       );
       broadcastRoom(room);
       return;
@@ -952,7 +952,7 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type === 'RULE_VIOLATION') {
       const detail = String(msg.detail || 'Infração de regra detectada.').slice(0, 200);
-      addAudit(room, 'VIOLATION', `🚨 ${player.name}: ${detail}`);
+      addAudit(room, 'VIOLATION', `${player.name}: ${detail}`);
       broadcastRoom(room, {
         type: 'VIOLATION_ALERT',
         player: player.name,

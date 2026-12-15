@@ -1011,7 +1011,7 @@ class SoulLinkApp {
       quickMuteBtn.classList.toggle('muted', muted);
     }
     if (menuMuteBtn) {
-      menuMuteBtn.textContent = muted ? '🔊 Ativar Áudio' : '🔇 Silenciar Áudio';
+      menuMuteBtn.textContent = muted ? 'Ativar Áudio' : 'Silenciar Áudio';
     }
   }
 
