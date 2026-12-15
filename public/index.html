@@ -150,7 +150,7 @@
               <button type="button" id="mute-audio-btn" class="dropdown-item">Silenciar Áudio</button>
               <button type="button" id="import-sav-btn" class="dropdown-item">Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item">Exportar .sav</button>
-              <button type="button" id="toggle-filter-btn" class="dropdown-item">Filtro: Pixelado (Nítido)</button>
+              <button type="button" id="toggle-filter-btn" class="dropdown-item">Filtro: Suave (Nítido)</button>
             </div>
           </div>
         </div>
@@ -268,13 +268,13 @@
         </div>
 
         <!-- FORMULÁRIO 1: SALA ATUAL (CONFIGURAR / SALVAR) -->
-        <form id="current-room-form" class="lobby-subform">
+        <form id="current-room-form" class="lobby-subform hidden">
           <div class="lobby-two-col">
             <div class="lobby-col lobby-col-left">
               <div class="auth-logged-bar">
                 <div class="auth-logged-info">
                   <span>Conectado como <strong id="logged-username-text-curr">@Treinador</strong></span>
-                  <span class="auth-db-caption">Banco de dados conectado</span>
+                  <span id="db-mode-caption-curr" class="auth-db-caption">Banco de dados conectado</span>
                 </div>
                 <button type="button" id="logout-btn-curr" class="btn-xs">Sair / Trocar Conta</button>
               </div>
@@ -416,7 +416,7 @@
         </form>
 
         <!-- FORMULÁRIO 2: CRIAR / ENTRAR EM SALA -->
-        <form id="join-room-form" class="lobby-subform hidden">
+        <form id="join-room-form" class="lobby-subform">
           <div class="lobby-two-col">
             <div class="lobby-col lobby-col-left">
               <div class="auth-logged-bar">
