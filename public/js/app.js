@@ -1120,22 +1120,14 @@ class SoulLinkApp {
     });
 
     for (const suffix of ['', '-curr']) {
-      document.getElementById(`generate-seed-btn${suffix}`)?.addEventListener('click', () => {
-        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        let seed = 'SEED-';
-        for (let i = 0; i < 6; i++) seed += chars[Math.floor(Math.random() * chars.length)];
+      document.getElementById(`copy-seed-btn${suffix}`)?.addEventListener('click', async () => {
         const seedEl = document.getElementById(`rand-cfg-seed${suffix}`);
-        if (seedEl) {
-          seedEl.value = seed;
-          this.updateCharCounters();
+        const val = seedEl?.value?.trim() || '';
+        if (!val) {
+          this.showToast('Nenhuma seed preenchida para copiar.', 'warning');
+          return;
         }
-        const enabledEl = document.getElementById(`rand-cfg-enabled${suffix}`);
-        if (enabledEl && !enabledEl.checked) {
-          enabledEl.checked = true;
-          this.updateRandomizerOptionsUi();
-        }
-        if (suffix === '-curr') this.updateCurrRomPatchStatus();
-        this.showToast(`Seed gerada: ${seed}`, 'info');
+        await this.copyTextToClipboard(val, `Seed "${val}" copiada para a área de transferência!`);
       });
 
       document.getElementById(`rand-cfg-enabled${suffix}`)?.addEventListener('change', (e) => {
