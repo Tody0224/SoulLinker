@@ -6,13 +6,13 @@ import { applyRomRandomizer, DEFAULT_RANDOMIZER_CONFIG } from './emulator/rom-ra
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
 const RULE_LABELS = [
-  { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Bloqueia o estilo SHIFT direto na RAM do jogo.' },
+  { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Bloqueia o estilo SHIFT no jogo.' },
   { key: 'noItemsInBattle', title: 'Proibir Itens em Batalha', desc: 'Audita uso de cura/itens durante combates (Pokébolas liberadas).' },
   { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
   { key: 'syncNicknames', title: 'Apelidos Obrigatórios e Sincronizados', desc: 'Sincroniza e injeta o apelido nos parceiros do mesmo time.' },
   { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.' },
   { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' },
-  { key: 'enforceLevelCap', title: 'Bloquear XP no Level Cap (RAM)', desc: 'Trava o XP na RAM no teto do próximo ginásio (desmarcado: apenas alerta).' },
+  { key: 'enforceLevelCap', title: 'Bloquear XP no Level Cap', desc: 'Impede ganho de XP acima do teto do próximo ginásio.' },
   { key: 'notifyAllItems', title: 'Notificar Todos os Itens', desc: 'Desmarcado: alerta itens raros, TMs, pedras e itens-chave; marcado: todos os itens.' }
 ];
 
@@ -1437,17 +1437,7 @@ class SoulLinkApp {
       );
     });
 
-    document.getElementById('demo-rom-btn').addEventListener('click', () => {
-      this._lastCleanRomBytes = null;
-      this._lastCleanRomName = '';
-      this._lastAppliedRandSig = '';
-      this._lastRandomizerSummary = [];
-      this._lastRandomizerWarnings = [];
-      const info = this.bridge.activateSandboxDemo(
-        this.room?.gameVersion === 'firered' ? 'Pokemon_FireRed.gba' : 'Pokemon_Emerald.gba'
-      );
-      this.onRomReady(info);
-    });
+    
 
     document.getElementById('export-sav-btn').addEventListener('click', () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
@@ -1952,18 +1942,14 @@ class SoulLinkApp {
   updateLevelCapBanner(party = []) {
     const banner = document.getElementById('level-cap-banner');
     const valEl = document.getElementById('level-cap-value');
-    const modeEl = document.getElementById('level-cap-mode-badge');
     const gymEl = document.getElementById('level-cap-gym-label');
-    if (!banner || !valEl || !modeEl || !gymEl) return;
+    if (!banner || !valEl || !gymEl) return;
 
     const gameVer = this.room?.gameVersion || document.getElementById('input-game-version')?.value || 'emerald';
     const badges = Number.isFinite(Number(this.currentBadgesCount)) ? Number(this.currentBadgesCount) : 0;
     const capInfo = this.currentLevelCapInfo || getLevelCapInfo(gameVer, badges);
-    const enforceRam = this.room?.rules ? Boolean(this.room.rules.enforceLevelCap) : true;
 
     valEl.textContent = `Lv. ${capInfo.cap}`;
-    modeEl.textContent = enforceRam ? 'Trava RAM' : 'Apenas Aviso';
-    modeEl.className = `pill ${enforceRam ? 'pill-accent' : ''}`;
     gymEl.textContent = `${capInfo.gym} · ${badges}/8 insígnias`;
 
     const anyAtOrOverCap = Array.isArray(party) && party.some((m) => m.level >= capInfo.cap);

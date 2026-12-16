@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Nuzlocke SoulLink Online — Emulador GBA & Monitor Multiplayer</title>
-  <meta name="description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado e Sincronização de RAM." />
+  <meta name="description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado." />
   <meta property="og:title" content="Nuzlocke SoulLink Online" />
-  <meta property="og:description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado e Sincronização de RAM." />
+  <meta property="og:description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado." />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -21,7 +21,7 @@
       <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
       <span id="header-format-badge" class="pill pill-accent">EMERALD</span>
       <span id="header-team-badge" class="pill hidden">Treinador</span>
-      <span id="header-levelcap-badge" class="pill pill-accent" title="Teto de Nível Atual na RAM">Lv. 15 (1º Ginásio)</span>
+      <span id="header-levelcap-badge" class="pill pill-accent" title="Teto de Nível Atual">Lv. 15 (1º Ginásio)</span>
     </div>
 
     <div class="topbar-right">
@@ -87,13 +87,12 @@
           <div id="rom-overlay" class="rom-overlay">
             <div class="rom-card">
               <h2>Carregar ROM de Pokémon (.gba)</h2>
-              <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar e sincronizar a RAM em tempo real.</p>
+              <p>O emulador open-source <strong>mGBA (WebAssembly)</strong> está integrado. Selecione sua ROM <strong>.gba</strong> local para jogar.</p>
               <div id="rom-randomizer-banner" class="rom-randomizer-banner hidden"></div>
               <input id="rom-file-input" type="file" accept=".gba" hidden />
               <input id="sav-file-input" type="file" accept=".sav" hidden />
               <div class="rom-actions">
                 <button id="select-rom-btn" class="btn-primary">Selecionar ROM .gba</button>
-                <button id="demo-rom-btn" class="btn-secondary">Modo Sandbox (Sem ROM)</button>
               </div>
             </div>
           </div>
@@ -319,7 +318,7 @@
                 <div class="rules-grid">
                   <label class="chk-row">
                     <input id="rule-cfg-forceSetMode-curr" type="checkbox" checked />
-                    <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
+                    <span><strong>Modo SET Obrigatório</strong></span>
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-noItemsInBattle-curr" type="checkbox" checked />
@@ -343,7 +342,7 @@
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-enforceLevelCap-curr" type="checkbox" checked />
-                    <span><strong>Bloquear XP no Level Cap</strong> (RAM)</span>
+                    <span><strong>Bloquear XP no Level Cap</strong></span>
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-notifyAllItems-curr" type="checkbox" />
@@ -569,7 +568,7 @@
                 <div class="rules-grid">
                   <label class="chk-row">
                     <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-                    <span><strong>Modo SET Obrigatório</strong> (RAM)</span>
+                    <span><strong>Modo SET Obrigatório</strong></span>
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
@@ -593,7 +592,7 @@
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-enforceLevelCap" type="checkbox" checked />
-                    <span><strong>Bloquear XP no Level Cap</strong> (RAM)</span>
+                    <span><strong>Bloquear XP no Level Cap</strong></span>
                   </label>
                   <label class="chk-row">
                     <input id="rule-cfg-notifyAllItems" type="checkbox" />
