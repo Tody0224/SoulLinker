@@ -21,6 +21,7 @@
       <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
       <span id="header-format-badge" class="pill pill-accent">EMERALD</span>
       <span id="header-team-badge" class="pill hidden">Treinador</span>
+      <span id="header-levelcap-badge" class="pill pill-accent" title="Teto de Nível Atual na RAM">Lv. 15 (1º Ginásio)</span>
     </div>
 
     <div class="topbar-right">
@@ -42,7 +43,6 @@
       <div id="level-cap-banner" class="level-cap-banner" aria-live="polite">
         <div class="level-cap-row">
           <span class="level-cap-title">Teto Atual: <strong id="level-cap-value" class="tabular-nums">Lv. 15</strong></span>
-          <span id="level-cap-mode-badge" class="pill pill-accent">Trava RAM</span>
         </div>
         <div id="level-cap-gym-label" class="level-cap-sub">1º Ginásio (Roxanne) · 0/8 insígnias</div>
       </div>
@@ -54,8 +54,8 @@
         </div>
         <input id="route-search" type="search" maxlength="40" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." />
         <div class="filter-pills">
-          <button class="filter-btn active" data-route-filter="ALL">Todas</button>
-          <button class="filter-btn" data-route-filter="AVAILABLE">Disponíveis</button>
+          <button class="filter-btn" data-route-filter="ALL">Todas</button>
+          <button class="filter-btn active" data-route-filter="AVAILABLE">Disponíveis</button>
           <button class="filter-btn" data-route-filter="LINKED">Vinculadas</button>
           <button class="filter-btn" data-route-filter="DEAD">Mortas</button>
         </div>
@@ -299,14 +299,6 @@
                 <div class="current-room-actions-row">
                   <button type="button" id="current-copy-code-btn" class="btn-xs">Copiar Código</button>
                   <button type="button" id="current-copy-link-btn" class="btn-xs">Copiar Link de Convite</button>
-                </div>
-
-                <div id="current-room-host-bar" class="current-room-host-bar hidden">
-                  <div class="current-room-host-info">
-                    <span>Gerenciamento de Host: <strong id="current-room-host-name"></strong></span>
-                    <span class="auth-db-caption">Encerra e remove esta sala definitivamente para todos.</span>
-                  </div>
-                  <button type="button" id="delete-current-room-btn" class="btn-xs btn-danger-xs">Apagar Sala</button>
                 </div>
               </div>
 
@@ -618,10 +610,10 @@
                 </div>
                 <div class="randomizer-config-wrap">
                   <label class="chk-row randomizer-master-row">
-                    <input id="rand-cfg-enabled" type="checkbox" />
+                    <input id="rand-cfg-enabled" type="checkbox" checked />
                     <span><strong>Ativar Randomizer por Seed nesta sala</strong></span>
                   </label>
-                  <div id="rand-options-box" class="randomizer-options-box disabled">
+                  <div id="rand-options-box" class="randomizer-options-box">
                     <label class="seed-field-label">
                       <span class="field-label-row">
                         <span>Seed Compartilhada</span>

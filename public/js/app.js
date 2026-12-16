@@ -51,7 +51,7 @@ class SoulLinkApp {
     this.myRooms = [];
 
     this.room = null;
-    this.routeFilter = 'ALL';
+    this.routeFilter = 'AVAILABLE';
     this.routeSearch = '';
     this.expandAllRoutes = false;
     this.activeRightTab = 'teams';
