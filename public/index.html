@@ -514,52 +514,59 @@
                 <input id="input-player-name" type="text" required minlength="2" maxlength="20" value="Treinador" placeholder="2 a 20 caracteres" />
               </label>
 
-              <div class="form-grid">
-                <label class="full-span-field">
+              <div class="lobby-section-card create-room-config-card">
+                <div class="lobby-section-head">
+                  <div class="lobby-section-title">Configurações da Nova Sala</div>
+                  <span class="auth-db-caption">Código, formato e acesso</span>
+                </div>
+
+                <div class="form-grid">
+                  <label class="full-span-field">
+                    <span class="field-label-row">
+                      <span>Código da Nova Sala</span>
+                      <span class="char-counter" data-counter-for="input-room-id">0/32</span>
+                    </span>
+                    <div class="code-input-row">
+                      <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="" placeholder="Ex: SOUL-HOENN-01" />
+                      <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código aleatório">Gerar</button>
+                    </div>
+                  </label>
+                  <label>
+                    Formato da Disputa
+                    <select id="input-format">
+                      <option value="2v2">Competitivo 2v2 — 2 Times de 2</option>
+                      <option value="2v2v2">Competitivo 2v2v2 — 3 Times de 2</option>
+                      <option value="3v3">Competitivo 3v3 — 2 Times de 3</option>
+                      <option value="coop2">Cooperativo — 2 Jogadores</option>
+                      <option value="coop3">Cooperativo — 3 Jogadores</option>
+                      <option value="coop4" selected>Cooperativo — 4 Jogadores</option>
+                    </select>
+                  </label>
+                  <label>
+                    Jogo Base
+                    <select id="input-game-version">
+                      <option value="emerald" selected>Pokémon Emerald</option>
+                      <option value="firered">Pokémon FireRed/LeafGreen</option>
+                    </select>
+                  </label>
+                  <label id="team-select-field" class="hidden full-span-field">
+                    Seu Time
+                    <select id="input-team">
+                      <option value="A">Time A</option>
+                      <option value="B">Time B</option>
+                      <option id="team-c-option" value="C" hidden disabled>Time C</option>
+                    </select>
+                  </label>
+                </div>
+
+                <label class="lobby-field create-room-password-field">
                   <span class="field-label-row">
-                    <span>Código da Nova Sala</span>
-                    <span class="char-counter" data-counter-for="input-room-id">0/32</span>
+                    <span>Senha da Sala (Opcional)</span>
+                    <span class="char-counter" data-counter-for="input-room-password">0/32</span>
                   </span>
-                  <div class="code-input-row">
-                    <input id="input-room-id" type="text" required minlength="3" maxlength="32" value="" placeholder="Ex: SOUL-HOENN-01" />
-                    <button type="button" id="generate-code-btn" class="btn-xs" title="Gerar código aleatório">Gerar</button>
-                  </div>
-                </label>
-                <label>
-                  Formato da Disputa
-                  <select id="input-format">
-                    <option value="2v2">Competitivo 2v2 — 2 Times de 2</option>
-                    <option value="2v2v2">Competitivo 2v2v2 — 3 Times de 2</option>
-                    <option value="3v3">Competitivo 3v3 — 2 Times de 3</option>
-                    <option value="coop2">Cooperativo — 2 Jogadores</option>
-                    <option value="coop3">Cooperativo — 3 Jogadores</option>
-                    <option value="coop4" selected>Cooperativo — 4 Jogadores</option>
-                  </select>
-                </label>
-                <label>
-                  Jogo Base
-                  <select id="input-game-version">
-                    <option value="emerald" selected>Pokémon Emerald</option>
-                    <option value="firered">Pokémon FireRed/LeafGreen</option>
-                  </select>
-                </label>
-                <label id="team-select-field" class="hidden full-span-field">
-                  Seu Time
-                  <select id="input-team">
-                    <option value="A">Time A</option>
-                    <option value="B">Time B</option>
-                    <option id="team-c-option" value="C" hidden disabled>Time C</option>
-                  </select>
+                  <input id="input-room-password" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
                 </label>
               </div>
-
-              <label class="lobby-field">
-                <span class="field-label-row">
-                  <span>Senha da Sala (Opcional)</span>
-                  <span class="char-counter" data-counter-for="input-room-password">0/32</span>
-                </span>
-                <input id="input-room-password" type="password" placeholder="Opcional (máx. 32 caracteres)" maxlength="32" autocomplete="new-password" />
-              </label>
             </div>
 
             <div class="lobby-col lobby-col-right">
