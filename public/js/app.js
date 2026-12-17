@@ -100,11 +100,9 @@ class SoulLinkApp {
       if (currNameEl) currNameEl.value = cleanName;
     }
     const enterRoomInput = document.getElementById('input-enter-room-id');
-    const createRoomInput = document.getElementById('input-room-id');
     if (urlRoom) {
       const cleanUrlRoom = urlRoom.slice(0, 32);
       if (enterRoomInput) enterRoomInput.value = cleanUrlRoom;
-      if (createRoomInput) createRoomInput.value = cleanUrlRoom;
     } else if (savedRoom) {
       if (enterRoomInput) enterRoomInput.value = savedRoom.slice(0, 32);
     }
@@ -1095,17 +1093,6 @@ class SoulLinkApp {
       true
     );
 
-    document.getElementById('generate-code-btn').addEventListener('click', () => {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let code = 'SOUL-';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      code += '-';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      document.getElementById('input-room-id').value = code;
-      this.updateCharCounters();
-      this.showToast('Código de sala seguro gerado!', 'info');
-    });
-
     document.querySelectorAll('[data-counter-for]').forEach((counterEl) => {
       const targetId = counterEl.dataset.counterFor;
       const inputEl = document.getElementById(targetId);
@@ -1290,16 +1277,17 @@ class SoulLinkApp {
       }
 
       const playerName = (document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador').trim().slice(0, 20);
-      const roomId = (document.getElementById('input-room-id').value || '').trim().slice(0, 32);
+      const rawRoomId = (document.getElementById('input-room-id').value || '').trim().slice(0, 32);
       const password = (document.getElementById('input-room-password').value || '').slice(0, 32);
       if (playerName.length < 2) {
         this.showToast('Seu nome na sala deve ter pelo menos 2 caracteres.', 'warning');
         return;
       }
-      if (roomId.length < 3) {
+      if (rawRoomId.length > 0 && rawRoomId.length < 3) {
         this.showToast('O código da sala deve ter pelo menos 3 caracteres.', 'warning');
         return;
       }
+      const roomId = rawRoomId || this.generateRoomCode();
       const format = document.getElementById('input-format').value;
       const gameVersion = document.getElementById('input-game-version').value;
       const rawTeam = document.getElementById('input-team').value;
@@ -1682,6 +1670,15 @@ class SoulLinkApp {
       rand.items ? 1 : 0,
       rand.fixImpossibleEvos ? 1 : 0
     ].join('|');
+  }
+
+  generateRoomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = 'SOUL-';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    code += '-';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    return code;
   }
 
   getFormRandomizerConfig(suffix = '') {

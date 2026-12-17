@@ -531,6 +531,20 @@ const server = http.createServer(async (req, res) => {
 
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
+function generateUniqueRoomCode(existingRoomsMap = rooms) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let attempt = 0; attempt < 24; attempt++) {
+    let code = 'SOUL-';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    code += '-';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    if (!existingRoomsMap.has(code.toLowerCase())) {
+      return code;
+    }
+  }
+  return `SOUL-${Date.now().toString(36).toUpperCase().slice(-8)}`;
+}
+
 function getOrCreateRoom(roomId, options = {}, hostUser = null) {
   const rawId = String(roomId || 'emerald-link').trim().slice(0, 32) || 'emerald-link';
   const roomKey = rawId.toLowerCase();
@@ -710,9 +724,14 @@ wss.on('connection', (ws, req) => {
         return;
       }
 
-      const normalizedRoomKey = String(msg.roomId || 'emerald-link').trim().slice(0, 32).toLowerCase();
-      const existingRoom = rooms.get(normalizedRoomKey);
       const joinIntent = msg.intent === 'join' || msg.intent === 'create' ? msg.intent : '';
+      const rawRequestedRoomId = String(msg.roomId || '').trim().slice(0, 32);
+      const effectiveRoomId =
+        joinIntent === 'create' && !rawRequestedRoomId
+          ? generateUniqueRoomCode(rooms)
+          : (rawRequestedRoomId || 'emerald-link');
+      const normalizedRoomKey = effectiveRoomId.toLowerCase();
+      const existingRoom = rooms.get(normalizedRoomKey);
 
       if (joinIntent === 'join' && !existingRoom) {
         sendJson(ws, {
@@ -741,7 +760,7 @@ wss.on('connection', (ws, req) => {
       }
 
       const room = getOrCreateRoom(
-        msg.roomId,
+        effectiveRoomId,
         {
           format: msg.format,
           gameVersion: msg.gameVersion,
