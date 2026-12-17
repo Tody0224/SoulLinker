@@ -7,15 +7,18 @@
   <meta name="description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado." />
   <meta property="og:title" content="Nuzlocke SoulLink Online" />
   <meta property="og:description" content="Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado." />
+  <link rel="icon" type="image/png" href="/assets/aistudio/Soulinker_Interlocking_Link_Logo_126d3c0f.png" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
       <button id="toggle-left-btn" class="icon-btn" title="Recolher/Expandir Rotas">◀ Rotas</button>
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <strong>Nuzlocke SoulLink</strong>
+      <div class="brand" title="Soulinker">
+        <span class="brand-logo-wrap" aria-hidden="true">
+          <img src="/assets/aistudio/Soulinker_Interlocking_Link_Logo_126d3c0f.png" alt="" class="brand-logo-img" />
+        </span>
+        <strong>Soulinker</strong>
       </div>
       <span id="header-room-title" class="pill">Sem Sala</span>
       <button id="copy-room-link-btn" type="button" class="btn-xs hidden" title="Copiar link de convite da sala">Copiar Link</button>
@@ -184,6 +187,9 @@
     <div class="modal-card">
       <!-- ETAPA 1: CONTA DE TREINADOR (LOGIN / CRIAR CONTA) -->
       <div id="auth-step" class="auth-step">
+        <div class="auth-brand-hero">
+          <img src="/assets/aistudio/Soulinker_Interlocking_Link_Logo_126d3c0f.png" alt="Soulinker" class="auth-brand-logo" />
+        </div>
         <div class="modal-header">
           <div>
             <h2>Conta de Treinador</h2>
