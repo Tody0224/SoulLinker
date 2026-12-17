@@ -51,6 +51,13 @@ export class SoulLinkSocketClient {
     };
   }
 
+  getBufferedAmount() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      return this.ws.bufferedAmount || 0;
+    }
+    return 0;
+  }
+
   send(payload) {
     if (payload.type === 'JOIN_ROOM') {
       this.lastJoinPayload = payload;

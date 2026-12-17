@@ -620,12 +620,12 @@ input:-webkit-autofill:focus {
 .group-screens-dock {
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
-  padding: 8px 12px;
+  padding: 5px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
   flex-shrink: 0;
-  max-height: 215px;
+  max-height: 155px;
 }
 
 .group-screens-header {
@@ -674,13 +674,13 @@ input:-webkit-autofill:focus {
 .remote-screen-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px;
-  width: 186px;
+  border-radius: 7px;
+  padding: 5px;
+  width: 154px;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   cursor: pointer;
   text-align: left;
   color: inherit;
@@ -735,7 +735,8 @@ input:-webkit-autofill:focus {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  image-rendering: auto;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
   display: block;
 }
 
@@ -749,7 +750,7 @@ input:-webkit-autofill:focus {
 /* Grid Split Mode */
 .emulator-stage.grid-mode .stage-viewports {
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
+  grid-template-columns: 1.45fr 1fr;
   gap: 1px;
   background: var(--border);
 }
@@ -802,7 +803,8 @@ input:-webkit-autofill:focus {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  image-rendering: auto;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .ff-hud-badge {
@@ -888,8 +890,8 @@ input:-webkit-autofill:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 7px 14px;
+  gap: 8px;
+  padding: 4px 10px;
   background: rgba(139, 92, 246, 0.14);
   border-bottom: 1px solid rgba(139, 92, 246, 0.38);
   font-size: 11px;
@@ -926,8 +928,20 @@ input:-webkit-autofill:focus {
 
 .rom-sync-bar .btn-xs {
   flex-shrink: 0;
-  height: 26px;
-  padding: 0 10px;
+  height: 22px;
+  padding: 0 8px;
+}
+
+.rom-sync-close-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 /* Toolbar */

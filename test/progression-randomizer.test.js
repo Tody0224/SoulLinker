@@ -141,6 +141,45 @@ function buildSyntheticEmeraldRom() {
   // Old Rod (item 262, qty 1) -> Key Item, MUST NOT randomize!
   bytes.set([0x1a, 0x00, 0x80, 262 & 0xff, 262 >> 8, 0x1a, 0x01, 0x80, 1, 0, 0x09, 0x00], itemScriptOff + 16);
 
+  // 6. gBaseStats (412 * 28 bytes) at 0x16000
+  const baseStatsOff = 0x16000;
+  const writeBaseStats = (sp, { hp, atk, def, spd, spa, spd2, t1, t2, ab1, ab2 }) => {
+    const o = baseStatsOff + sp * 28;
+    bytes[o] = hp;
+    bytes[o + 1] = atk;
+    bytes[o + 2] = def;
+    bytes[o + 3] = spd;
+    bytes[o + 4] = spa;
+    bytes[o + 5] = spd2;
+    bytes[o + 6] = t1;
+    bytes[o + 7] = t2;
+    bytes[o + 0x16] = ab1;
+    bytes[o + 0x17] = ab2;
+  };
+  writeBaseStats(1, { hp: 45, atk: 49, def: 49, spd: 45, spa: 65, spd2: 65, t1: 12, t2: 3, ab1: 65, ab2: 0 });
+  writeBaseStats(2, { hp: 60, atk: 62, def: 63, spd: 60, spa: 80, spd2: 80, t1: 12, t2: 3, ab1: 65, ab2: 0 });
+  writeBaseStats(4, { hp: 39, atk: 52, def: 43, spd: 65, spa: 60, spd2: 50, t1: 10, t2: 10, ab1: 66, ab2: 0 });
+  writeBaseStats(7, { hp: 44, atk: 48, def: 65, spd: 43, spa: 50, spd2: 64, t1: 11, t2: 11, ab1: 67, ab2: 0 });
+  // Dual-ability Pokémon (e.g. Zigzagoon 288)
+  writeBaseStats(288, { hp: 38, atk: 30, def: 41, spd: 60, spa: 30, spd2: 41, t1: 0, t2: 0, ab1: 53, ab2: 54 });
+
+  // 7. gLevelUpLearnsets (412 * 4 byte ROM pointers) at 0x1A000, pointing into 0x1B000
+  const learnsetTableOff = 0x1a000;
+  let learnsetDataCursor = 0x1b000;
+  const writeLearnset = (sp, entries) => {
+    writeU32(learnsetTableOff + sp * 4, 0x08000000 + learnsetDataCursor);
+    for (const [lvl, mv] of entries) {
+      writeU16(learnsetDataCursor, ((lvl & 0x7f) << 9) | (mv & 0x1ff));
+      learnsetDataCursor += 2;
+    }
+    writeU16(learnsetDataCursor, 0xffff);
+    learnsetDataCursor += 2;
+  };
+  writeLearnset(1, [[1, 33], [4, 45], [7, 73], [10, 22]]);
+  writeLearnset(4, [[1, 10], [1, 45], [7, 52]]);
+  writeLearnset(7, [[1, 33], [4, 39], [7, 145]]);
+  writeLearnset(277, [[1, 1], [1, 43], [6, 71]]);
+
   return bytes;
 }
 
@@ -298,4 +337,64 @@ test('applyRomRandomizer patches FireRed setvar + showmonpic starter scripts det
   // Unrelated setvar at 0x2000 remains untouched
   writeU16(0x2003, res.bytes[0x2003] | (res.bytes[0x2004] << 8));
   assert.equal(res.bytes[0x2003] | (res.bytes[0x2004] << 8), 1);
+});
+
+test('applyRomRandomizer randomizes Pokémon abilities and level-up moves deterministically and safely', () => {
+  const romA = buildSyntheticEmeraldRom();
+  const romB = buildSyntheticEmeraldRom();
+
+  const cfg = {
+    enabled: true,
+    seed: 'ABILITY-MOVE-77',
+    wild: false,
+    starters: false,
+    trainers: false,
+    items: false,
+    abilities: true,
+    moves: true,
+    fixImpossibleEvos: false
+  };
+
+  const resA = applyRomRandomizer(romA, cfg);
+  const resB = applyRomRandomizer(romB, cfg);
+
+  assert.equal(resA.applied, true);
+  assert.deepEqual(resA.bytes, resB.bytes);
+  assert.ok(resA.summary.some((s) => s.startsWith('Habilidades (')));
+  assert.ok(resA.summary.some((s) => s.startsWith('Golpes (')));
+
+  // Single-ability Bulbasaur keeps ability2 = 0 and never receives Wonder Guard (25)
+  const bulbaStatsOff = 0x16000 + 1 * 28;
+  const bulbaAb1 = resA.bytes[bulbaStatsOff + 0x16];
+  const bulbaAb2 = resA.bytes[bulbaStatsOff + 0x17];
+  assert.ok(bulbaAb1 >= 1 && bulbaAb1 <= 76 && bulbaAb1 !== 25);
+  assert.equal(bulbaAb2, 0);
+
+  // Dual-ability Zigzagoon (288) gets two distinct valid non-Wonder-Guard abilities
+  const zigStatsOff = 0x16000 + 288 * 28;
+  const zigAb1 = resA.bytes[zigStatsOff + 0x16];
+  const zigAb2 = resA.bytes[zigStatsOff + 0x17];
+  assert.ok(zigAb1 >= 1 && zigAb1 <= 76 && zigAb1 !== 25);
+  assert.ok(zigAb2 >= 1 && zigAb2 <= 76 && zigAb2 !== 25);
+  assert.notEqual(zigAb1, zigAb2);
+
+  // Level-up learnset entries preserve level bits and terminator 0xFFFF, and Lv1 avoids Splash/Explosion/Struggle/Sketch
+  const readU32 = (arr, off) => (arr[off] | (arr[off + 1] << 8) | (arr[off + 2] << 16) | (arr[off + 3] << 24)) >>> 0;
+  const readU16 = (arr, off) => arr[off] | (arr[off + 1] << 8);
+  const bulbaLearnOff = readU32(resA.bytes, 0x1a000 + 1 * 4) - 0x08000000;
+  const expectedLevels = [1, 4, 7, 10];
+  const seenMoves = new Set();
+  for (let idx = 0; idx < expectedLevels.length; idx++) {
+    const raw = readU16(resA.bytes, bulbaLearnOff + idx * 2);
+    const lvl = (raw >>> 9) & 0x7f;
+    const mv = raw & 0x1ff;
+    assert.equal(lvl, expectedLevels[idx]);
+    assert.ok(mv >= 1 && mv <= 354 && mv !== 165 && mv !== 166);
+    if (lvl <= 1) {
+      assert.ok(![120, 150, 153, 262].includes(mv));
+    }
+    seenMoves.add(mv);
+  }
+  assert.equal(seenMoves.size, expectedLevels.length);
+  assert.equal(readU16(resA.bytes, bulbaLearnOff + expectedLevels.length * 2), 0xffff);
 });

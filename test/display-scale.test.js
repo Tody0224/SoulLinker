@@ -36,3 +36,10 @@ test('escala proporcionalmente sem estourar quando container é menor que 240x16
   assert.equal(mobileTight.cssWidth, 200);
   assert.equal(mobileTight.cssHeight, 133);
 });
+
+test('não encolhe para 240x160 quando a altura fica pouco abaixo de 320px (ex: 753x305)', () => {
+  const barVisible = computeGbaDisplaySize(753, 305, 1);
+  assert.equal(barVisible.cssWidth, 456);
+  assert.equal(barVisible.cssHeight, 304);
+  assert.equal(barVisible.cssWidth * 2, barVisible.cssHeight * 3);
+});

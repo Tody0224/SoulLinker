@@ -67,6 +67,8 @@ const DEFAULT_RANDOMIZER = {
   starters: true,
   trainers: true,
   items: false,
+  abilities: false,
+  moves: false,
   fixImpossibleEvos: true
 };
 
@@ -94,6 +96,8 @@ function sanitizeRandomizer(raw = {}) {
     starters: raw.starters !== undefined ? Boolean(raw.starters) : true,
     trainers: raw.trainers !== undefined ? Boolean(raw.trainers) : true,
     items: raw.items !== undefined ? Boolean(raw.items) : false,
+    abilities: raw.abilities !== undefined ? Boolean(raw.abilities) : false,
+    moves: raw.moves !== undefined ? Boolean(raw.moves) : false,
     fixImpossibleEvos: raw.fixImpossibleEvos !== undefined ? Boolean(raw.fixImpossibleEvos) : true
   };
 }
@@ -609,7 +613,7 @@ function addAudit(room, severity, message) {
 
 function isValidScreenFrame(frame) {
   if (typeof frame !== 'string') return false;
-  if (frame.length < 32 || frame.length > 65536) return false;
+  if (frame.length < 32 || frame.length > 131072) return false;
   return /^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/=]+$/.test(frame);
 }
 
@@ -1289,7 +1293,7 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type === 'SCREEN_FRAME') {
       const now = Date.now();
-      if (now - (player._lastFrameServerAt || 0) < 120) return;
+      if (now - (player._lastFrameServerAt || 0) < 40) return;
       if (!isValidScreenFrame(msg.frame)) return;
       player._lastFrameServerAt = now;
       player.sharingScreen = true;
@@ -1305,7 +1309,7 @@ wss.on('connection', (ws, req) => {
         timestamp: now
       });
       for (const other of room.players) {
-        if (other.id !== player.id && other.ws && other.ws.readyState === 1) {
+        if (other.id !== player.id && other.ws && other.ws.readyState === 1 && other.ws.bufferedAmount < 262144) {
           other.ws.send(payload);
         }
       }

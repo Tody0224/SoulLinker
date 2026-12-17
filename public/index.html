@@ -77,6 +77,7 @@
         <div class="rom-sync-actions">
           <button type="button" id="reapply-randomizer-btn" class="btn-xs btn-primary hidden">Aplicar Randomizer</button>
           <button type="button" id="download-patched-rom-btn" class="btn-xs hidden">Baixar ROM Patchada (.gba)</button>
+          <button type="button" id="close-rom-sync-btn" class="icon-btn rom-sync-close-btn" title="Ocultar aviso" aria-label="Ocultar aviso do randomizer">×</button>
         </div>
       </div>
 
@@ -395,6 +396,14 @@
                         <input id="rand-cfg-items-curr" type="checkbox" />
                         <span><strong>Itens no Chão</strong> (Seguro)</span>
                       </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-abilities-curr" type="checkbox" />
+                        <span><strong>Habilidades dos Pokémon</strong></span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-moves-curr" type="checkbox" />
+                        <span><strong>Golpes dos Pokémon</strong></span>
+                      </label>
                       <label class="chk-row full-span-chk">
                         <input id="rand-cfg-fixImpossibleEvos-curr" type="checkbox" checked />
                         <span><strong>Liberar Evoluções por Troca por Nível</strong></span>
@@ -641,6 +650,14 @@
                       <label class="chk-row">
                         <input id="rand-cfg-items" type="checkbox" />
                         <span><strong>Itens no Chão</strong> (Seguro)</span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-abilities" type="checkbox" />
+                        <span><strong>Habilidades dos Pokémon</strong></span>
+                      </label>
+                      <label class="chk-row">
+                        <input id="rand-cfg-moves" type="checkbox" />
+                        <span><strong>Golpes dos Pokémon</strong></span>
                       </label>
                       <label class="chk-row full-span-chk">
                         <input id="rand-cfg-fixImpossibleEvos" type="checkbox" checked />

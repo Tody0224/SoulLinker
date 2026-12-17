@@ -2,7 +2,7 @@
 # Habilita SharedArrayBuffer (crossOriginIsolated = true) exigido pelo mGBA WASM
 services:
   - type: web
-    name: pokemon-ultramoon-soullink-web
+    name: soulinker
     runtime: static
     buildCommand: ""
     staticPublishPath: .

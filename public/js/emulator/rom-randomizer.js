@@ -8,6 +8,8 @@ export const DEFAULT_RANDOMIZER_CONFIG = {
   starters: true,
   trainers: true,
   items: false,
+  abilities: false,
+  moves: false,
   fixImpossibleEvos: true
 };
 
@@ -40,6 +42,27 @@ const RANDOMIZABLE_FIELD_ITEMS = (() => {
 })();
 
 const RANDOMIZABLE_ITEM_SET = new Set(RANDOMIZABLE_FIELD_ITEMS);
+
+// Habilidades válidas da 3ª Geração (1..76), excluindo Wonder Guard (25) para evitar softlocks/imunidades quebradas
+export const RANDOMIZABLE_ABILITIES = (() => {
+  const list = [];
+  for (let id = 1; id <= 76; id++) {
+    if (id !== 25) list.push(id);
+  }
+  return list;
+})();
+
+// Golpes válidos da 3ª Geração (1..354), excluindo Struggle (165) e Sketch (166)
+export const RANDOMIZABLE_MOVES = (() => {
+  const list = [];
+  for (let id = 1; id <= 354; id++) {
+    if (id !== 165 && id !== 166) list.push(id);
+  }
+  return list;
+})();
+
+const LV1_UNSAFE_MOVES = new Set([120, 150, 153, 262]); // Selfdestruct, Splash, Explosion, Memento
+const RANDOMIZABLE_LV1_MOVES = RANDOMIZABLE_MOVES.filter((id) => !LV1_UNSAFE_MOVES.has(id));
 
 export function fnv1a32(str) {
   let h = 0x811c9dc5;
@@ -412,7 +435,7 @@ function validateTrainerEntry(bytes, off) {
     }
   }
 
-  return { partyOff, partySize, stride };
+  return { partyOff, partySize, stride, partyFlags };
 }
 
 export function findTrainerParties(bytes) {
@@ -486,6 +509,185 @@ export function randomizeFieldItems(bytes, rng) {
     }
   }
   return { ok: patchedCount > 0, patchedCount };
+}
+
+/**
+ * Localiza gBaseStats (28 bytes/espécie) validando Bulbasaur (1), Ivysaur (2), Charmander (4) e Squirtle (7).
+ */
+export function findBaseStatsTableOffset(bytes) {
+  const ENTRY_SIZE = 28;
+  const minOffset = 0x1000;
+  const maxOffset = bytes.length - 412 * ENTRY_SIZE;
+  for (let i = minOffset; i <= maxOffset; i += 4) {
+    const b1 = i + 1 * ENTRY_SIZE;
+    if (
+      bytes[b1] !== 45 || bytes[b1 + 1] !== 49 || bytes[b1 + 2] !== 49 ||
+      bytes[b1 + 3] !== 45 || bytes[b1 + 4] !== 65 || bytes[b1 + 5] !== 65 ||
+      bytes[b1 + 6] !== 12 || bytes[b1 + 7] !== 3 ||
+      bytes[b1 + 0x16] !== 65 || bytes[b1 + 0x17] !== 0
+    ) {
+      continue;
+    }
+
+    const b2 = i + 2 * ENTRY_SIZE;
+    if (
+      bytes[b2] !== 60 || bytes[b2 + 1] !== 62 || bytes[b2 + 2] !== 63 ||
+      bytes[b2 + 6] !== 12 || bytes[b2 + 7] !== 3 ||
+      bytes[b2 + 0x16] !== 65 || bytes[b2 + 0x17] !== 0
+    ) {
+      continue;
+    }
+
+    const b4 = i + 4 * ENTRY_SIZE;
+    if (
+      bytes[b4] !== 39 || bytes[b4 + 1] !== 52 || bytes[b4 + 2] !== 43 ||
+      bytes[b4 + 6] !== 10 || bytes[b4 + 7] !== 10 ||
+      bytes[b4 + 0x16] !== 66 || bytes[b4 + 0x17] !== 0
+    ) {
+      continue;
+    }
+
+    const b7 = i + 7 * ENTRY_SIZE;
+    if (
+      bytes[b7] !== 44 || bytes[b7 + 1] !== 48 || bytes[b7 + 2] !== 65 ||
+      bytes[b7 + 6] !== 11 || bytes[b7 + 7] !== 11 ||
+      bytes[b7 + 0x16] !== 67 || bytes[b7 + 0x17] !== 0
+    ) {
+      continue;
+    }
+
+    return i;
+  }
+  return -1;
+}
+
+export function randomizeAbilities(bytes, rng) {
+  const tableOff = findBaseStatsTableOffset(bytes);
+  if (tableOff < 0) return { ok: false, speciesPatched: 0 };
+
+  let speciesPatched = 0;
+  for (const species of VALID_GEN3_SPECIES) {
+    const off = tableOff + species * 28;
+    if (off + 28 > bytes.length) continue;
+
+    const origA2 = bytes[off + 0x17];
+    const newA1 = RANDOMIZABLE_ABILITIES[Math.floor(rng() * RANDOMIZABLE_ABILITIES.length)];
+    bytes[off + 0x16] = newA1;
+
+    if (origA2 !== 0) {
+      let newA2 = newA1;
+      for (let tries = 0; tries < 10 && newA2 === newA1; tries++) {
+        newA2 = RANDOMIZABLE_ABILITIES[Math.floor(rng() * RANDOMIZABLE_ABILITIES.length)];
+      }
+      bytes[off + 0x17] = newA2;
+    }
+    speciesPatched++;
+  }
+
+  return { ok: speciesPatched > 0, speciesPatched };
+}
+
+function matchLearnsetSignature(bytes, off, expectedMoves) {
+  if (off < 0 || off + (expectedMoves.length + 1) * 2 > bytes.length) return false;
+  for (let m = 0; m < expectedMoves.length; m++) {
+    const raw = readU16(bytes, off + m * 2);
+    if (raw === 0xffff) return false;
+    if ((raw & 0x1ff) !== expectedMoves[m]) return false;
+  }
+  for (let m = 0; m < 32; m++) {
+    const pos = off + m * 2;
+    if (pos + 2 > bytes.length) return false;
+    if (readU16(bytes, pos) === 0xffff) return true;
+  }
+  return false;
+}
+
+/**
+ * Localiza gLevelUpLearnsets (tabela de ponteiros u32[412]) validando os learnsets iniciais
+ * de Bulbasaur, Charmander e Squirtle.
+ */
+export function findLevelUpLearnsetsOffset(bytes) {
+  const minOffset = 0x1000;
+  const maxOffset = bytes.length - 412 * 4;
+  for (let i = minOffset; i <= maxOffset; i += 4) {
+    const bulbaOff = romPtrToOffset(readU32(bytes, i + 1 * 4), bytes.length);
+    if (!matchLearnsetSignature(bytes, bulbaOff, [33, 45, 73, 22])) continue;
+
+    const charOff = romPtrToOffset(readU32(bytes, i + 4 * 4), bytes.length);
+    if (!matchLearnsetSignature(bytes, charOff, [10, 45, 52])) continue;
+
+    const squirtOff = romPtrToOffset(readU32(bytes, i + 7 * 4), bytes.length);
+    if (!matchLearnsetSignature(bytes, squirtOff, [33, 39, 145])) continue;
+
+    return i;
+  }
+  return -1;
+}
+
+function pickRandomMove(rng, usedSet, lv1Safe = false) {
+  const pool = lv1Safe ? RANDOMIZABLE_LV1_MOVES : RANDOMIZABLE_MOVES;
+  for (let tries = 0; tries < 24; tries++) {
+    const mv = pool[Math.floor(rng() * pool.length)];
+    if (!usedSet || !usedSet.has(mv)) return mv;
+  }
+  return pool[Math.floor(rng() * pool.length)];
+}
+
+export function randomizePokemonMoves(bytes, rng) {
+  const learnsetsOff = findLevelUpLearnsetsOffset(bytes);
+  let speciesPatched = 0;
+  let movesPatched = 0;
+  let trainerMovesPatched = 0;
+
+  if (learnsetsOff >= 0) {
+    const visitedOffsets = new Set();
+    for (const species of VALID_GEN3_SPECIES) {
+      const ptrOff = learnsetsOff + species * 4;
+      const monLearnOff = romPtrToOffset(readU32(bytes, ptrOff), bytes.length);
+      if (monLearnOff < 0 || visitedOffsets.has(monLearnOff)) continue;
+      visitedOffsets.add(monLearnOff);
+
+      const usedMoves = new Set();
+      let patchedThisMon = 0;
+      for (let m = 0; m < 32; m++) {
+        const entryOff = monLearnOff + m * 2;
+        if (entryOff + 2 > bytes.length) break;
+        const raw = readU16(bytes, entryOff);
+        if (raw === 0xffff) break;
+
+        const level = (raw >>> 9) & 0x7f;
+        const newMove = pickRandomMove(rng, usedMoves, level <= 1);
+        usedMoves.add(newMove);
+        writeU16(bytes, entryOff, ((level & 0x7f) << 9) | (newMove & 0x1ff));
+        patchedThisMon++;
+        movesPatched++;
+      }
+      if (patchedThisMon > 0) speciesPatched++;
+    }
+  }
+
+  // Também randomiza golpes customizados definidos diretamente em equipes de treinadores (partyFlags & 1)
+  const parties = findTrainerParties(bytes);
+  for (const p of parties) {
+    if ((p.partyFlags & 1) === 0) continue;
+    for (let m = 0; m < p.partySize; m++) {
+      const mOff = p.partyOff + m * p.stride;
+      const usedSet = new Set();
+      for (let s = 0; s < 4; s++) {
+        const mvOff = mOff + 8 + s * 2;
+        const curMove = readU16(bytes, mvOff);
+        if (curMove >= 1 && curMove <= 354) {
+          const nextMove = pickRandomMove(rng, usedSet, false);
+          usedSet.add(nextMove);
+          writeU16(bytes, mvOff, nextMove);
+          trainerMovesPatched++;
+        }
+      }
+    }
+  }
+
+  const ok = movesPatched > 0 || trainerMovesPatched > 0;
+  return { ok, speciesPatched, movesPatched, trainerMovesPatched };
 }
 
 export function applyRomRandomizer(inputBytes, config = {}) {
@@ -564,6 +766,24 @@ export function applyRomRandomizer(inputBytes, config = {}) {
       summary.push(`Itens no chão (${itemRes.patchedCount})`);
     } else {
       warnings.push('Nenhum item randomizável detectado no padrão desta ROM.');
+    }
+  }
+
+  if (normalizedConfig.abilities) {
+    const abRes = randomizeAbilities(bytes, mulberry32(baseSeed ^ 0x55555555));
+    if (abRes.ok) {
+      summary.push(`Habilidades (${abRes.speciesPatched} espécies)`);
+    } else {
+      warnings.push('Tabela de habilidades não localizada nesta revisão da ROM.');
+    }
+  }
+
+  if (normalizedConfig.moves) {
+    const mvRes = randomizePokemonMoves(bytes, mulberry32(baseSeed ^ 0x66666666));
+    if (mvRes.ok) {
+      summary.push(`Golpes (${mvRes.movesPatched} aprendíveis)`);
+    } else {
+      warnings.push('Tabela de golpes não localizada nesta revisão da ROM.');
     }
   }
 

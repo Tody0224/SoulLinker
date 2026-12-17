@@ -15,7 +15,7 @@ export function computeGbaDisplaySize(availWidth, availHeight, devicePixelRatio 
   const physAvailH = Math.floor(maxH * dpr);
   const intScale = Math.floor(Math.min(physAvailW / GBA_NATIVE_WIDTH, physAvailH / GBA_NATIVE_HEIGHT));
 
-  if (intScale >= 1) {
+  if (intScale >= 2) {
     const physicalWidth = GBA_NATIVE_WIDTH * intScale;
     const physicalHeight = GBA_NATIVE_HEIGHT * intScale;
     return {
@@ -26,6 +26,26 @@ export function computeGbaDisplaySize(availWidth, availHeight, devicePixelRatio 
       physicalScale: intScale,
       dpr,
       isIntegerPhysical: true
+    };
+  }
+
+  // Quando o espaço disponível é menor que 2x (480x320 físicos), evitar cair para 1x (240x160)
+  // minúsculo; usar múltiplos exatos de 3:2 (pixelated) preenchendo o container sem distorcer.
+  if (physAvailW >= GBA_NATIVE_WIDTH && physAvailH >= GBA_NATIVE_HEIGHT) {
+    const unit = Math.floor(Math.min(maxW / 3, maxH / 2));
+    const cssWidth = Math.max(GBA_NATIVE_WIDTH, unit * 3);
+    const cssHeight = Math.max(GBA_NATIVE_HEIGHT, unit * 2);
+    const exactFit = cssWidth <= maxW && cssHeight <= maxH;
+    const finalW = exactFit ? cssWidth : Math.floor(Math.min(maxW / 3, maxH / 2)) * 3;
+    const finalH = exactFit ? cssHeight : Math.floor(Math.min(maxW / 3, maxH / 2)) * 2;
+    return {
+      cssWidth: finalW,
+      cssHeight: finalH,
+      physicalWidth: Math.round(finalW * dpr),
+      physicalHeight: Math.round(finalH * dpr),
+      physicalScale: (finalW * dpr) / GBA_NATIVE_WIDTH,
+      dpr,
+      isIntegerPhysical: finalW * dpr === GBA_NATIVE_WIDTH && finalH * dpr === GBA_NATIVE_HEIGHT
     };
   }
 

@@ -76,6 +76,10 @@ class SoulLinkApp {
     this._lastAppliedRandSig = '';
     this._lastRandomizerSummary = [];
     this._lastRandomizerWarnings = [];
+    this._romSyncDismissedKey = '';
+    this._currentRomSyncKey = '';
+    this._lastSentScreenFrame = '';
+    this._lastSentScreenAt = 0;
 
     const params = new URLSearchParams(window.location.search);
     const urlRoom = (params.get('room') || params.get('sala') || '').trim();
@@ -177,7 +181,7 @@ class SoulLinkApp {
     this.socket.connect();
 
     setInterval(() => this.pollRam(), 500);
-    setInterval(() => this.broadcastLocalScreenFrame(), 250);
+    setInterval(() => this.broadcastLocalScreenFrame(), 50);
   }
 
   authHeaders(extra = {}) {
@@ -689,7 +693,7 @@ class SoulLinkApp {
         randSeedEl.value = String(rand.seed || '').slice(0, 24);
         randSeedEl.disabled = !isHost;
       }
-      for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
+      for (const k of ['wild', 'starters', 'trainers', 'items', 'abilities', 'moves', 'fixImpossibleEvos']) {
         const chk = document.getElementById(`rand-cfg-${k}-curr`);
         if (chk) {
           chk.checked = Boolean(rand[k]);
@@ -720,7 +724,7 @@ class SoulLinkApp {
       const randSeedEl = document.getElementById('rand-cfg-seed');
       if (randEnabledEl) randEnabledEl.disabled = false;
       if (randSeedEl) randSeedEl.disabled = false;
-      for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
+      for (const k of ['wild', 'starters', 'trainers', 'items', 'abilities', 'moves', 'fixImpossibleEvos']) {
         const chk = document.getElementById(`rand-cfg-${k}`);
         if (chk) chk.disabled = false;
       }
@@ -923,9 +927,12 @@ class SoulLinkApp {
 
     document.getElementById('share-screen-btn')?.addEventListener('click', () => {
       this.shareScreenEnabled = !this.shareScreenEnabled;
+      this._lastSentScreenFrame = '';
       this.updateScreenShareUi();
       if (!this.shareScreenEnabled && this.room) {
         this.socket.send({ type: 'SCREEN_SHARE_STOP' });
+      } else if (this.shareScreenEnabled) {
+        this.broadcastLocalScreenFrame(true);
       }
       this.showToast(
         this.shareScreenEnabled
@@ -1141,7 +1148,7 @@ class SoulLinkApp {
       });
 
       if (suffix === '-curr') {
-        for (const k of ['wild', 'starters', 'trainers', 'items', 'fixImpossibleEvos']) {
+        for (const k of ['wild', 'starters', 'trainers', 'items', 'abilities', 'moves', 'fixImpossibleEvos']) {
           document.getElementById(`rand-cfg-${k}-curr`)?.addEventListener('change', () => {
             this.updateCurrRomPatchStatus();
           });
@@ -1272,8 +1279,12 @@ class SoulLinkApp {
 
       const randomizer = this.getFormRandomizerConfig('');
       if (randomizer.enabled && !randomizer.seed) {
-        this.showToast('Informe ou gere uma Seed para ativar o Randomizer da sala.', 'warning');
-        return;
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let autoSeed = 'SEED-';
+        for (let i = 0; i < 6; i++) autoSeed += chars[Math.floor(Math.random() * chars.length)];
+        randomizer.seed = autoSeed;
+        const seedInput = document.getElementById('rand-cfg-seed');
+        if (seedInput) seedInput.value = autoSeed;
       }
 
       const playerName = (document.getElementById('input-player-name').value || this.currentUser.username || 'Treinador').trim().slice(0, 20);
@@ -1346,6 +1357,14 @@ class SoulLinkApp {
       await this.loadRomWithRoomRandomizer(this._lastCleanRomBytes, this._lastCleanRomName || 'pokemon.gba', {
         preserveSave: true
       });
+    });
+
+    document.getElementById('close-rom-sync-btn')?.addEventListener('click', () => {
+      this._romSyncDismissedKey = this._currentRomSyncKey || 'dismissed';
+      document.getElementById('rom-sync-bar')?.classList.add('hidden');
+      this.bridge.syncDisplayCanvasScale();
+      requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
+      this.bridge.canvas?.focus();
     });
 
     document.getElementById('curr-apply-rom-patch-btn')?.addEventListener('click', async () => {
@@ -1643,11 +1662,15 @@ class SoulLinkApp {
       const allowEdit = suffix === '' ? true : isHostOfActiveRoom;
       box.classList.toggle('disabled', !enabled || !allowEdit);
       box.querySelectorAll('input, button').forEach((el) => {
+        if (el.id === `copy-seed-btn${suffix}`) {
+          el.disabled = false;
+          return;
+        }
         if (!allowEdit) {
           el.disabled = true;
           return;
         }
-        if (el.id !== `generate-seed-btn${suffix}` && el.id !== `rand-cfg-seed${suffix}`) {
+        if (el.id !== `rand-cfg-seed${suffix}`) {
           el.disabled = !enabled;
         } else {
           el.disabled = false;
@@ -1668,6 +1691,8 @@ class SoulLinkApp {
       rand.starters ? 1 : 0,
       rand.trainers ? 1 : 0,
       rand.items ? 1 : 0,
+      rand.abilities ? 1 : 0,
+      rand.moves ? 1 : 0,
       rand.fixImpossibleEvos ? 1 : 0
     ].join('|');
   }
@@ -1689,6 +1714,8 @@ class SoulLinkApp {
       starters: Boolean(document.getElementById(`rand-cfg-starters${suffix}`)?.checked),
       trainers: Boolean(document.getElementById(`rand-cfg-trainers${suffix}`)?.checked),
       items: Boolean(document.getElementById(`rand-cfg-items${suffix}`)?.checked),
+      abilities: Boolean(document.getElementById(`rand-cfg-abilities${suffix}`)?.checked),
+      moves: Boolean(document.getElementById(`rand-cfg-moves${suffix}`)?.checked),
       fixImpossibleEvos: Boolean(document.getElementById(`rand-cfg-fixImpossibleEvos${suffix}`)?.checked)
     };
   }
@@ -1779,6 +1806,7 @@ class SoulLinkApp {
     this.sentEncounterKeys.clear();
     this.pokeballsUnlocked = false;
     this.hasFishingRod = false;
+    this._romSyncDismissedKey = '';
 
     const randConfig = opts.overrideRandomizer
       ? { ...opts.overrideRandomizer }
@@ -1827,38 +1855,53 @@ class SoulLinkApp {
     const rand = this.room?.randomizer;
     const roomSig = this.getRandomizerSignature(rand);
     const hasRoomRand = roomSig !== 'OFF';
+    const resyncScale = () => {
+      this.bridge.syncDisplayCanvasScale();
+      requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
+    };
 
     if (downloadBtn) {
       downloadBtn.classList.toggle('hidden', !this._lastCleanRomBytes);
     }
 
     if (!this.bridge.isReady()) {
+      this._currentRomSyncKey = '';
       bar.classList.add('hidden');
       bar.classList.remove('warning', 'active');
       btn.classList.add('hidden');
       this.updateCurrRomPatchStatus();
+      resyncScale();
       return;
     }
 
     if (this.bridge.mode === 'SANDBOX' && !this._lastCleanRomBytes) {
       if (!hasRoomRand) {
+        this._currentRomSyncKey = '';
         bar.classList.add('hidden');
         btn.classList.add('hidden');
         this.updateCurrRomPatchStatus();
+        resyncScale();
         return;
       }
-      bar.classList.remove('hidden', 'active');
+      const key = `sandbox:${roomSig}`;
+      this._currentRomSyncKey = key;
+      bar.classList.remove('active');
       bar.classList.add('warning');
+      bar.classList.toggle('hidden', this._romSyncDismissedKey === key);
       textEl.textContent = `Modo Sandbox ativo — carregue sua ROM .gba para aplicar o Randomizer (Seed: ${rand.seed}).`;
       btn.textContent = 'Carregar ROM .gba';
       btn.classList.remove('hidden');
       this.updateCurrRomPatchStatus();
+      resyncScale();
       return;
     }
 
     if (hasRoomRand && this._lastAppliedRandSig !== roomSig) {
-      bar.classList.remove('hidden', 'active');
+      const key = `mismatch:${roomSig}`;
+      this._currentRomSyncKey = key;
+      bar.classList.remove('active');
       bar.classList.add('warning');
+      bar.classList.toggle('hidden', this._romSyncDismissedKey === key);
       textEl.textContent = `Randomizer da sala ativo (Seed: ${rand.seed}), mas a ROM carregada ainda não recebeu este patch.`;
       btn.textContent = 'Aplicar Patch (Manter Save)';
       btn.classList.remove('hidden');
@@ -1867,12 +1910,16 @@ class SoulLinkApp {
         this.showToast('Randomizer atualizado na sala! Clique em "Aplicar Patch (Manter Save)" acima da tela do emulador.', 'warning');
       }
       this.updateCurrRomPatchStatus();
+      resyncScale();
       return;
     }
 
     if (!hasRoomRand && this.bridge.randomizedSeed) {
-      bar.classList.remove('hidden', 'active');
+      const key = `restore:${this.bridge.randomizedSeed}`;
+      this._currentRomSyncKey = key;
+      bar.classList.remove('active');
       bar.classList.add('warning');
+      bar.classList.toggle('hidden', this._romSyncDismissedKey === key);
       textEl.textContent = `Randomizer desativado na sala, mas a ROM atual ainda usa a Seed ${this.bridge.randomizedSeed}.`;
       btn.textContent = 'Restaurar ROM Original';
       btn.classList.remove('hidden');
@@ -1881,6 +1928,7 @@ class SoulLinkApp {
         this.showToast('Randomizer desativado na sala. Clique em "Restaurar ROM Original" acima da tela do emulador se quiser reverter.', 'info');
       }
       this.updateCurrRomPatchStatus();
+      resyncScale();
       return;
     }
 
@@ -1889,25 +1937,35 @@ class SoulLinkApp {
     if (hasRoomRand && this._lastAppliedRandSig === roomSig) {
       btn.classList.add('hidden');
       if (this._lastRandomizerSummary.length > 0) {
-        bar.classList.remove('hidden', 'warning');
+        const key = `active:${roomSig}`;
+        this._currentRomSyncKey = key;
+        bar.classList.remove('warning');
         bar.classList.add('active');
+        bar.classList.toggle('hidden', this._romSyncDismissedKey === key);
         textEl.textContent = `Randomizer Ativo (Seed: ${rand.seed}) — ${this._lastRandomizerSummary.join(', ')}`;
         this.updateCurrRomPatchStatus();
+        resyncScale();
         return;
       }
       if (this._lastRandomizerWarnings.length > 0) {
-        bar.classList.remove('hidden', 'active');
+        const key = `warn:${roomSig}`;
+        this._currentRomSyncKey = key;
+        bar.classList.remove('active');
         bar.classList.add('warning');
+        bar.classList.toggle('hidden', this._romSyncDismissedKey === key);
         textEl.textContent = this._lastRandomizerWarnings[0];
         this.updateCurrRomPatchStatus();
+        resyncScale();
         return;
       }
     }
 
+    this._currentRomSyncKey = '';
     bar.classList.add('hidden');
     bar.classList.remove('warning', 'active');
     btn.classList.add('hidden');
     this.updateCurrRomPatchStatus();
+    resyncScale();
   }
 
   updateChatBarVisibility() {
@@ -1931,6 +1989,8 @@ class SoulLinkApp {
     if (rand.starters) parts.push('Iniciais');
     if (rand.trainers) parts.push('Treinadores');
     if (rand.items) parts.push('Itens');
+    if (rand.abilities) parts.push('Habilidades');
+    if (rand.moves) parts.push('Golpes');
     if (rand.fixImpossibleEvos) parts.push('Evoluções');
     banner.textContent = `Randomizer da Sala Ativo (Seed: ${rand.seed}) — Camadas: ${parts.join(', ') || 'Padrão'}. Sua ROM limpa será patchada localmente.`;
     banner.classList.remove('hidden');
@@ -2064,9 +2124,18 @@ class SoulLinkApp {
     }
     const hasOtherConnected = this.room.players.some((p) => p.id !== this.playerId && p.connected);
     if (!hasOtherConnected && !force) return;
+    if (!force && this.socket.getBufferedAmount() > 131072) return;
 
-    const frame = this.bridge.captureFrameDataUrl(180, 120, 0.55);
+    const frame = this.bridge.captureFrameDataUrl(480, 320, 0.85);
     if (!frame) return;
+
+    const now = Date.now();
+    if (!force && frame === this._lastSentScreenFrame && now - (this._lastSentScreenAt || 0) < 1500) {
+      return;
+    }
+
+    this._lastSentScreenFrame = frame;
+    this._lastSentScreenAt = now;
     this.socket.send({
       type: 'SCREEN_FRAME',
       frame
@@ -2076,7 +2145,7 @@ class SoulLinkApp {
   isSafeImageFrame(frame) {
     return (
       typeof frame === 'string' &&
-      frame.length <= 65536 &&
+      frame.length <= 131072 &&
       (frame.startsWith('data:image/webp;base64,') || frame.startsWith('data:image/jpeg;base64,'))
     );
   }
@@ -2244,11 +2313,15 @@ class SoulLinkApp {
         listEl.innerHTML = '';
         this._lastGroupRosterSig = '';
       }
+      this.bridge.syncDisplayCanvasScale();
+      requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
       return;
     }
 
     dockEl.classList.remove('hidden');
     stageEl.classList.toggle('grid-mode', this.isGridLayout);
+    this.bridge.syncDisplayCanvasScale();
+    requestAnimationFrame(() => this.bridge.syncDisplayCanvasScale());
 
     if (summaryEl) {
       const liveCount = others.filter((p) => p.connected && (this.remoteScreens.has(p.id) || p.sharingScreen)).length;
@@ -2938,6 +3011,8 @@ class SoulLinkApp {
         rand.starters ? 'Iniciais' : null,
         rand.trainers ? 'Treinadores e Líderes' : null,
         rand.items ? 'Itens no Chão' : null,
+        rand.abilities ? 'Habilidades dos Pokémon' : null,
+        rand.moves ? 'Golpes dos Pokémon' : null,
         rand.fixImpossibleEvos ? 'Evoluções por Troca por Nível' : null
       ].filter(Boolean);
 

@@ -1240,7 +1240,7 @@ export class MgbaBridge {
     } catch {}
   }
 
-  captureFrameDataUrl(width = 180, height = 120, quality = 0.55) {
+  captureFrameDataUrl(width = 480, height = 320, quality = 0.85) {
     if (!this.romLoaded || !this.canvas || this.canvas.width === 0 || this.canvas.height === 0) {
       return null;
     }
@@ -1251,24 +1251,32 @@ export class MgbaBridge {
       if (!this._captureCanvas) {
         this._captureCanvas = document.createElement('canvas');
       }
-      if (this._captureCanvas.width !== width || this._captureCanvas.height !== height) {
-        this._captureCanvas.width = width;
-        this._captureCanvas.height = height;
-      }
-      const ctx = this._captureCanvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this.canvas, 0, 0, width, height);
+      const encodeAt = (w, h, q) => {
+        if (this._captureCanvas.width !== w || this._captureCanvas.height !== h) {
+          this._captureCanvas.width = w;
+          this._captureCanvas.height = h;
+        }
+        const ctx = this._captureCanvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(this.canvas, 0, 0, w, h);
 
-      const webpUrl = this._captureCanvas.toDataURL('image/webp', quality);
-      if (webpUrl && webpUrl.startsWith('data:image/webp;base64,')) {
-        return webpUrl;
+        const webpUrl = this._captureCanvas.toDataURL('image/webp', q);
+        if (webpUrl && webpUrl.startsWith('data:image/webp;base64,')) {
+          return webpUrl;
+        }
+        const jpegUrl = this._captureCanvas.toDataURL('image/jpeg', q);
+        if (jpegUrl && jpegUrl.startsWith('data:image/jpeg;base64,')) {
+          return jpegUrl;
+        }
+        return null;
+      };
+
+      let frame = encodeAt(width, height, quality);
+      if (frame && frame.length > 120000 && (width > 240 || height > 160)) {
+        frame = encodeAt(240, 160, 0.85);
       }
-      const jpegUrl = this._captureCanvas.toDataURL('image/jpeg', quality);
-      if (jpegUrl && jpegUrl.startsWith('data:image/jpeg;base64,')) {
-        return jpegUrl;
-      }
-      return null;
+      return frame;
     } catch {
       return null;
     }
