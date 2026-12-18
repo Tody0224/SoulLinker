@@ -2787,8 +2787,15 @@ class SoulLinkApp {
       return true;
     });
 
-    const hasActiveFilter = Boolean(this.routeSearch) || this.routeFilter !== 'ALL';
-    const nextRouteObj = hasActiveFilter ? filtered[0] : getNextCaptureRoute();
+    const shouldShowAll = this.expandAllRoutes || Boolean(this.routeSearch) || this.routeFilter !== 'AVAILABLE';
+    const nextRouteObj = getNextCaptureRoute() || filtered[0];
+
+    const expandBtn = document.getElementById('toggle-expand-routes-btn');
+    if (expandBtn) {
+      const showExpandToggle = this.routeFilter === 'AVAILABLE' && !this.routeSearch;
+      expandBtn.parentElement?.classList.toggle('hidden', !showExpandToggle);
+      expandBtn.textContent = this.expandAllRoutes ? 'Mostrar Próxima Rota' : 'Ver Todas as Rotas (Expandido)';
+    }
 
     const waitingPokeballs = this.bridge.isReady() && !this.pokeballsUnlocked;
     const isComp = isCompetitiveFormat(this.room.format);
@@ -2803,7 +2810,7 @@ class SoulLinkApp {
         : `${routePrefix}${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
     }
 
-    const listToRender = this.expandAllRoutes ? filtered : (nextRouteObj ? [nextRouteObj] : []);
+    const listToRender = shouldShowAll ? filtered : (nextRouteObj ? [nextRouteObj] : []);
 
     container.innerHTML = listToRender
       .map((route) => {
@@ -2856,7 +2863,7 @@ class SoulLinkApp {
           `
           : '';
 
-        const isCurrentBadge = (!this.expandAllRoutes && nextRouteObj && route.id === nextRouteObj.id)
+        const isCurrentBadge = (!shouldShowAll && nextRouteObj && route.id === nextRouteObj.id)
           ? `<span class="pill pill-accent" style="margin-bottom:6px; display:inline-block;">[Próxima Captura]</span>`
           : '';
 
@@ -2908,8 +2915,8 @@ class SoulLinkApp {
       });
     });
 
-    if (!this.expandAllRoutes && listToRender.length === 0) {
-      container.innerHTML = `<div class="muted" style="text-align:center; padding:20px;">Nenhuma rota correspondente encontrada. Clique em "Ver Todas as Rotas" acima.</div>`;
+    if (listToRender.length === 0) {
+      container.innerHTML = `<div class="muted" style="text-align:center; padding:20px;">Nenhuma rota correspondente encontrada.</div>`;
     }
   }
 
