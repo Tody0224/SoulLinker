@@ -2793,9 +2793,15 @@ class SoulLinkApp {
     const waitingPokeballs = this.bridge.isReady() && !this.pokeballsUnlocked;
     const isComp = isCompetitiveFormat(this.room.format);
     const routePrefix = isComp ? `Time ${myTeam}: ` : '';
-    document.getElementById('route-stats-summary').textContent = waitingPokeballs
-      ? `${routePrefix}Aguardando 1ª Pokébola no jogo para iniciar encontros`
-      : `${routePrefix}${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+    const summaryEl = document.getElementById('route-stats-summary');
+    if (summaryEl) {
+      summaryEl.textContent = waitingPokeballs
+        ? `${routePrefix}Aguardando 1ª Pokébola...`
+        : `${routePrefix}${availableCount} livres • ${linkedCount} ativas • ${deadCount} mortas`;
+      summaryEl.title = waitingPokeballs
+        ? `${routePrefix}Aguardando 1ª Pokébola no jogo para iniciar encontros`
+        : `${routePrefix}${availableCount} disponíveis • ${linkedCount} ativas • ${deadCount} perdidas/mortas`;
+    }
 
     const listToRender = this.expandAllRoutes ? filtered : (nextRouteObj ? [nextRouteObj] : []);
 
@@ -3025,7 +3031,7 @@ class SoulLinkApp {
           }</p>
           ${RULE_LABELS.map(
             (r) => `
-            <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:8px; margin-bottom:6px; gap:8px;">
+            <label class="rule-toggle-card" style="display:flex; justify-content:space-between; align-items:center; background:var(--bg-app); border:1px solid var(--border); border-radius:6px; padding:6px 8px; margin-bottom:4px; gap:6px;">
               <div class="rule-info" style="display:flex; flex-direction:column; gap:2px;">
                 <strong>${escapeHtml(r.title)}</strong>
                 <span class="muted" style="margin-bottom:0;">${escapeHtml(r.desc)}</span>
