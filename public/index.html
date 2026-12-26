@@ -374,146 +374,292 @@
     </aside>
   </main>
 
-  <!-- Modal de Criação / Entrada na Sala (Compacto, sem barra de rolagem) -->
+  <!-- Modal de Salas com 3 Interfaces Dedicadas: Criar, Entrar e Editar -->
   <div id="lobby-modal" class="modal-backdrop">
-    <form id="join-room-form" class="modal-card">
+    <div class="modal-card lobby-modal-card">
       <div class="modal-header">
         <div class="modal-brand-row">
           <img src="/assets/soulinker-icon.png" alt="" class="modal-logo" width="38" height="38" aria-hidden="true" />
           <div>
             <span class="modal-eyebrow">Soulinker</span>
-            <h2>Criar ou Entrar em Sala</h2>
+            <h2 id="lobby-modal-title">Criar Nova Sala</h2>
           </div>
         </div>
         <button type="button" id="close-lobby-btn" class="icon-btn" aria-label="Fechar janela">X</button>
       </div>
 
-      <div class="form-grid">
-        <div class="console-picker-field full-span">
-          <span class="field-label">Console</span>
-          <input id="input-console" type="hidden" value="gba" />
-          <div id="lobby-console-switch" class="console-segmented" role="radiogroup" aria-label="Selecionar console">
-            <button type="button" class="console-seg-btn active" data-console="gba" role="radio" aria-checked="true">
-              <span class="console-seg-title">Game Boy Advance</span>
-              <span class="console-seg-sub">Gen 3 · Hoenn / Kanto</span>
-            </button>
-            <button type="button" class="console-seg-btn" data-console="nds" role="radio" aria-checked="false">
-              <span class="console-seg-title">Nintendo DS</span>
-              <span class="console-seg-sub">Gen 5 · Unova</span>
-            </button>
-          </div>
-        </div>
-        <label>
-          Seu Nome
-          <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
-        </label>
-        <label>
-          Código da Sala
-          <div class="code-input-row">
-            <input id="input-room-id" type="text" value="" placeholder="Auto ao criar" maxlength="32" autocomplete="off" />
-            <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código fixo da sala">Copiar</button>
-          </div>
-          <span id="room-code-hint" class="field-hint">Código fixo gerado ao criar a sala.</span>
-        </label>
-        <label>
-          Senha da Sala (Opcional)
-          <input id="input-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="new-password" />
-        </label>
-        <label>
-          Modo de Jogo
-          <select id="input-format">
-            <option value="coop2_story" selected>História Co-op (Dupla · 2P)</option>
-            <option value="2v2">2v2 — 2 Duplas (4P)</option>
-            <option value="2v2v2">2v2v2 — 3 Duplas (6P)</option>
-            <option value="3v3">3v3 — 2 Trios (6P)</option>
-            <option value="coop2">Co-op Clássico (2P)</option>
-            <option value="coop3">Co-op Clássico (3P)</option>
-            <option value="coop4">Co-op Clássico (4P)</option>
-          </select>
-        </label>
-        <label id="lobby-cartridge-field" class="full-span">
-          Cartucho Base
-          <select id="input-game-version">
-            <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
-            <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-          </select>
-        </label>
-        <label id="lobby-team-field" class="hidden">
-          Seu Time
-          <select id="input-team">
-            <option value="A">Time A</option>
-            <option value="B">Time B</option>
-            <option value="C">Time C (apenas 2v2v2)</option>
-          </select>
-        </label>
+      <div id="lobby-mode-tabs" class="lobby-mode-tabs" role="tablist" aria-label="Gerenciar salas">
+        <button type="button" class="lobby-mode-btn active" data-lobby-mode="create" role="tab" aria-selected="true">
+          Criar Sala
+        </button>
+        <button type="button" class="lobby-mode-btn" data-lobby-mode="join" role="tab" aria-selected="false">
+          Entrar
+        </button>
+        <button type="button" class="lobby-mode-btn" data-lobby-mode="edit" role="tab" aria-selected="false" disabled title="Entre ou crie uma sala primeiro">
+          Editar Sala
+        </button>
       </div>
 
-      <details class="rules-collapse">
-        <summary class="rules-summary">
-          <span>Regras da Sala (Opcional)</span>
-          <span class="summary-chevron" aria-hidden="true">▾</span>
-        </summary>
-        <div class="rules-grid">
-          <label class="chk-row">
-            <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-            <span><strong>Modo SET</strong> obrigatório</span>
+      <div id="lobby-error-banner" class="lobby-error-banner hidden" role="alert"></div>
+
+      <!-- 1. INTERFACE: CRIAR SALA (escolha GBA ou Nintendo DS acontece somente aqui) -->
+      <form id="create-room-form" class="lobby-view" data-lobby-view="create">
+        <div class="form-grid">
+          <div class="console-picker-field full-span">
+            <span class="field-label">Console</span>
+            <input id="input-console" type="hidden" value="gba" />
+            <div id="lobby-console-switch" class="console-segmented" role="radiogroup" aria-label="Selecionar console">
+              <button type="button" class="console-seg-btn active" data-console="gba" role="radio" aria-checked="true">
+                <span class="console-seg-title">Game Boy Advance</span>
+                <span class="console-seg-sub">Gen 3 · Hoenn / Kanto</span>
+              </button>
+              <button type="button" class="console-seg-btn" data-console="nds" role="radio" aria-checked="false">
+                <span class="console-seg-title">Nintendo DS</span>
+                <span class="console-seg-sub">Gen 5 · Unova</span>
+              </button>
+            </div>
+          </div>
+
+          <label>
+            Seu Nome
+            <input id="create-player-name" type="text" required value="Treinador" maxlength="20" />
           </label>
-          <label class="chk-row">
-            <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
-            <span><strong>Sem itens</strong> em batalha</span>
+
+          <label>
+            Modo de Jogo
+            <select id="input-format">
+              <option value="coop2_story" selected>História Co-op (Dupla · 2P)</option>
+              <option value="2v2">2v2 — 2 Duplas (4P)</option>
+              <option value="2v2v2">2v2v2 — 3 Duplas (6P)</option>
+              <option value="3v3">3v3 — 2 Trios (6P)</option>
+              <option value="coop2">Co-op Clássico (2P)</option>
+              <option value="coop3">Co-op Clássico (3P)</option>
+              <option value="coop4">Co-op Clássico (4P)</option>
+            </select>
           </label>
-          <label class="chk-row">
-            <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-            <span><strong>Morte = Release</strong> vinculado</span>
+
+          <label id="lobby-cartridge-field" class="full-span">
+            Cartucho Base
+            <select id="input-game-version">
+              <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
+              <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
+            </select>
           </label>
-          <label class="chk-row">
-            <input id="rule-cfg-syncNicknames" type="checkbox" checked />
-            <span><strong>Apelidos</strong> sincronizados</span>
+
+          <label id="lobby-team-field" class="hidden">
+            Seu Time
+            <select id="input-team">
+              <option value="A">Time A</option>
+              <option value="B">Time B</option>
+              <option value="C">Time C (apenas 2v2v2)</option>
+            </select>
           </label>
-          <label class="chk-row">
-            <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
-            <span><strong>1º encontro</strong> por rota</span>
-          </label>
-          <label class="chk-row">
-            <input id="rule-cfg-dupesClause" type="checkbox" checked />
-            <span><strong>Dupes Clause</strong> ativo</span>
+
+          <label class="full-span">
+            Senha da Sala (Opcional)
+            <input id="create-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="new-password" />
           </label>
         </div>
-      </details>
 
-      <details id="randomizer-collapse" class="rules-collapse">
-        <summary class="rules-summary">
-          <span>Randomizer (GBA &amp; Nintendo DS)</span>
-          <span class="summary-chevron" aria-hidden="true">▾</span>
-        </summary>
-        <div class="rules-grid randomizer-grid">
-          <label class="chk-row">
-            <input id="rand-cfg-enabled" type="checkbox" />
-            <span><strong>Ativar Randomizer</strong></span>
+        <details class="rules-collapse">
+          <summary class="rules-summary">
+            <span>Regras da Sala (Opcional)</span>
+            <span class="summary-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="rules-grid">
+            <label class="chk-row">
+              <input id="rule-cfg-forceSetMode" type="checkbox" checked />
+              <span><strong>Modo SET</strong> obrigatório</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
+              <span><strong>Sem itens</strong> em batalha</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+              <span><strong>Morte = Release</strong> vinculado</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-syncNicknames" type="checkbox" checked />
+              <span><strong>Apelidos</strong> sincronizados</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
+              <span><strong>1º encontro</strong> por rota</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-dupesClause" type="checkbox" checked />
+              <span><strong>Dupes Clause</strong> ativo</span>
+            </label>
+          </div>
+        </details>
+
+        <details id="randomizer-collapse" class="rules-collapse">
+          <summary class="rules-summary">
+            <span>Randomizer (GBA &amp; Nintendo DS)</span>
+            <span class="summary-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="rules-grid randomizer-grid">
+            <label class="chk-row">
+              <input id="rand-cfg-enabled" type="checkbox" />
+              <span><strong>Ativar Randomizer</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="rand-cfg-wildEncounters" type="checkbox" checked />
+              <span><strong>Encontros</strong> selvagens</span>
+            </label>
+            <label class="chk-row">
+              <input id="rand-cfg-powerScaled" type="checkbox" checked />
+              <span><strong>Equilibrar força</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="rand-cfg-banLegendaries" type="checkbox" checked />
+              <span><strong>Sem lendários</strong></span>
+            </label>
+            <label class="rand-seed-field full-span">
+              <span>Semente (Seed fixa da sala)</span>
+              <input id="rand-cfg-seed" type="text" placeholder="Gerada automaticamente ao criar a sala" maxlength="24" autocomplete="off" />
+            </label>
+          </div>
+        </details>
+
+        <p class="lobby-inline-note">Um código fixo será gerado automaticamente após a criação da sala.</p>
+
+        <div class="modal-footer">
+          <button type="submit" class="btn-primary full-width">Criar Sala e Iniciar</button>
+        </div>
+      </form>
+
+      <!-- 2. INTERFACE: ENTRAR EM SALA (somente nome, código e senha) -->
+      <form id="join-room-form" class="lobby-view hidden" data-lobby-view="join">
+        <div class="form-grid join-form-grid">
+          <label class="full-span">
+            Seu Nome
+            <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
           </label>
-          <label class="chk-row">
-            <input id="rand-cfg-wildEncounters" type="checkbox" checked />
-            <span><strong>Encontros</strong> selvagens</span>
+          <label class="full-span">
+            Código da Sala
+            <input id="input-room-id" class="code-entry-input" type="text" value="" placeholder="Ex.: EMR-5VV2-LHFC" maxlength="32" autocomplete="off" required />
+            <span id="room-code-hint" class="field-hint">O console (GBA ou DS), o cartucho e as regras são carregados automaticamente da sala.</span>
           </label>
-          <label class="chk-row">
-            <input id="rand-cfg-powerScaled" type="checkbox" checked />
-            <span><strong>Equilibrar força</strong></span>
-          </label>
-          <label class="chk-row">
-            <input id="rand-cfg-banLegendaries" type="checkbox" checked />
-            <span><strong>Sem lendários</strong></span>
-          </label>
-          <label class="rand-seed-field full-span">
-            <span>Semente (Seed fixa da sala)</span>
-            <input id="rand-cfg-seed" type="text" placeholder="Gerada automaticamente ao criar a sala" maxlength="24" autocomplete="off" />
+          <label class="full-span">
+            Senha da Sala (se houver)
+            <input id="input-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="current-password" />
           </label>
         </div>
-      </details>
 
-      <div class="modal-footer">
-        <button type="submit" class="btn-primary full-width">Entrar na Sala e Iniciar</button>
-      </div>
-    </form>
+        <div class="modal-footer">
+          <button type="submit" class="btn-primary full-width">Entrar na Sala</button>
+        </div>
+      </form>
+
+      <!-- 3. INTERFACE: EDITAR SALA (console/código/cartucho fixos; senha, regras e randomizer editáveis pelo host) -->
+      <form id="edit-room-form" class="lobby-view hidden" data-lobby-view="edit">
+        <div class="room-identity-grid">
+          <div class="identity-item identity-code-item">
+            <span class="identity-label">Código Fixo</span>
+            <div class="identity-code-row">
+              <strong id="edit-room-code" class="mono">—</strong>
+              <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código fixo da sala">Copiar</button>
+            </div>
+          </div>
+          <div class="identity-item">
+            <span class="identity-label">Console</span>
+            <strong id="edit-room-console">—</strong>
+          </div>
+          <div class="identity-item">
+            <span class="identity-label">Cartucho Base</span>
+            <strong id="edit-room-cartridge">—</strong>
+          </div>
+          <div class="identity-item">
+            <span class="identity-label">Modo</span>
+            <strong id="edit-room-format">—</strong>
+          </div>
+        </div>
+
+        <p id="edit-readonly-note" class="edit-readonly-note hidden">
+          Apenas o host pode alterar as configurações desta sala.
+        </p>
+
+        <div class="edit-section-box">
+          <div class="edit-section-head">
+            <strong>Senha de Acesso</strong>
+            <span id="edit-password-status" class="edit-status-caption">Sala aberta</span>
+          </div>
+          <div class="edit-password-row">
+            <input id="edit-room-password" type="password" placeholder="Nova senha (deixe vazio para manter)" maxlength="32" autocomplete="new-password" />
+            <label class="chk-row edit-remove-pw">
+              <input id="edit-remove-password" type="checkbox" />
+              <span>Remover senha</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="edit-section-box">
+          <div class="edit-section-head">
+            <strong>Regras da Sala</strong>
+          </div>
+          <div class="rules-grid">
+            <label class="chk-row">
+              <input id="edit-rule-cfg-forceSetMode" type="checkbox" checked />
+              <span><strong>Modo SET</strong> obrigatório</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rule-cfg-noItemsInBattle" type="checkbox" checked />
+              <span><strong>Sem itens</strong> em batalha</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rule-cfg-permadeathSyncRelease" type="checkbox" checked />
+              <span><strong>Morte = Release</strong> vinculado</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rule-cfg-syncNicknames" type="checkbox" checked />
+              <span><strong>Apelidos</strong> sincronizados</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rule-cfg-firstEncounterOnly" type="checkbox" checked />
+              <span><strong>1º encontro</strong> por rota</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rule-cfg-dupesClause" type="checkbox" checked />
+              <span><strong>Dupes Clause</strong> ativo</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="edit-section-box">
+          <div class="edit-section-head">
+            <strong>Randomizer</strong>
+          </div>
+          <div class="rules-grid randomizer-grid">
+            <label class="chk-row">
+              <input id="edit-rand-cfg-enabled" type="checkbox" />
+              <span><strong>Ativar Randomizer</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-wildEncounters" type="checkbox" checked />
+              <span><strong>Encontros</strong> selvagens</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-powerScaled" type="checkbox" checked />
+              <span><strong>Equilibrar força</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-banLegendaries" type="checkbox" checked />
+              <span><strong>Sem lendários</strong></span>
+            </label>
+            <label class="rand-seed-field full-span">
+              <span>Semente (Seed fixa da sala)</span>
+              <input id="edit-rand-cfg-seed" type="text" placeholder="Ex.: EMR-ABC123" maxlength="24" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="submit" id="edit-save-btn" class="btn-primary full-width">Salvar Alterações</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- Modal de Configuração de Controles -->

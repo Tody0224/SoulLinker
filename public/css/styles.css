@@ -2363,6 +2363,246 @@ select option {
   color: #5eead4;
 }
 
+/* ==================== LOBBY EM 3 INTERFACES (CRIAR / ENTRAR / EDITAR) ==================== */
+
+.lobby-modal-card {
+  width: min(540px, 100%);
+  max-width: 540px;
+  height: min(610px, 92dvh);
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.lobby-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 4px;
+  margin-bottom: 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.lobby-mode-btn {
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s var(--ease-out), color 0.16s, border-color 0.16s;
+}
+
+.lobby-mode-btn:hover:not(:disabled) {
+  background: rgba(141, 88, 255, 0.12);
+  color: var(--text-main);
+}
+
+.lobby-mode-btn.active {
+  background: linear-gradient(180deg, rgba(116, 108, 240, 0.34) 0%, rgba(82, 72, 206, 0.42) 100%);
+  border-color: rgba(164, 156, 255, 0.56);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(82, 73, 212, 0.3);
+}
+
+.lobby-mode-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lobby-error-banner {
+  margin-bottom: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  background: rgba(244, 63, 94, 0.14);
+  color: #fecdd3;
+  font-size: 11.5px;
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+.lobby-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139, 132, 232, 0.28) transparent;
+}
+
+.lobby-view::-webkit-scrollbar {
+  width: 5px;
+}
+
+.lobby-view::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lobby-view::-webkit-scrollbar-thumb {
+  background: rgba(139, 132, 232, 0.26);
+  border-radius: 99px;
+}
+
+.lobby-view .modal-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  flex-shrink: 0;
+}
+
+.lobby-inline-note {
+  margin: 0 0 10px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.join-form-grid {
+  gap: 11px 12px;
+  margin-bottom: 14px;
+}
+
+.code-entry-input {
+  font-family: var(--font-mono) !important;
+  font-size: 13px !important;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.code-entry-input::placeholder {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.room-identity-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 10px;
+  margin-bottom: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+}
+
+.identity-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.identity-code-item {
+  grid-column: 1 / -1;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(139, 132, 232, 0.14);
+}
+
+.identity-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.identity-item strong {
+  font-size: 11.5px;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.identity-code-row strong {
+  font-size: 13.5px;
+  letter-spacing: 0.05em;
+  color: #5eead4;
+}
+
+.edit-readonly-note {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+  font-size: 11px;
+  text-align: center;
+}
+
+.edit-section-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  padding: 7px 10px;
+  background: var(--surface-inset);
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edit-section-box .rand-seed-field {
+  margin-top: 2px;
+}
+
+.edit-section-box .rand-seed-field input {
+  height: 28px;
+}
+
+.edit-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.edit-section-head strong {
+  font-size: 11px;
+  color: var(--text-main);
+}
+
+.edit-status-caption {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #5eead4;
+}
+
+.edit-password-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.edit-password-row input[type="password"] {
+  flex: 1 1 auto;
+  height: 29px;
+  min-width: 0;
+}
+
+.edit-remove-pw {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .modal-footer {
   margin-top: 2px;
   flex-shrink: 0;

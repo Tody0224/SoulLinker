@@ -411,3 +411,85 @@ test('WebSocket Nintendo DS Soul Link lifecycle: capture, link, dupes clause, ni
     p2.close();
   }
 });
+
+test('WebSocket 3-mode rooms: Create fixes console and code, Join requires existing code, Edit is host-only', async () => {
+  const host = await connectWs();
+  const guest = await connectWs();
+
+  try {
+    // 1. Join nonexistent room with mode:'join' must fail with ROOM_NOT_FOUND
+    guest.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'guest-miss',
+      playerName: 'N',
+      roomId: 'UNV-ZZZZ-ZZZZ'
+    });
+    const missErr = await guest.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(missErr.code, 'ROOM_NOT_FOUND');
+
+    // 2. Create DS room with mode:'create' fixes console, cartridge, password, and generates code
+    host.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'host-3m',
+      playerName: 'Nate',
+      roomId: '',
+      console: 'nds',
+      gameVersion: 'b2w2',
+      format: 'coop2_story',
+      password: 'segredo'
+    });
+    const createdState = await host.nextMessage((m) => m.type === 'ROOM_STATE');
+    const code = createdState.room.roomCode;
+    assert.match(code, /^B2W-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.equal(createdState.room.console, 'nds');
+    assert.equal(createdState.room.hasPassword, true);
+
+    // 3. Guest joins using lowercase code and correct password (no console override allowed)
+    guest.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'guest-3m',
+      playerName: 'Rosa',
+      roomId: code.toLowerCase(),
+      password: 'segredo',
+      console: 'gba'
+    });
+    const joinedState = await guest.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+    assert.equal(joinedState.room.console, 'nds');
+    assert.equal(joinedState.room.gameVersion, 'b2w2');
+    assert.equal(joinedState.room.roomCode, code);
+
+    // 4. Non-host UPDATE_ROOM is rejected with NOT_HOST
+    guest.sendJson({
+      type: 'UPDATE_ROOM',
+      rules: { forceSetMode: false }
+    });
+    const notHostErr = await guest.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(notHostErr.code, 'NOT_HOST');
+
+    // 5. Host UPDATE_ROOM updates rules, randomizer, and removes password while keeping console/code locked
+    host.sendJson({
+      type: 'UPDATE_ROOM',
+      console: 'gba',
+      gameVersion: 'emerald',
+      rules: { dupesClause: false },
+      randomizer: { enabled: true, seed: 'B2W-EDIT1', wildEncounters: true, banLegendaries: true },
+      removePassword: true
+    });
+    const edited = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'ROOM_UPDATED'
+    );
+    assert.equal(edited.room.console, 'nds');
+    assert.equal(edited.room.gameVersion, 'b2w2');
+    assert.equal(edited.room.roomCode, code);
+    assert.equal(edited.room.rules.dupesClause, false);
+    assert.equal(edited.room.randomizer.enabled, true);
+    assert.equal(edited.room.randomizer.seed, 'B2W-EDIT1');
+    assert.equal(edited.room.hasPassword, false);
+  } finally {
+    host.close();
+    guest.close();
+  }
+});

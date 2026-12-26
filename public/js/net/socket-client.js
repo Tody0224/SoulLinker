@@ -41,7 +41,10 @@ export class SoulLinkSocketClient {
         } else if (msg.type === 'ROOM_DELETED' && this.handlers.onRoomDeleted) {
           this.handlers.onRoomDeleted(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
-          this.handlers.onError(msg.message);
+          if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
+            this.lastJoinPayload = null;
+          }
+          this.handlers.onError(msg.message, msg.code);
         }
       } catch (err) {
         console.error('[WS] Erro ao processar mensagem:', err);
@@ -63,7 +66,7 @@ export class SoulLinkSocketClient {
   }
 
   send(payload) {
-    if (payload.type === 'JOIN_ROOM') {
+    if (payload.type === 'JOIN_ROOM' && payload.mode !== 'create') {
       this.lastJoinPayload = payload;
     }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {

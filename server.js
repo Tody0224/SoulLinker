@@ -307,6 +307,26 @@ const server = http.createServer((req, res) => {
 
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
+function findRoomByCodeOrId(rawInput) {
+  const trimmed = String(rawInput || '').trim().slice(0, 32);
+  if (!trimmed) return null;
+
+  const normalized = trimmed.toUpperCase();
+  const hashed = crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
+  const hashedUpper = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+  const lower = trimmed.toLowerCase();
+
+  if (rooms.has(lower)) return rooms.get(lower);
+  if (rooms.has(hashed)) return rooms.get(hashed);
+  if (rooms.has(hashedUpper)) return rooms.get(hashedUpper);
+
+  for (const r of rooms.values()) {
+    const code = String(r.roomCode || r.displayName || '').trim().toUpperCase();
+    if (code && code === normalized) return r;
+  }
+  return null;
+}
+
 function getOrCreateRoom(roomId, options = {}) {
   const { console: roomConsole, gameVersion } = resolveConsoleAndGame(options.console, options.gameVersion);
   const trimmedInput = String(roomId || '').trim().slice(0, 32);
@@ -392,6 +412,7 @@ function serializeRoom(room) {
     formatMeta: room.formatMeta,
     isCoop,
     gameVersion: room.gameVersion,
+    hasPassword: Boolean(room.passwordHash),
     rules: room.rules,
     randomizer: room.randomizer || { ...DEFAULT_RANDOMIZER },
     players: room.players.map((p) => {
@@ -506,21 +527,39 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'JOIN_ROOM') {
-      const room = getOrCreateRoom(msg.roomId, {
-        console: msg.console,
-        format: msg.format,
-        gameVersion: msg.gameVersion,
-        rules: msg.rules,
-        randomizer: msg.randomizer,
-        password: msg.password
-      });
+      const reqMode = msg.mode === 'join' ? 'join' : (msg.mode === 'create' ? 'create' : 'auto');
+      let room = null;
+
+      if (reqMode === 'join') {
+        const lookupCode = String(msg.roomId || '').trim();
+        if (!lookupCode) {
+          sendJson(ws, { type: 'ERROR', code: 'ROOM_CODE_REQUIRED', message: 'Informe o código fixo da sala para entrar.' });
+          return;
+        }
+        room = findRoomByCodeOrId(lookupCode);
+        if (!room) {
+          sendJson(ws, { type: 'ERROR', code: 'ROOM_NOT_FOUND', message: 'Sala não encontrada. Confira o código ou crie uma nova sala.' });
+          return;
+        }
+        room.lastActivityAt = Date.now();
+      } else {
+        const targetRoomId = reqMode === 'create' ? '' : msg.roomId;
+        room = getOrCreateRoom(targetRoomId, {
+          console: msg.console,
+          format: msg.format,
+          gameVersion: msg.gameVersion,
+          rules: msg.rules,
+          randomizer: msg.randomizer,
+          password: msg.password
+        });
+      }
 
       const playerId = String(msg.playerId || `p-${Date.now()}`).slice(0, 40);
       const isExistingPlayer = room.players.some((p) => p.id === playerId);
 
       if (room.passwordHash && !isExistingPlayer) {
         if (!verifyPassword(String(msg.password || ''), room.passwordHash)) {
-          sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou protegida por senha.' });
+          sendJson(ws, { type: 'ERROR', code: 'BAD_PASSWORD', message: 'Senha da sala incorreta ou protegida por senha.' });
           return;
         }
       }
@@ -616,6 +655,44 @@ wss.on('connection', (ws) => {
           : `${player.name} desativou o Randomizer.`
       );
       broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_ROOM') {
+      if (!player.isHost) {
+        sendJson(ws, { type: 'ERROR', code: 'NOT_HOST', message: 'Apenas o host pode editar as configurações da sala.' });
+        return;
+      }
+
+      const changes = [];
+      if (msg.rules && typeof msg.rules === 'object') {
+        for (const key of Object.keys(DEFAULT_RULES)) {
+          if (typeof msg.rules[key] === 'boolean') {
+            room.rules[key] = msg.rules[key];
+          }
+        }
+        changes.push('regras');
+      }
+
+      if (msg.randomizer && typeof msg.randomizer === 'object') {
+        room.randomizer = normalizeRandomizerConfig(msg.randomizer, room.console, room.gameVersion);
+        changes.push(room.randomizer.enabled ? `randomizer (${room.randomizer.seed})` : 'randomizer desativado');
+      }
+
+      if (msg.removePassword === true) {
+        if (room.passwordHash) {
+          room.passwordHash = null;
+          changes.push('senha removida');
+        }
+      } else if (typeof msg.newPassword === 'string' && msg.newPassword.trim().length > 0) {
+        room.passwordHash = hashPassword(msg.newPassword.trim().slice(0, 32));
+        changes.push('senha atualizada');
+      }
+
+      if (changes.length > 0) {
+        addAudit(room, 'INFO', `${player.name} editou a sala: ${changes.join(', ')}.`);
+      }
+      broadcastRoom(room, { kind: 'ROOM_UPDATED' });
       return;
     }
 
@@ -1035,6 +1112,7 @@ module.exports = {
   getRouteBag,
   isSameGroup,
   getOrCreateRoom,
+  findRoomByCodeOrId,
   serializeRoom,
   pickAvailableTeam,
   sweepIdleRooms

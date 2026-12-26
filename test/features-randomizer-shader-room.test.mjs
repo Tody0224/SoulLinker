@@ -316,4 +316,11 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.ok(html.includes('id="rand-cfg-seed"'));
   assert.ok(html.includes('id="gba-randomizer-note"'));
   assert.ok(html.includes('id="nds-randomizer-note"'));
+  assert.ok(html.includes('id="lobby-mode-tabs"'));
+  assert.ok(html.includes('id="create-room-form"'));
+  assert.ok(html.includes('id="join-room-form"'));
+  assert.ok(html.includes('id="edit-room-form"'));
+  assert.ok(html.includes('id="edit-room-code"'));
+  assert.ok(html.includes('id="edit-room-console"'));
+  assert.ok(html.includes('id="lobby-error-banner"'));
 });
