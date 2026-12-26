@@ -301,27 +301,6 @@
             </select>
           </div>
 
-          <div id="shader-control-group" class="shader-control-group" title="Filtro visual da imagem">
-            <span class="shader-control-label">Filtro</span>
-            <select id="shader-select" class="ff-select shader-select" aria-label="Selecionar filtro de imagem" title="Filtro de imagem">
-              <option value="raw">Pixel 1x</option>
-              <option value="sharp2x" selected>Bilinear Afiada</option>
-              <option value="sharp3x">xBR</option>
-              <option value="sharp4x">HQx</option>
-              <option value="lcd">LCD Grid</option>
-            </select>
-          </div>
-
-          <button
-            id="color-correction-btn"
-            class="toolbar-btn is-active"
-            type="button"
-            aria-pressed="true"
-            title="Deixa as cores mais vivas e naturais"
-          >
-            Cor: GBA
-          </button>
-
           <button id="nds-layout-btn" class="btn-xs hidden" type="button" title="Alternar entre telas verticais e lado a lado">
             Layout: Vertical
           </button>
@@ -335,6 +314,8 @@
             <div id="tools-dropdown-menu" class="dropdown-menu hidden">
               <button type="button" id="import-sav-btn" class="dropdown-item">↑ Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item">↓ Exportar .sav</button>
+              <div class="dropdown-divider" role="separator"></div>
+              <button type="button" id="erase-save-btn" class="dropdown-item dropdown-item-danger">✕ Apagar save da ROM</button>
             </div>
           </div>
 
@@ -485,6 +466,10 @@
             <label class="chk-row">
               <input id="rule-cfg-autoRelease" type="checkbox" />
               <span><strong>Release automático</strong> (você e dupla)</span>
+            </label>
+            <label class="chk-row">
+              <input id="rule-cfg-resetSaveOnDefeat" type="checkbox" />
+              <span><strong>Derrota = Reset do save</strong> (ao perder batalha)</span>
             </label>
             <label class="chk-row">
               <input id="rule-cfg-syncNicknames" type="checkbox" checked />
@@ -645,6 +630,10 @@
               <span><strong>Release automático</strong> (você e dupla)</span>
             </label>
             <label class="chk-row">
+              <input id="edit-rule-cfg-resetSaveOnDefeat" type="checkbox" />
+              <span><strong>Derrota = Reset do save</strong> (ao perder batalha)</span>
+            </label>
+            <label class="chk-row">
               <input id="edit-rule-cfg-syncNicknames" type="checkbox" checked />
               <span><strong>Apelidos</strong> sincronizados</span>
             </label>
@@ -655,6 +644,43 @@
             <label class="chk-row">
               <input id="edit-rule-cfg-dupesClause" type="checkbox" checked />
               <span><strong>Dupes Clause</strong> ativo</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="edit-section-box">
+          <div class="edit-section-head">
+            <strong>Randomizer (GBA &amp; Nintendo DS)</strong>
+            <span id="edit-randomizer-hint" class="edit-status-caption">Recarregue a ROM após alterar</span>
+          </div>
+          <div class="rules-grid randomizer-grid">
+            <label class="chk-row">
+              <input id="edit-rand-cfg-enabled" type="checkbox" />
+              <span><strong>Ativar Randomizer</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-wildEncounters" type="checkbox" checked />
+              <span><strong>Encontros</strong> selvagens</span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-trainers" type="checkbox" checked />
+              <span><strong>Treinadores</strong> (NPCs)</span>
+            </label>
+            <label class="chk-row" id="edit-rand-starters-row">
+              <input id="edit-rand-cfg-starters" type="checkbox" checked />
+              <span><strong>Iniciais</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-powerScaled" type="checkbox" checked />
+              <span><strong>Equilibrar força</strong></span>
+            </label>
+            <label class="chk-row">
+              <input id="edit-rand-cfg-banLegendaries" type="checkbox" checked />
+              <span><strong>Sem lendários</strong></span>
+            </label>
+            <label class="rand-seed-field full-span">
+              <span>Seed (opcional)</span>
+              <input id="edit-rand-cfg-seed" type="text" placeholder="Gerada automaticamente se deixar vazio" maxlength="24" autocomplete="off" />
             </label>
           </div>
         </div>
@@ -694,6 +720,26 @@
       <div class="controls-modal-footer">
         <button type="button" id="reset-controls-btn" class="btn-secondary">Restaurar Padrão</button>
         <button type="button" id="done-controls-btn" class="btn-primary">Concluir</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal de Confirmação (ex.: Apagar Save da ROM) -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card confirm-modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="modal-eyebrow">Confirmação</span>
+          <h2 id="confirm-modal-title">Apagar save da ROM?</h2>
+        </div>
+        <button type="button" id="close-confirm-btn" class="icon-btn" aria-label="Fechar confirmação">X</button>
+      </div>
+      <p id="confirm-modal-message" class="confirm-modal-message">
+        Isso vai apagar permanentemente o progresso salvo desta ROM no navegador e reiniciar o jogo do zero.
+      </p>
+      <div class="confirm-modal-actions">
+        <button type="button" id="confirm-cancel-btn" class="btn-secondary">Cancelar</button>
+        <button type="button" id="confirm-accept-btn" class="btn-danger">Apagar Save</button>
       </div>
     </div>
   </div>

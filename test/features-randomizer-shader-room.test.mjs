@@ -26,7 +26,8 @@ import {
   GEN3_OFFSETS,
   Gen3MemoryMonitor,
   HEALING_HELD_ITEM_IDS,
-  isAllowedHeldItemHeal
+  isAllowedHeldItemHeal,
+  isPartyWiped
 } from '../public/js/emulator/gen3-memory.js';
 
 const require = createRequire(import.meta.url);
@@ -325,10 +326,10 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
 
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   assert.equal(html.includes('id="generate-code-btn"'), false, 'Botão Gerar não deve mais existir');
-  assert.ok(html.includes('id="shader-select"'));
-  assert.ok(html.includes('id="sl-shader-sharp2x"'));
-  assert.ok(html.includes('id="sl-shader-sharp3x"'));
-  assert.ok(html.includes('id="sl-shader-sharp4x"'));
+  assert.equal(html.includes('id="shader-select"'), false, 'Filtro de imagem removido da barra do emulador');
+  assert.equal(html.includes('id="color-correction-btn"'), false, 'Botão Cor removido da barra do emulador');
+  assert.ok(html.includes('id="erase-save-btn"'));
+  assert.ok(html.includes('id="confirm-modal"'));
   assert.ok(html.includes('id="rand-cfg-enabled"'));
   assert.ok(html.includes('id="rand-cfg-seed"'));
   assert.ok(html.includes('id="gba-randomizer-note"'));
@@ -340,13 +341,15 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.ok(html.includes('id="edit-room-code"'));
   assert.ok(html.includes('id="edit-room-console"'));
   assert.ok(html.includes('id="edit-room-randomizer"'));
-  assert.equal(html.includes('id="edit-rand-cfg-enabled"'), false, 'Randomizer não deve ser editável após a criação da sala');
+  assert.ok(html.includes('id="edit-rand-cfg-enabled"'), 'Randomizer deve ser editável na aba Editar Sala');
+  assert.ok(html.includes('id="edit-rand-cfg-seed"'));
   assert.ok(html.includes('id="lobby-error-banner"'));
   assert.ok(html.includes('id="rule-cfg-autoRelease"'));
   assert.ok(html.includes('id="edit-rule-cfg-autoRelease"'));
+  assert.ok(html.includes('id="rule-cfg-resetSaveOnDefeat"'));
+  assert.ok(html.includes('id="edit-rule-cfg-resetSaveOnDefeat"'));
+  assert.equal(/id="rule-cfg-resetSaveOnDefeat"[^>]*checked/.test(html), false, 'Derrota = Reset do save deve vir desmarcado por padrão');
   assert.ok(html.includes('held items OK'));
-
-  assert.ok(html.includes('id="color-correction-btn"'));
 
   // Garante zero blur nos fallbacks SVG (shaders reais rodam em WebGL GPU)
   const filterMatches = [...html.matchAll(/<filter id="sl-shader-[^"]+"[\s\S]*?<\/filter>/g)];
@@ -1263,3 +1266,83 @@ test('Randomizer hides route/starter spoilers until encounter completion on both
   assert.ok(css.includes('--nds-sbs-cap: 1380px;'));
   assert.ok(css.includes('.encounters-spoiler-note'));
 });
+
+test('Gen3MemoryMonitor detects battle defeat once when all party Pokemon faint and resets cleanly', () => {
+  assert.equal(isPartyWiped([]), false);
+  assert.equal(isPartyWiped([{ hp: 5 }, { hp: 0 }]), false);
+  assert.equal(isPartyWiped([{ hp: 0 }, { hp: 0 }]), true);
+
+  const mem = new Map();
+  const writeBytes = (addr, arr) => {
+    for (let i = 0; i < arr.length; i++) mem.set(addr + i, arr[i]);
+  };
+  const writeU32Mem = (addr, val) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, val, true);
+    writeBytes(addr, b);
+  };
+  const readBytes = (addr, len) => {
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) out[i] = mem.get(addr + i) || 0;
+    return out;
+  };
+
+  const bridge = { isReady: () => true, readBytes, writeBytes };
+  const offsets = GEN3_OFFSETS.emerald;
+  const monitor = new Gen3MemoryMonitor(bridge, 'emerald');
+  const defeats = [];
+  const rules = { resetSaveOnDefeat: true };
+  const cbs = { onBattleDefeat: (info) => defeats.push(info) };
+
+  // Sem party (tela título) -> não dispara
+  writeBytes(offsets.partyCount, new Uint8Array([0]));
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 0);
+
+  // Entra em batalha com 2 Pokémon vivos
+  writeU32Mem(offsets.battleTypeFlags, 0x04);
+  writeBytes(offsets.partyCount, new Uint8Array([2]));
+  writeBytes(offsets.partyBase, buildGen3PartyMonBytes({ pid: 501, speciesNational: 252, hp: 18, maxHp: 20 }));
+  writeBytes(offsets.partyBase + 100, buildGen3PartyMonBytes({ pid: 502, speciesNational: 261, hp: 12, maxHp: 18 }));
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 0);
+
+  // Primeiro desmaia, segundo ainda vivo -> ainda não é derrota
+  writeBytes(offsets.partyBase, buildGen3PartyMonBytes({ pid: 501, speciesNational: 252, hp: 0, maxHp: 20 }));
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 0);
+
+  // Segundo também desmaia -> dispara derrota UMA vez
+  writeBytes(offsets.partyBase + 100, buildGen3PartyMonBytes({ pid: 502, speciesNational: 261, hp: 0, maxHp: 18 }));
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 1);
+
+  // Ticks seguintes com party ainda zerada não disparam novamente
+  monitor.tick(rules, cbs);
+  writeU32Mem(offsets.battleTypeFlags, 0);
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 1);
+
+  // Após cura e nova batalha + wipe, volta a detectar corretamente
+  writeBytes(offsets.partyBase, buildGen3PartyMonBytes({ pid: 501, speciesNational: 252, hp: 20, maxHp: 20 }));
+  writeU32Mem(offsets.battleTypeFlags, 0x04);
+  monitor.tick(rules, cbs);
+  writeBytes(offsets.partyBase, buildGen3PartyMonBytes({ pid: 501, speciesNational: 252, hp: 0, maxHp: 20 }));
+  monitor.tick(rules, cbs);
+  assert.equal(defeats.length, 2);
+});
+
+test('Live Randomizer editor in Rules tab and save-erase methods exist for both GBA and DS', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const mgbaSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/mgba-bridge.js'), 'utf8');
+  const ndsSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/nds-bridge.js'), 'utf8');
+
+  assert.ok(appSrc.includes('data-live-rand="enabled"'));
+  assert.ok(appSrc.includes('id="live-rand-seed-input"'));
+  assert.ok(appSrc.includes('openConfirmModal('));
+  assert.ok(appSrc.includes('eraseCurrentRomSave('));
+  assert.ok(appSrc.includes('handleAutomaticBattleDefeatReset('));
+  assert.ok(mgbaSrc.includes('async eraseSaveData('));
+  assert.ok(ndsSrc.includes('async eraseSaveData('));
+});
+

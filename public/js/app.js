@@ -12,7 +12,7 @@ import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { TouchGamepadController } from './emulator/touch-gamepad.js';
-import { applyDisplayShader, loadSavedColorCorrection, loadSavedShaderId } from './emulator/display-shader.js';
+import { applyDisplayShader } from './emulator/display-shader.js';
 import {
   buildRandomizedGen5Routes,
   normalizeRandomizerConfig,
@@ -52,7 +52,8 @@ const RULE_LABELS = [
   { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Mantém o estilo de batalha em SET automaticamente.' },
   { key: 'noItemsInBattle', title: 'Sem Itens da Mochila em Batalha', desc: 'Monitora itens da mochila em combate (Pokébolas e held items liberados).' },
   { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
-  { key: 'autoRelease', title: 'Release Automático (Você e Dupla)', desc: 'Quando um Pokémon morre, libera automaticamente o seu e o vinculado da dupla.' },
+  { key: 'autoRelease', defaultValue: false, title: 'Release Automático (Você e Dupla)', desc: 'Quando um Pokémon morre, libera automaticamente o seu e o vinculado da dupla.' },
+  { key: 'resetSaveOnDefeat', defaultValue: false, title: 'Derrota = Reset Automático do Save', desc: 'Se todos os Pokémon da equipe desmaiarem em batalha, apaga o save e reinicia o jogo automaticamente.' },
   { key: 'syncNicknames', title: 'Apelidos Sincronizados', desc: 'Replica automaticamente o apelido entre parceiros vinculados.', coopDesc: 'Replica automaticamente o apelido entre os jogadores da sala.' },
   { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.', coopDesc: 'Falhar na captura bloqueia a rota para toda a dupla.' },
   { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.', coopDesc: 'Sinaliza espécies repetidas dentro da sala.' }
@@ -88,14 +89,17 @@ class SoulLinkApp {
     this.romLoaded = false;
     this.ndsRomLoaded = false;
     this.activeConsole = 'gba'; // 'gba' | 'nds'
-    this.activeShaderId = loadSavedShaderId();
-    this.colorCorrectionEnabled = loadSavedColorCorrection();
+    this.activeShaderId = 'raw';
+    this.colorCorrectionEnabled = false;
     this.ndsLayout = localStorage.getItem(STORAGE_NDS_LAYOUT_KEY) === 'side-by-side' ? 'side-by-side' : 'vertical';
     this.touchPadHidden = localStorage.getItem(STORAGE_TOUCH_PAD_HIDDEN_KEY) === '1';
     this.localPose = null;
     this.partnerStates = new Map();
     this.routeMethodTabs = new Map();
     this._gen5RandRoutesCache = { key: '', routes: null };
+    this._confirmCallback = null;
+    this._isResettingSaveOnDefeat = false;
+    this._lastRandomizerSig = '';
 
     // Fallback offline silencioso caso algum sprite /api/sprite/:id não possa ser carregado
     document.addEventListener(
@@ -436,8 +440,6 @@ class SoulLinkApp {
     this.touchGamepad?.releaseAll();
 
     document.getElementById('ff-control-group')?.classList.remove('hidden');
-    document.getElementById('shader-control-group')?.classList.toggle('hidden', isNds);
-    document.getElementById('color-correction-btn')?.classList.toggle('hidden', isNds);
     document.getElementById('toggle-coop-overlay-btn')?.classList.toggle('hidden', isNds);
     document.getElementById('nds-layout-btn')?.classList.toggle('hidden', !isNds);
     document.getElementById('nds-pause-btn')?.classList.toggle('hidden', !isNds);
@@ -489,14 +491,12 @@ class SoulLinkApp {
     }
   }
 
-  applyShader(shaderId, { persist = true, colorCorrection = this.colorCorrectionEnabled } = {}) {
-    const preset = applyDisplayShader(shaderId, {
-      persist,
-      colorCorrection,
+  applyShader() {
+    const preset = applyDisplayShader('raw', {
       consoleMode: this.activeConsole
     });
-    this.activeShaderId = preset.id;
-    this.colorCorrectionEnabled = preset.colorCorrection;
+    this.activeShaderId = 'raw';
+    this.colorCorrectionEnabled = false;
     return preset;
   }
 
@@ -903,11 +903,30 @@ class SoulLinkApp {
     const randParts = [];
     if (rand.wildEncounters) randParts.push('Selvagens');
     if (rand.trainers) randParts.push('Treinadores');
-    if (room.console !== 'nds' && rand.starters) randParts.push('Iniciais');
+    if (rand.starters) randParts.push('Iniciais');
     const randSummary = rand.enabled
       ? `Ativo · Seed ${rand.seed || 'AUTO'}${randParts.length ? ` · ${randParts.join(', ')}` : ''}${rand.banLegendaries ? ' · Sem lendários' : ''}${rand.powerScaled ? ' · Força equilibrada' : ''}`
       : 'Desativado';
     setText('edit-room-randomizer', randSummary);
+
+    const setRandChk = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.checked = Boolean(val);
+        el.disabled = !isHost;
+      }
+    };
+    setRandChk('edit-rand-cfg-enabled', rand.enabled);
+    setRandChk('edit-rand-cfg-wildEncounters', rand.wildEncounters);
+    setRandChk('edit-rand-cfg-trainers', rand.trainers);
+    setRandChk('edit-rand-cfg-starters', rand.starters);
+    setRandChk('edit-rand-cfg-powerScaled', rand.powerScaled);
+    setRandChk('edit-rand-cfg-banLegendaries', rand.banLegendaries);
+    const editSeedEl = document.getElementById('edit-rand-cfg-seed');
+    if (editSeedEl) {
+      editSeedEl.value = rand.seed || '';
+      editSeedEl.disabled = !isHost;
+    }
 
     document.getElementById('edit-readonly-note')?.classList.toggle('hidden', isHost);
     const saveBtn = document.getElementById('edit-save-btn');
@@ -1237,32 +1256,6 @@ class SoulLinkApp {
       activeBridge.canvas?.focus();
     });
 
-    const shaderSelect = document.getElementById('shader-select');
-    if (shaderSelect) {
-      shaderSelect.value = this.activeShaderId;
-      shaderSelect.addEventListener('change', () => {
-        const preset = this.applyShader(shaderSelect.value);
-        this.showToast(`Filtro aplicado: ${preset.name}.`, 'info');
-        this.getActiveBridge()?.canvas?.focus();
-      });
-    }
-
-    const ccBtn = document.getElementById('color-correction-btn');
-    if (ccBtn) {
-      ccBtn.addEventListener('click', () => {
-        const next = !this.colorCorrectionEnabled;
-        const preset = this.applyShader(this.activeShaderId, { persist: false, colorCorrection: next });
-        const sys = this.activeConsole === 'nds' ? 'DS' : 'GBA';
-        this.showToast(
-          preset.colorCorrection
-            ? `Cores ${sys} ativadas.`
-            : 'Cores originais ativadas.',
-          'info'
-        );
-        this.getActiveBridge()?.canvas?.focus();
-      });
-    }
-
     const controlsModal = document.getElementById('controls-modal');
     const ffBehaviorSelect = document.getElementById('ff-behavior-select');
     ffBehaviorSelect.value = this.bridge.fastForwardMode;
@@ -1332,6 +1325,11 @@ class SoulLinkApp {
     window.addEventListener(
       'keydown',
       (e) => {
+        if (e.code === 'Escape' && !document.getElementById('confirm-modal')?.classList.contains('hidden')) {
+          e.preventDefault();
+          this.closeConfirmModal();
+          return;
+        }
         if (!this.listeningButtonId) return;
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1375,7 +1373,7 @@ class SoulLinkApp {
       const rules = {};
       for (const r of RULE_LABELS) {
         const el = document.getElementById(`rule-cfg-${r.key}`);
-        rules[r.key] = el ? el.checked : true;
+        rules[r.key] = el ? el.checked : r.defaultValue !== false;
       }
 
       const randomizer = normalizeRandomizerConfig({
@@ -1475,6 +1473,16 @@ class SoulLinkApp {
         rules[r.key] = el ? el.checked : Boolean(this.room.rules?.[r.key]);
       }
 
+      const randomizer = normalizeRandomizerConfig({
+        enabled: document.getElementById('edit-rand-cfg-enabled')?.checked,
+        seed: document.getElementById('edit-rand-cfg-seed')?.value || '',
+        wildEncounters: document.getElementById('edit-rand-cfg-wildEncounters')?.checked !== false,
+        trainers: document.getElementById('edit-rand-cfg-trainers')?.checked !== false,
+        starters: document.getElementById('edit-rand-cfg-starters')?.checked !== false,
+        powerScaled: document.getElementById('edit-rand-cfg-powerScaled')?.checked !== false,
+        banLegendaries: document.getElementById('edit-rand-cfg-banLegendaries')?.checked !== false
+      });
+
       const removePassword = Boolean(document.getElementById('edit-remove-password')?.checked);
       const newPassword = removePassword ? '' : (document.getElementById('edit-room-password')?.value || '').trim();
 
@@ -1482,6 +1490,7 @@ class SoulLinkApp {
       this.socket.send({
         type: 'UPDATE_ROOM',
         rules,
+        randomizer,
         newPassword,
         removePassword
       });
@@ -1609,6 +1618,38 @@ class SoulLinkApp {
       } else {
         this.showToast('Save exportado.', 'info');
       }
+    });
+
+    const confirmModal = document.getElementById('confirm-modal');
+    const closeConfirmBtn = document.getElementById('close-confirm-btn');
+    const cancelConfirmBtn = document.getElementById('confirm-cancel-btn');
+    const acceptConfirmBtn = document.getElementById('confirm-accept-btn');
+
+    closeConfirmBtn?.addEventListener('click', () => this.closeConfirmModal());
+    cancelConfirmBtn?.addEventListener('click', () => this.closeConfirmModal());
+    confirmModal?.addEventListener('click', (e) => {
+      if (e.target === confirmModal) this.closeConfirmModal();
+    });
+    acceptConfirmBtn?.addEventListener('click', async () => {
+      const cb = this._confirmCallback;
+      this.closeConfirmModal();
+      if (typeof cb === 'function') {
+        await cb();
+      }
+    });
+
+    document.getElementById('erase-save-btn')?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      const sysLabel = this.isNdsMode() ? 'Nintendo DS' : 'GBA';
+      this.openConfirmModal({
+        title: `Apagar save da ROM (${sysLabel})?`,
+        message:
+          'Isso vai apagar permanentemente os dados de save desta ROM salvos no navegador e reiniciar o jogo do zero. Essa ação não pode ser desfeita.',
+        confirmLabel: 'Apagar Save',
+        onConfirm: async () => {
+          await this.eraseCurrentRomSave({ reason: 'manual' });
+        }
+      });
     });
 
     document.getElementById('route-search').addEventListener('input', (e) => {
@@ -2062,6 +2103,16 @@ class SoulLinkApp {
           speciesName: meta.speciesName,
           nickname: meta.nickname
         });
+      },
+      onBattleDefeat: (info) => {
+        const routeName = routeNameMap.get(info.currentRouteId) || '';
+        this.socket.send({
+          type: 'BATTLE_DEFEAT',
+          routeName
+        });
+        if (this.room?.rules?.resetSaveOnDefeat) {
+          this.handleAutomaticBattleDefeatReset();
+        }
       }
     });
 
@@ -2179,12 +2230,116 @@ class SoulLinkApp {
       rightGroupTab.textContent = isCoop ? 'Co-op' : 'Times';
     }
 
+    const nextRandSig = JSON.stringify(normalizeRandomizerConfig(room.randomizer));
+    const randChanged = Boolean(this._lastRandomizerSig && this._lastRandomizerSig !== nextRandSig && !roomChanged);
+    this._lastRandomizerSig = nextRandSig;
+    if (randChanged) {
+      this._gen5RandRoutesCache = { key: '', routes: null };
+      if ((evt?.kind === 'RANDOMIZER_UPDATED' || evt?.kind === 'ROOM_UPDATED') && (this.romLoaded || this.ndsRomLoaded)) {
+        this.showToast('Randomizer atualizado. Recarregue a ROM para aplicar a nova configuração.', 'info');
+      }
+    }
+
     if (evt?.type === 'VIOLATION_ALERT') {
       this.showToast(`Alerta · ${evt.player}: ${evt.detail}`, 'danger');
+    } else if (evt?.type === 'BATTLE_DEFEAT_ALERT' && evt.playerId !== this.playerId) {
+      this.showToast(
+        `${evt.playerName} perdeu a batalha!${evt.resetSave ? ' Save resetado automaticamente.' : ''}`,
+        'danger'
+      );
     }
 
     this.renderRouteMonitor();
     this.renderRightPanel();
+  }
+
+  openConfirmModal({ title, message, confirmLabel = 'Confirmar', onConfirm }) {
+    const modal = document.getElementById('confirm-modal');
+    if (!modal) return;
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-message');
+    const acceptEl = document.getElementById('confirm-accept-btn');
+    if (titleEl) titleEl.textContent = title || 'Confirmar ação?';
+    if (msgEl) msgEl.textContent = message || '';
+    if (acceptEl) acceptEl.textContent = confirmLabel;
+    this._confirmCallback = onConfirm || null;
+    modal.classList.remove('hidden');
+  }
+
+  closeConfirmModal() {
+    this._confirmCallback = null;
+    document.getElementById('confirm-modal')?.classList.add('hidden');
+    this.getActiveBridge()?.canvas?.focus();
+  }
+
+  async eraseCurrentRomSave({ reason = 'manual' } = {}) {
+    try {
+      if (this.isNdsMode()) {
+        const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
+        const shouldRandomize = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers));
+        const res = await this.ndsBridge.eraseSaveData({
+          reloadRom: Boolean(this.ndsBridge._lastRomFile),
+          loadOptions: shouldRandomize
+            ? {
+                onRomBufferReady: (romView) => {
+                  randomizeNdsRom(romView, randCfg, { inPlace: true });
+                }
+              }
+            : {}
+        });
+        const msg =
+          reason === 'defeat'
+            ? 'Derrota em batalha! Save apagado e jogo reiniciado automaticamente.'
+            : res.reloaded
+              ? 'Save da ROM apagado e jogo reiniciado do zero.'
+              : 'Dados de save do Nintendo DS apagados.';
+        this.showToast(msg, reason === 'defeat' ? 'danger' : 'info');
+        return true;
+      }
+
+      this.monitor.resetTracking();
+      this.lastPartySignature = '';
+      let nextRomBytes = null;
+      if (this.bridge._lastRomFile) {
+        const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
+        const rawBytes = new Uint8Array(await this.bridge._lastRomFile.arrayBuffer());
+        if (randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters)) {
+          const randRes = randomizeGbaRom(rawBytes, randCfg);
+          nextRomBytes = randRes.applied ? randRes.romBytes : rawBytes;
+        } else {
+          nextRomBytes = rawBytes;
+        }
+      }
+
+      const res = await this.bridge.eraseSaveData({
+        reloadRom: Boolean(this.bridge._lastRomFile),
+        romBytesOverride: nextRomBytes
+      });
+      this.monitor.resetTracking();
+      const msg =
+        reason === 'defeat'
+          ? 'Derrota em batalha! Save apagado e jogo reiniciado automaticamente.'
+          : res.reloaded
+            ? 'Save da ROM apagado e jogo reiniciado do zero.'
+            : 'Dados de save do GBA apagados.';
+      this.showToast(msg, reason === 'defeat' ? 'danger' : 'info');
+      return true;
+    } catch (err) {
+      this.showToast(err?.message || 'Não foi possível apagar o save da ROM.', 'danger');
+      return false;
+    }
+  }
+
+  async handleAutomaticBattleDefeatReset() {
+    if (this._isResettingSaveOnDefeat) return;
+    this._isResettingSaveOnDefeat = true;
+    try {
+      await this.eraseCurrentRomSave({ reason: 'defeat' });
+    } finally {
+      setTimeout(() => {
+        this._isResettingSaveOnDefeat = false;
+      }, 2500);
+    }
   }
 
   handleEnforceNickname(cmd) {
@@ -3099,15 +3254,37 @@ class SoulLinkApp {
               <strong>Randomizer (${this.isNdsMode() ? 'Nintendo DS' : 'GBA'})</strong>
               <span class="randomizer-seed-tag">${rand.enabled ? escapeHtml(rand.seed || 'AUTO') : 'Desativado'}</span>
             </div>
-            <p class="muted">${
-              rand.enabled
-                ? `${[
-                    rand.wildEncounters ? 'Selvagens' : null,
-                    rand.trainers ? 'Treinadores' : null,
-                    !this.isNdsMode() && rand.starters ? 'Iniciais' : null
-                  ].filter(Boolean).join(', ') || 'Ativo'} · ${rand.powerScaled ? 'Força equilibrada' : 'Aleatório'} · ${rand.banLegendaries ? 'Sem lendários' : 'Com lendários'}.`
-                : 'Desativado nesta sala.'
-            }</p>
+            <div class="randomizer-live-grid">
+              <label class="randomizer-live-toggle">
+                <span>Ativar Randomizer</span>
+                <input type="checkbox" data-live-rand="enabled" ${rand.enabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+              <label class="randomizer-live-toggle">
+                <span>Encontros selvagens</span>
+                <input type="checkbox" data-live-rand="wildEncounters" ${rand.wildEncounters ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+              <label class="randomizer-live-toggle">
+                <span>Treinadores (NPCs)</span>
+                <input type="checkbox" data-live-rand="trainers" ${rand.trainers ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+              <label class="randomizer-live-toggle">
+                <span>Iniciais</span>
+                <input type="checkbox" data-live-rand="starters" ${rand.starters ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+              <label class="randomizer-live-toggle">
+                <span>Equilibrar força</span>
+                <input type="checkbox" data-live-rand="powerScaled" ${rand.powerScaled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+              <label class="randomizer-live-toggle">
+                <span>Sem lendários</span>
+                <input type="checkbox" data-live-rand="banLegendaries" ${rand.banLegendaries ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              </label>
+            </div>
+            <div class="randomizer-live-seed-row">
+              <input id="live-rand-seed-input" type="text" value="${escapeHtml(rand.seed || '')}" placeholder="Seed (auto se vazio)" maxlength="24" autocomplete="off" ${isHost ? '' : 'disabled'} aria-label="Seed do Randomizer" />
+              ${isHost ? '<button type="button" id="live-rand-seed-btn" class="btn-xs">Aplicar</button>' : ''}
+            </div>
+            <p class="randomizer-live-note">Recarregue a ROM após alterar para aplicar a nova configuração.</p>
           </div>
         </div>
       `;
@@ -3120,6 +3297,34 @@ class SoulLinkApp {
               rules: { [chk.dataset.liveRule]: chk.checked }
             });
           });
+        });
+
+        const sendLiveRandomizer = (patch = {}) => {
+          const cur = normalizeRandomizerConfig(this.room?.randomizer);
+          this.socket.send({
+            type: 'UPDATE_RANDOMIZER',
+            randomizer: { ...cur, ...patch }
+          });
+        };
+
+        container.querySelectorAll('[data-live-rand]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            sendLiveRandomizer({ [chk.dataset.liveRand]: chk.checked });
+          });
+        });
+
+        const seedInput = container.querySelector('#live-rand-seed-input');
+        const seedBtn = container.querySelector('#live-rand-seed-btn');
+        const applySeed = () => {
+          if (!seedInput) return;
+          sendLiveRandomizer({ seed: seedInput.value.trim() });
+        };
+        seedBtn?.addEventListener('click', applySeed);
+        seedInput?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            applySeed();
+          }
         });
       }
     } else if (this.activeRightTab === 'audit') {

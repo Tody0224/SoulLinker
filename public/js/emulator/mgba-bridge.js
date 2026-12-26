@@ -245,6 +245,8 @@ export class MgbaBridge {
     this.romLoaded = false;
     this.romName = '';
     this.romHash = '';
+    this._lastRomFile = null;
+    this._lastRomBytes = null;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
@@ -607,6 +609,8 @@ export class MgbaBridge {
     const buffer = romBytesOverride ? null : await file.arrayBuffer();
     const bytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : new Uint8Array(buffer);
     this.romName = file.name;
+    this._lastRomFile = file;
+    this._lastRomBytes = bytes;
     this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
@@ -801,6 +805,77 @@ export class MgbaBridge {
       }
     }
     return false;
+  }
+
+  async eraseSaveData({ reloadRom = true, romBytesOverride = null } = {}) {
+    if (this.mode === 'WASM' && this.module && this.module.FS) {
+      this.stopMainLoopSafely();
+      const fsApi = this.module.FS;
+      const unlinkSafe = (p) => {
+        if (!p) return;
+        try {
+          fsApi.unlink(p);
+        } catch {}
+      };
+
+      unlinkSafe(this.module.saveName);
+      unlinkSafe(this.module.autoSaveStateName);
+      unlinkSafe('/data/saves/active_rom.sav');
+      if (this.romName) {
+        const savName = this.romName.replace(/\.(gba|gbc|gb)$/i, '.sav');
+        unlinkSafe(`/data/saves/${savName}`);
+        unlinkSafe(`/roms/${savName}`);
+      }
+
+      for (const dir of ['/data/saves', '/autosave', '/data/states']) {
+        try {
+          const entries = fsApi.readdir(dir) || [];
+          for (const entry of entries) {
+            if (entry === '.' || entry === '..') continue;
+            unlinkSafe(`${dir}/${entry}`);
+          }
+        } catch {}
+      }
+
+      if (typeof this.module.FSSync === 'function') {
+        try {
+          await this.module.FSSync();
+        } catch (err) {
+          console.warn('[mGBA Bridge] Falha ao sincronizar limpeza do save:', err);
+        }
+      }
+    } else if (typeof indexedDB !== 'undefined') {
+      const deleteDb = (name) =>
+        new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (!done) {
+              done = true;
+              resolve();
+            }
+          };
+          try {
+            const req = indexedDB.deleteDatabase(name);
+            req.onsuccess = finish;
+            req.onerror = finish;
+            req.onblocked = finish;
+          } catch {
+            finish();
+          }
+          setTimeout(finish, 1200);
+        });
+      await Promise.all([deleteDb('/data'), deleteDb('/autosave')]);
+    }
+
+    this.cachedEwramBase = null;
+    this.cachedIwramBase = null;
+    this.detectedLayout = null;
+
+    if (reloadRom && this._lastRomFile) {
+      await this.loadRomFile(this._lastRomFile, romBytesOverride || this._lastRomBytes);
+      return { erased: true, reloaded: true };
+    }
+    return { erased: true, reloaded: false };
   }
 
   sendButtonInput(gbaBtn) {

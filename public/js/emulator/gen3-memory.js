@@ -57,6 +57,10 @@ export function isAllowedHeldItemHeal(prev, mon) {
   return false;
 }
 
+export function isPartyWiped(party) {
+  return Array.isArray(party) && party.length > 0 && party.every((m) => Number(m?.hp) === 0);
+}
+
 export class Gen3MemoryMonitor {
   constructor(bridge, gameVersion = 'emerald') {
     this.bridge = bridge;
@@ -65,6 +69,8 @@ export class Gen3MemoryMonitor {
 
     this.knownPids = new Map();
     this.lastBattleState = false;
+    this.hadLivingPartyInBattle = false;
+    this.battleDefeatTriggered = false;
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids = new Set();
     this.pcScanCounter = 0;
@@ -86,6 +92,8 @@ export class Gen3MemoryMonitor {
   resetTracking() {
     this.knownPids.clear();
     this.lastBattleState = false;
+    this.hadLivingPartyInBattle = false;
+    this.battleDefeatTriggered = false;
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids.clear();
     this._lastPoseCoords = null;
@@ -463,6 +471,22 @@ export class Gen3MemoryMonitor {
 
     if (activeRules.noItemsInBattle) {
       this.auditBattleItems(party, inBattle, callbacks.onViolation);
+    }
+
+    const hasLivingMon = party.some((m) => Number(m?.hp) > 0);
+    if (hasLivingMon) {
+      this.battleDefeatTriggered = false;
+      if (inBattle) {
+        this.hadLivingPartyInBattle = true;
+      } else {
+        this.hadLivingPartyInBattle = false;
+      }
+    } else if (this.hadLivingPartyInBattle && !this.battleDefeatTriggered && isPartyWiped(party)) {
+      this.battleDefeatTriggered = true;
+      this.hadLivingPartyInBattle = false;
+      if (callbacks.onBattleDefeat) {
+        callbacks.onBattleDefeat({ party, currentRouteId, inBattle });
+      }
     }
 
     // Varre o PC a cada 5 ticks (~3.75s) para capturar envios à Box e Releases sem pesar no frame

@@ -482,20 +482,32 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     const notHostErr = await guest.nextMessage((m) => m.type === 'ERROR');
     assert.equal(notHostErr.code, 'NOT_HOST');
 
-    // 5. UPDATE_RANDOMIZER is locked after room creation
-    host.sendJson({
+    // 5. Guest UPDATE_RANDOMIZER is rejected with NOT_HOST, while host can edit Randomizer live
+    guest.sendJson({
       type: 'UPDATE_RANDOMIZER',
       randomizer: { enabled: false, seed: 'HACKED' }
     });
-    const randLockedErr = await host.nextMessage((m) => m.type === 'ERROR');
-    assert.equal(randLockedErr.code, 'RANDOMIZER_LOCKED');
+    const guestRandErr = await guest.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(guestRandErr.code, 'NOT_HOST');
 
-    // 6. Host UPDATE_ROOM updates rules and removes password while keeping console/code/randomizer locked
+    host.sendJson({
+      type: 'UPDATE_RANDOMIZER',
+      randomizer: { enabled: true, seed: 'B2W-LIVE2', banLegendaries: false }
+    });
+    const liveRandUpdated = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'RANDOMIZER_UPDATED'
+    );
+    assert.equal(liveRandUpdated.room.randomizer.enabled, true);
+    assert.equal(liveRandUpdated.room.randomizer.seed, 'B2W-LIVE2');
+    assert.equal(liveRandUpdated.room.randomizer.banLegendaries, false);
+    assert.equal(liveRandUpdated.room.rules.resetSaveOnDefeat, false);
+
+    // 6. Host UPDATE_ROOM updates rules (including resetSaveOnDefeat), randomizer, and removes password while keeping console/code locked
     host.sendJson({
       type: 'UPDATE_ROOM',
       console: 'gba',
       gameVersion: 'emerald',
-      rules: { dupesClause: false },
+      rules: { dupesClause: false, resetSaveOnDefeat: true },
       randomizer: { enabled: false, seed: 'B2W-EDIT1' },
       removePassword: true
     });
@@ -506,9 +518,19 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     assert.equal(edited.room.gameVersion, 'b2w2');
     assert.equal(edited.room.roomCode, code);
     assert.equal(edited.room.rules.dupesClause, false);
-    assert.equal(edited.room.randomizer.enabled, true);
-    assert.equal(edited.room.randomizer.seed, 'B2W-INIT9');
+    assert.equal(edited.room.rules.resetSaveOnDefeat, true);
+    assert.equal(edited.room.randomizer.enabled, false);
+    assert.equal(edited.room.randomizer.seed, 'B2W-EDIT1');
     assert.equal(edited.room.hasPassword, false);
+
+    // 7. BATTLE_DEFEAT broadcasts alert and logs automatic save reset when enabled
+    host.sendJson({ type: 'BATTLE_DEFEAT', routeName: 'Route 19' });
+    const defeatState = await guest.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.type === 'BATTLE_DEFEAT_ALERT'
+    );
+    assert.equal(defeatState.event.resetSave, true);
+    assert.equal(defeatState.event.playerName, 'Nate');
+    assert.match(defeatState.room.auditLog[0].message, /Save resetado automaticamente/i);
   } finally {
     host.close();
     guest.close();

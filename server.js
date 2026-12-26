@@ -63,6 +63,7 @@ const DEFAULT_RULES = {
   noItemsInBattle: true,
   permadeathSyncRelease: true,
   autoRelease: false,
+  resetSaveOnDefeat: false,
   syncNicknames: true,
   firstEncounterOnly: true,
   dupesClause: true
@@ -916,11 +917,25 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'UPDATE_RANDOMIZER') {
-      sendJson(ws, {
-        type: 'ERROR',
-        code: 'RANDOMIZER_LOCKED',
-        message: 'O Randomizer é definido apenas na criação da sala.'
-      });
+      if (!player.isHost) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'NOT_HOST',
+          message: 'Apenas o host pode alterar o Randomizer da sala.'
+        });
+        return;
+      }
+      if (!msg.randomizer || typeof msg.randomizer !== 'object') return;
+      const merged = { ...(room.randomizer || DEFAULT_RANDOMIZER), ...msg.randomizer };
+      room.randomizer = normalizeRandomizerConfig(merged, room.console, room.gameVersion);
+      addAudit(
+        room,
+        'INFO',
+        room.randomizer.enabled
+          ? `${player.name} atualizou o Randomizer (Seed: ${room.randomizer.seed || 'AUTO'}).`
+          : `${player.name} desativou o Randomizer da sala.`
+      );
+      broadcastRoom(room, { kind: 'RANDOMIZER_UPDATED' });
       return;
     }
 
@@ -938,6 +953,15 @@ wss.on('connection', (ws) => {
           }
         }
         changes.push('regras');
+      }
+
+      if (msg.randomizer && typeof msg.randomizer === 'object') {
+        const mergedRand = { ...(room.randomizer || DEFAULT_RANDOMIZER), ...msg.randomizer };
+        const nextRand = normalizeRandomizerConfig(mergedRand, room.console, room.gameVersion);
+        if (JSON.stringify(nextRand) !== JSON.stringify(room.randomizer || DEFAULT_RANDOMIZER)) {
+          room.randomizer = nextRand;
+          changes.push('randomizer');
+        }
       }
 
       if (msg.removePassword === true) {
@@ -1300,6 +1324,22 @@ wss.on('connection', (ws) => {
           : `${player.name} fez Release de ${victimName} (${record?.routeName || `Rota #${routeId}`}).`
       );
       broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'BATTLE_DEFEAT') {
+      const resetSave = Boolean(room.rules.resetSaveOnDefeat);
+      const routeName = String(msg.routeName || '').trim().slice(0, 48);
+      const locSuffix = routeName ? ` (${routeName})` : '';
+      const resetSuffix = resetSave ? ' Save resetado automaticamente.' : '';
+      addAudit(room, 'DEATH', `${player.name} perdeu a batalha${locSuffix}!${resetSuffix}`);
+      broadcastRoom(room, {
+        type: 'BATTLE_DEFEAT_ALERT',
+        playerId: player.id,
+        playerName: player.name,
+        routeName,
+        resetSave
+      });
       return;
     }
 

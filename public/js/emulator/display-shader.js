@@ -678,76 +678,38 @@ export function notifyDisplayShaderFrame() {
 /**
  * Aplica o shader WebGL e a correção de cor GBA/DS aos canvases sem alterar resolução ou tamanho.
  */
-export function applyDisplayShader(shaderId, { persist = true, colorCorrection = null, consoleMode = null } = {}) {
-  const preset = getShaderPreset(shaderId);
-  if (persist) saveShaderId(preset.id);
-
-  const ccEnabled = colorCorrection === null ? loadSavedColorCorrection() : saveColorCorrection(colorCorrection);
+export function applyDisplayShader(_shaderId = 'raw', { consoleMode = null } = {}) {
+  const rawPreset = getShaderPreset('raw');
 
   if (typeof document === 'undefined') {
-    return { ...preset, colorCorrection: ccEnabled };
+    return { ...rawPreset, colorCorrection: false };
   }
 
   const activeConsole =
     consoleMode || (document.body?.dataset?.console === 'nds' ? 'nds' : 'gba');
 
-  // No Nintendo DS não há shaders nem correção de cor — renderização 2D nativa pura para máximo FPS
-  if (activeConsole === 'nds') {
-    document.body?.setAttribute('data-shader', 'raw');
-    document.body?.setAttribute('data-color-correction', 'off');
-    const ndsShell = document.getElementById('nds-shell');
-    if (ndsShell) ndsShell.dataset.shader = 'raw';
-    for (const vp of document.querySelectorAll('.nds-viewport')) {
-      vp.dataset.shader = 'raw';
-      vp.classList.remove('shader-grid-on');
-    }
-    for (const cv of document.querySelectorAll('#nds-screen-top, #nds-screen-bottom')) {
-      cv.style.filter = 'none';
-      cv.style.imageRendering = 'pixelated';
-    }
-    getPipeline().update({
-      mode: 0,
-      colorCorrection: false,
-      consoleMode: 'nds'
-    });
-    return { ...preset, colorCorrection: ccEnabled };
-  }
+  document.body?.setAttribute('data-shader', 'raw');
+  document.body?.setAttribute('data-color-correction', 'off');
 
-  document.body?.setAttribute('data-shader', preset.id);
-  document.body?.setAttribute('data-color-correction', ccEnabled ? 'on' : 'off');
   const gbaShell = document.getElementById('gba-shell');
-  if (gbaShell) gbaShell.dataset.shader = preset.id;
+  if (gbaShell) gbaShell.dataset.shader = 'raw';
+  const ndsShell = document.getElementById('nds-shell');
+  if (ndsShell) ndsShell.dataset.shader = 'raw';
 
-  const viewports = document.querySelectorAll('.gba-viewport');
-  for (const vp of viewports) {
-    vp.dataset.shader = preset.id;
-    vp.classList.toggle('shader-grid-on', preset.grid);
+  for (const vp of document.querySelectorAll('.gba-viewport, .nds-viewport')) {
+    vp.dataset.shader = 'raw';
+    vp.classList.remove('shader-grid-on');
   }
-
-  // Fallback CSS/SVG limpo (sem blur!) enquanto o overlay WebGL não está ativo ou em modo sem WebGL
-  const gbaCanvas = document.getElementById('gba-screen');
-  if (gbaCanvas) {
-    gbaCanvas.style.filter = 'none';
-    gbaCanvas.style.imageRendering = preset.smooth ? 'auto' : 'pixelated';
+  for (const cv of document.querySelectorAll('#gba-screen, #nds-screen-top, #nds-screen-bottom')) {
+    cv.style.filter = 'none';
+    cv.style.imageRendering = 'pixelated';
   }
 
   getPipeline().update({
-    mode: preset.mode,
-    colorCorrection: ccEnabled,
-    consoleMode: 'gba'
+    mode: 0,
+    colorCorrection: false,
+    consoleMode: activeConsole
   });
 
-  const select = document.getElementById('shader-select');
-  if (select && select.value !== preset.id) {
-    select.value = preset.id;
-  }
-
-  const ccBtn = document.getElementById('color-correction-btn');
-  if (ccBtn) {
-    ccBtn.classList.toggle('is-active', ccEnabled);
-    ccBtn.setAttribute('aria-pressed', String(ccEnabled));
-    ccBtn.textContent = ccEnabled ? 'Cor: GBA' : 'Cor: Original';
-  }
-
-  return { ...preset, colorCorrection: ccEnabled };
+  return { ...rawPreset, colorCorrection: false };
 }

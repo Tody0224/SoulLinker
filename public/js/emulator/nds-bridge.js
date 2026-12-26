@@ -363,6 +363,48 @@ async function idbPutSave(key, bytes) {
   }
 }
 
+async function idbDeleteSave(key) {
+  try {
+    const db = await openSaveDb();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+    });
+  } catch {
+    return false;
+  }
+}
+
+async function idbClearAllSaves() {
+  try {
+    const db = await openSaveDb();
+    if (!db) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve(true);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(false);
+      };
+    });
+  } catch {
+    return false;
+  }
+}
+
 let coreScriptPromise = null;
 function ensureNdsCoreScriptLoaded() {
   if (typeof window.createSoulinkerNdsCore === 'function') {
@@ -408,6 +450,7 @@ export class NdsBridge {
     this.romHeader = null;
     this._lastRomFile = null;
     this._lastRomSize = 0;
+    this._lastLoadOptions = {};
 
     this.paused = false;
     this.keyboardActive = false;
@@ -891,6 +934,15 @@ export class NdsBridge {
       } catch (err) {
         console.warn('[NDS Save] Falha ao restaurar save salvo:', err?.message || err);
       }
+    } else {
+      try {
+        const prevSize = mod._savGetSize?.() || 0;
+        if (prevSize > 0) {
+          const savPtr = mod._savGetPointer(prevSize);
+          mod.HEAPU8.fill(0xff, savPtr, savPtr + prevSize);
+          mod._savUpdateChangeFlag();
+        }
+      } catch {}
     }
 
     const ok = mod._loadROM(romLen);
@@ -905,6 +957,7 @@ export class NdsBridge {
     this.romHeader = header;
     this._lastRomFile = file;
     this._lastRomSize = romLen;
+    this._lastLoadOptions = options || {};
     this.paused = false;
     this._prevSaveFlag = 0;
     this._heapBufferRef = null;
@@ -1154,6 +1207,36 @@ export class NdsBridge {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     return true;
+  }
+
+  async eraseSaveData({ reloadRom = true, loadOptions = null } = {}) {
+    this.stopLoop();
+    this._activePressedButtons.clear();
+    this._touched = false;
+    this.workletNode?.port.postMessage('clear');
+
+    if (this.romHash) {
+      await idbDeleteSave(this.romHash);
+    } else {
+      await idbClearAllSaves();
+    }
+
+    if (this.module) {
+      try {
+        const prevSize = this.module._savGetSize?.() || 0;
+        if (prevSize > 0) {
+          const savPtr = this.module._savGetPointer(prevSize);
+          this.module.HEAPU8.fill(0xff, savPtr, savPtr + prevSize);
+          this.module._savUpdateChangeFlag?.();
+        }
+      } catch {}
+    }
+
+    if (reloadRom && this._lastRomFile) {
+      await this.loadRomFile(this._lastRomFile, null, null, loadOptions || this._lastLoadOptions || {});
+      return { erased: true, reloaded: true };
+    }
+    return { erased: true, reloaded: false };
   }
 
   stopSafely() {

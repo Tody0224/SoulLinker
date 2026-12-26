@@ -1608,6 +1608,21 @@ select option {
   color: #e6e3ff;
 }
 
+.dropdown-divider {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(139, 132, 232, 0.18);
+}
+
+.dropdown-item-danger {
+  color: #fca5a5;
+}
+
+.dropdown-item-danger:hover {
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecaca;
+}
+
 /* ==================== BOTÕES ==================== */
 
 .btn-primary {
@@ -2383,12 +2398,61 @@ select option {
   color: #5eead4;
 }
 
+.randomizer-live-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+
+.randomizer-live-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(18, 18, 42, 0.55);
+  border: 1px solid rgba(139, 132, 232, 0.14);
+  font-size: 11px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.randomizer-live-toggle input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: #7c74f4;
+  flex-shrink: 0;
+}
+
+.randomizer-live-seed-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.randomizer-live-seed-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.randomizer-live-note {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
 /* ==================== LOBBY EM 3 INTERFACES (CRIAR / ENTRAR / EDITAR) ==================== */
 
 .lobby-modal-card {
   width: min(540px, 100%);
   max-width: 540px;
-  height: min(610px, 92dvh);
+  height: min(760px, 92dvh);
   max-height: 92dvh;
   display: flex;
   flex-direction: column;
@@ -2651,7 +2715,11 @@ select option {
 .lobby-view .modal-footer {
   margin-top: auto;
   padding-top: 10px;
+  padding-bottom: 2px;
   flex-shrink: 0;
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-card, #141328);
 }
 
 .lobby-inline-note {
@@ -2816,6 +2884,48 @@ select option {
 /* Modal de Controles */
 .controls-modal-card {
   max-width: 540px;
+}
+
+.confirm-modal-card {
+  max-width: 420px;
+}
+
+.confirm-modal-message {
+  margin: 4px 0 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-soft);
+}
+
+.confirm-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-danger {
+  background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+  color: #ffffff;
+  border: 1px solid rgba(252, 165, 165, 0.35);
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.14s var(--ease-out), background 0.14s, filter 0.14s;
+}
+
+.btn-danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.btn-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .muted {
