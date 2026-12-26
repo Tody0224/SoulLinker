@@ -172,6 +172,7 @@ function scheduleRoomPersist(room) {
   if (pendingPersistTimers.has(key)) return;
   const timer = setTimeout(() => {
     pendingPersistTimers.delete(key);
+    if (!rooms.has(key)) return;
     const hostPlayer = room.players.find((p) => p.isHost) || room.players[0];
     dbRepo
       .upsertRoom({
@@ -179,7 +180,7 @@ function scheduleRoomPersist(room) {
         roomKey: room.id,
         format: room.format,
         gameVersion: room.gameVersion,
-        hostUserId: hostPlayer?.id || '',
+        hostUserId: room.hostPlayerId || hostPlayer?.id || '',
         hostName: hostPlayer?.name || 'Host',
         passwordHash: room.passwordHash || null,
         rules: room.rules,
@@ -379,6 +380,7 @@ function getOrCreateRoom(roomId, options = {}) {
     formatMeta,
     isCoop,
     gameVersion,
+    hostPlayerId: options.hostPlayerId ? String(options.hostPlayerId).slice(0, 40) : '',
     passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
     randomizer: normalizeRandomizerConfig(options.randomizer, roomConsole, gameVersion),
@@ -391,6 +393,89 @@ function getOrCreateRoom(roomId, options = {}) {
 
   rooms.set(cleanId, room);
   return room;
+}
+
+function isRoomCreator(room, playerId) {
+  const cleanId = String(playerId || '').trim().slice(0, 40);
+  if (!room || !cleanId) return false;
+  if (room.hostPlayerId && room.hostPlayerId === cleanId) return true;
+  return Array.isArray(room.players) && room.players.some((p) => p.id === cleanId && p.isHost);
+}
+
+function serializeRoomSummary(room) {
+  const safeCode = room.roomCode || (!isHashLikeRoomId(room.displayName) ? room.displayName : '') || room.id;
+  const roomConsole = room.console || (NDS_GAME_VERSIONS.has(room.gameVersion) ? 'nds' : 'gba');
+  const players = Array.isArray(room.players) ? room.players : [];
+  return {
+    id: room.id,
+    roomCode: safeCode,
+    console: roomConsole,
+    gameVersion: room.gameVersion,
+    format: room.format,
+    formatLabel: room.formatMeta?.label || room.format,
+    isCoop: isCoopRoom(room),
+    hasPassword: Boolean(room.passwordHash),
+    randomizerEnabled: Boolean(room.randomizer?.enabled),
+    randomizerSeed: room.randomizer?.enabled ? (room.randomizer?.seed || '') : '',
+    playersCount: players.length,
+    connectedCount: players.filter((p) => p.connected).length,
+    maxPlayers: room.formatMeta?.maxPlayers || Math.max(2, players.length),
+    lastActivityAt: room.lastActivityAt || Date.now()
+  };
+}
+
+function listRoomsCreatedBy(playerId) {
+  const cleanId = String(playerId || '').trim().slice(0, 40);
+  if (!cleanId) return [];
+  const list = [];
+  for (const room of rooms.values()) {
+    if (isRoomCreator(room, cleanId)) {
+      list.push(serializeRoomSummary(room));
+    }
+  }
+  list.sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0));
+  return list;
+}
+
+async function deleteRoomByCreator(room, actorPlayerId) {
+  if (!room) return { deleted: false, code: 'ROOM_NOT_FOUND' };
+  if (!isRoomCreator(room, actorPlayerId)) {
+    return { deleted: false, code: 'NOT_HOST' };
+  }
+
+  const pending = pendingPersistTimers.get(room.id);
+  if (pending) {
+    clearTimeout(pending);
+    pendingPersistTimers.delete(room.id);
+  }
+
+  const safeCode = room.roomCode || (!isHashLikeRoomId(room.displayName) ? room.displayName : '') || room.id;
+  rooms.delete(room.id);
+
+  const payload = JSON.stringify({
+    type: 'ROOM_DELETED',
+    roomId: room.id,
+    roomCode: safeCode
+  });
+  for (const p of room.players || []) {
+    p.connected = false;
+    const peerWs = p.ws;
+    p.ws = null;
+    p.pose = null;
+    if (peerWs && peerWs.readyState === 1) {
+      peerWs.send(payload);
+    }
+  }
+
+  if (dbRepo) {
+    try {
+      await dbRepo.deleteRoom(room.id);
+    } catch (err) {
+      console.warn('[DB] Erro ao apagar sala:', err?.message || err);
+    }
+  }
+
+  return { deleted: true, roomId: room.id, roomCode: safeCode };
 }
 
 function addAudit(room, severity, message) {
@@ -555,7 +640,8 @@ wss.on('connection', (ws) => {
           gameVersion: msg.gameVersion,
           rules: msg.rules,
           randomizer: msg.randomizer,
-          password: msg.password
+          password: msg.password,
+          hostPlayerId: msg.playerId
         });
       }
 
@@ -569,6 +655,24 @@ wss.on('connection', (ws) => {
         }
       }
       const playerName = String(msg.playerName || 'Treinador').trim().slice(0, 20) || 'Treinador';
+
+      if (currentRoom && currentPlayer && currentRoom.id !== room.id) {
+        currentPlayer.connected = false;
+        currentPlayer.ws = null;
+        currentPlayer.pose = null;
+        if (rooms.has(currentRoom.id)) {
+          const leftPayload = JSON.stringify({
+            type: 'PARTNER_LEFT',
+            playerId: currentPlayer.id
+          });
+          for (const peer of currentRoom.players) {
+            if (isSameGroup(currentRoom, peer, currentPlayer) && peer.id !== currentPlayer.id && peer.ws && peer.ws.readyState === 1) {
+              peer.ws.send(leftPayload);
+            }
+          }
+          broadcastRoom(currentRoom);
+        }
+      }
 
       let player = room.players.find((p) => p.id === playerId);
       if (player) {
@@ -592,11 +696,16 @@ wss.on('connection', (ws) => {
           }
         }
 
+        const isFirstHost = room.players.length === 0;
+        if (isFirstHost && !room.hostPlayerId) {
+          room.hostPlayerId = playerId;
+        }
+
         player = {
           id: playerId,
           name: playerName,
           ...(isCoop ? {} : { team: chosenTeam }),
-          isHost: room.players.length === 0,
+          isHost: isFirstHost,
           connected: true,
           romHash: null,
           romTitle: null,
@@ -616,10 +725,63 @@ wss.on('connection', (ws) => {
       currentRoom = room;
       currentPlayer = player;
       broadcastRoom(room);
+      sendJson(ws, {
+        type: 'MY_ROOMS_LIST',
+        rooms: listRoomsCreatedBy(playerId)
+      });
+      return;
+    }
+
+    if (msg.type === 'LIST_MY_ROOMS') {
+      const reqPlayerId = String(msg.playerId || currentPlayer?.id || '').trim().slice(0, 40);
+      sendJson(ws, {
+        type: 'MY_ROOMS_LIST',
+        rooms: listRoomsCreatedBy(reqPlayerId)
+      });
+      return;
+    }
+
+    if (msg.type === 'DELETE_ROOM') {
+      const reqPlayerId = String(msg.playerId || currentPlayer?.id || '').trim().slice(0, 40);
+      const lookup = String(msg.roomId || msg.roomCode || '').trim().slice(0, 40);
+      const targetRoom = lookup ? findRoomByCodeOrId(lookup) : currentRoom;
+      if (!targetRoom) {
+        sendJson(ws, { type: 'ERROR', code: 'ROOM_NOT_FOUND', message: 'Sala não encontrada.' });
+        sendJson(ws, { type: 'MY_ROOMS_LIST', rooms: listRoomsCreatedBy(reqPlayerId) });
+        return;
+      }
+
+      const actorId = currentRoom && targetRoom.id === currentRoom.id && currentPlayer?.id
+        ? currentPlayer.id
+        : reqPlayerId;
+
+      Promise.resolve(deleteRoomByCreator(targetRoom, actorId)).then((result) => {
+        if (!result.deleted) {
+          if (result.code === 'NOT_HOST') {
+            sendJson(ws, { type: 'ERROR', code: 'NOT_HOST', message: 'Apenas quem criou a sala pode apagá-la.' });
+          } else {
+            sendJson(ws, { type: 'ERROR', code: 'ROOM_NOT_FOUND', message: 'Sala não encontrada.' });
+          }
+          return;
+        }
+        if (currentRoom && currentRoom.id === result.roomId) {
+          currentRoom = null;
+          currentPlayer = null;
+        }
+        sendJson(ws, {
+          type: 'MY_ROOMS_LIST',
+          rooms: listRoomsCreatedBy(actorId)
+        });
+      });
       return;
     }
 
     if (!currentRoom || !currentPlayer) return;
+    if (!rooms.has(currentRoom.id)) {
+      currentRoom = null;
+      currentPlayer = null;
+      return;
+    }
     const room = currentRoom;
     const player = currentPlayer;
 
@@ -1049,6 +1211,11 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (currentRoom && currentPlayer) {
+      if (!rooms.has(currentRoom.id)) {
+        currentRoom = null;
+        currentPlayer = null;
+        return;
+      }
       currentPlayer.connected = false;
       currentPlayer.ws = null;
       currentPlayer.pose = null;
@@ -1078,6 +1245,8 @@ async function hydrateRoomsFromDb() {
       if (rooms.has(cleanId)) continue;
       const resolved = resolveConsoleAndGame(null, r.gameVersion);
       const hydratedCode = !isHashLikeRoomId(r.id) ? r.id : generateFixedRoomCode(resolved.console, resolved.gameVersion);
+      const hydratedPlayers = (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null }));
+      const hostPlayerId = r.hostUserId || hydratedPlayers.find((p) => p.isHost)?.id || '';
       rooms.set(cleanId, {
         id: cleanId,
         roomCode: hydratedCode,
@@ -1087,10 +1256,11 @@ async function hydrateRoomsFromDb() {
         formatMeta,
         isCoop,
         gameVersion: resolved.gameVersion,
+        hostPlayerId,
         passwordHash: r.passwordHash || null,
         rules: { ...DEFAULT_RULES, ...(r.rules || {}) },
         randomizer: normalizeRandomizerConfig(r.randomizer, resolved.console, resolved.gameVersion),
-        players: (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null })),
+        players: hydratedPlayers,
         routes: isCoop ? (r.routes || {}) : null,
         teamRoutes: isCoop ? null : (r.teamRoutes || {}),
         auditLog: Array.isArray(r.auditLog) ? r.auditLog.slice(0, 100) : [],
@@ -1149,6 +1319,10 @@ module.exports = {
   getOrCreateRoom,
   findRoomByCodeOrId,
   serializeRoom,
+  serializeRoomSummary,
+  isRoomCreator,
+  listRoomsCreatedBy,
+  deleteRoomByCreator,
   pickAvailableTeam,
   sweepIdleRooms
 };

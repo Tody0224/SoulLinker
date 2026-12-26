@@ -24,6 +24,7 @@ import { SoulLinkSocketClient } from './net/socket-client.js';
 const COOP_FORMATS = new Set(['coop2_story', 'coop2', 'coop3', 'coop4']);
 const STORAGE_NDS_LAYOUT_KEY = 'sl_nds_layout_v1';
 const STORAGE_TOUCH_PAD_HIDDEN_KEY = 'sl_touch_pad_hidden_v1';
+const STORAGE_MY_ROOMS_KEY = 'sl_my_rooms_v1';
 
 const CONSOLE_CARTRIDGES = {
   gba: [
@@ -108,7 +109,9 @@ class SoulLinkApp {
 
     this.lobbyMode = 'create';
     this.pendingLobbySubmit = false;
+    this.pendingEnterRoomCode = '';
     this.lastRoomJoinPassword = '';
+    this.myRooms = this.loadCachedMyRooms();
 
     if (savedName) {
       const joinNameEl = document.getElementById('input-player-name');
@@ -129,6 +132,7 @@ class SoulLinkApp {
       if (teamEl) teamEl.value = savedTeam;
     }
     this.setLobbyMode('create');
+    this.renderMyRoomsList();
 
     this.canvas = document.getElementById('gba-screen');
     this.overlayCanvas = document.getElementById('coop-overlay');
@@ -158,6 +162,9 @@ class SoulLinkApp {
     this.socket = new SoulLinkSocketClient({
       onConnectionChange: (ok) => {
         this.updateConnBadge(ok);
+        if (ok) {
+          this.requestMyRooms();
+        }
         if (ok && !this.room) {
           const r = localStorage.getItem('sl_last_room') || (this.autoStart ? 'emerald-coop' : '');
           const n = localStorage.getItem('sl_player_name') || 'Treinador';
@@ -189,9 +196,26 @@ class SoulLinkApp {
       onPartnerLeft: (msg) => this.handlePartnerLeft(msg),
       onEnforceNickname: (cmd) => this.handleEnforceNickname(cmd),
       onMandatoryRelease: (cmd) => this.handleMandatoryRelease(cmd),
+      onMyRoomsList: (roomsList) => this.handleMyRoomsList(roomsList),
+      onRoomDeleted: (msg) => this.handleRoomDeleted(msg),
       onError: (msg, code) => {
+        if (code === 'BAD_PASSWORD' && this.pendingEnterRoomCode) {
+          const codeToFill = this.pendingEnterRoomCode;
+          this.pendingEnterRoomCode = '';
+          this.pendingLobbySubmit = false;
+          this.setLobbyMode('join');
+          const roomInput = document.getElementById('input-room-id');
+          if (roomInput) roomInput.value = codeToFill;
+          this.setLobbyError(msg);
+          document.getElementById('lobby-modal')?.classList.remove('hidden');
+          return;
+        }
+        this.pendingEnterRoomCode = '';
         if (this.pendingLobbySubmit || code === 'ROOM_NOT_FOUND' || code === 'BAD_PASSWORD' || code === 'ROOM_CODE_REQUIRED' || code === 'NOT_HOST') {
           this.pendingLobbySubmit = false;
+          if (code === 'ROOM_NOT_FOUND') {
+            this.requestMyRooms();
+          }
           this.setLobbyError(msg);
           document.getElementById('lobby-modal')?.classList.remove('hidden');
           return;
@@ -558,13 +582,14 @@ class SoulLinkApp {
     const hasRoom = Boolean(this.room);
     const next = mode === 'edit' && !hasRoom
       ? 'create'
-      : (['create', 'join', 'edit'].includes(mode) ? mode : 'create');
+      : (['create', 'join', 'my-rooms', 'edit'].includes(mode) ? mode : 'create');
     this.lobbyMode = next;
     this.setLobbyError('');
 
     const titles = {
       create: 'Criar Nova Sala',
       join: 'Entrar em Sala',
+      'my-rooms': 'Minhas Salas',
       edit: 'Editar Sala Atual'
     };
     const titleEl = document.getElementById('lobby-modal-title');
@@ -586,9 +611,239 @@ class SoulLinkApp {
 
     if (next === 'edit' && hasRoom) {
       this.populateEditRoomForm();
+    } else if (next === 'my-rooms') {
+      this.renderMyRoomsList();
+      this.requestMyRooms();
     } else if (next === 'create') {
       this.updateLobbyFormatVisibility();
     }
+  }
+
+  loadCachedMyRooms() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORAGE_MY_ROOMS_KEY) || '[]');
+      if (!Array.isArray(raw)) return [];
+      return raw
+        .filter((r) => r && typeof r === 'object' && typeof r.roomCode === 'string' && r.roomCode.trim())
+        .map((r) => ({
+          id: String(r.id || ''),
+          roomCode: String(r.roomCode).trim(),
+          console: r.console === 'nds' ? 'nds' : 'gba',
+          gameVersion: String(r.gameVersion || 'emerald'),
+          format: String(r.format || 'coop2_story'),
+          formatLabel: String(r.formatLabel || ''),
+          isCoop: Boolean(r.isCoop),
+          hasPassword: Boolean(r.hasPassword),
+          randomizerEnabled: Boolean(r.randomizerEnabled),
+          randomizerSeed: String(r.randomizerSeed || ''),
+          playersCount: Number(r.playersCount) || 1,
+          connectedCount: Number(r.connectedCount) || 0,
+          maxPlayers: Number(r.maxPlayers) || 2,
+          lastActivityAt: Number(r.lastActivityAt) || Date.now()
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  saveCachedMyRooms() {
+    try {
+      localStorage.setItem(STORAGE_MY_ROOMS_KEY, JSON.stringify(this.myRooms.slice(0, 50)));
+    } catch {}
+  }
+
+  requestMyRooms() {
+    if (this.socket?.connected) {
+      this.socket.send({
+        type: 'LIST_MY_ROOMS',
+        playerId: this.playerId
+      });
+    }
+  }
+
+  handleMyRoomsList(serverRooms) {
+    this.myRooms = Array.isArray(serverRooms) ? serverRooms : [];
+    this.saveCachedMyRooms();
+    this.renderMyRoomsList();
+  }
+
+  handleRoomDeleted(msg) {
+    const deletedId = String(msg?.roomId || '');
+    const deletedCode = String(msg?.roomCode || '');
+    this.myRooms = this.myRooms.filter((r) => r.id !== deletedId && r.roomCode !== deletedCode);
+    this.saveCachedMyRooms();
+
+    const wasCurrent = Boolean(
+      this.room && ((deletedId && this.room.id === deletedId) || (deletedCode && this.room.roomCode === deletedCode))
+    );
+
+    if (wasCurrent) {
+      this.room = null;
+      this.lastRoomId = null;
+      this.socket.lastJoinPayload = null;
+      this.lastRoomJoinPassword = '';
+      this.pendingLobbySubmit = false;
+      this.pendingEnterRoomCode = '';
+      this.partnerStates.clear();
+      this.coopOverlay?.clearPartners();
+
+      const savedLastRoom = localStorage.getItem('sl_last_room');
+      if (savedLastRoom && (savedLastRoom === deletedCode || savedLastRoom === deletedId)) {
+        localStorage.removeItem('sl_last_room');
+      }
+
+      const headerTitle = document.getElementById('header-room-title');
+      if (headerTitle) headerTitle.textContent = 'Sem Sala';
+      const headerFormat = document.getElementById('header-format-badge');
+      if (headerFormat) headerFormat.textContent = 'História Co-op em Dupla';
+      document.getElementById('header-team-badge')?.classList.add('hidden');
+      document.getElementById('header-team-sep')?.classList.add('hidden');
+      const rightContent = document.getElementById('right-panel-content');
+      if (rightContent) rightContent.innerHTML = '';
+      this.updateRoutePanelVisibility(false);
+      this.updateRandomizerUiNotes();
+
+      document.getElementById('close-lobby-btn')?.classList.add('hidden');
+      const editTabBtn = document.querySelector('#lobby-mode-tabs .lobby-mode-btn[data-lobby-mode="edit"]');
+      if (editTabBtn) {
+        editTabBtn.disabled = true;
+        editTabBtn.title = 'Entre ou crie uma sala primeiro';
+      }
+
+      this.setLobbyMode(this.myRooms.length > 0 ? 'my-rooms' : 'create');
+      document.getElementById('lobby-modal')?.classList.remove('hidden');
+    } else {
+      this.renderMyRoomsList();
+    }
+
+    this.showToast(`Sala ${deletedCode || ''} apagada.`.trim(), 'info');
+  }
+
+  enterMyRoom(roomCode) {
+    const cleanCode = String(roomCode || '').trim().toUpperCase();
+    if (!cleanCode) return;
+    if (!this.socket?.connected) {
+      this.setLobbyError('Aguarde a conexão para entrar na sala.');
+      return;
+    }
+
+    const playerName =
+      (document.getElementById('input-player-name')?.value ||
+        document.getElementById('create-player-name')?.value ||
+        localStorage.getItem('sl_player_name') ||
+        'Treinador').trim() || 'Treinador';
+
+    localStorage.setItem('sl_player_name', playerName);
+    if (!/^[0-9a-f]{16}$/i.test(cleanCode)) {
+      localStorage.setItem('sl_last_room', cleanCode);
+    }
+
+    this.setLobbyError('');
+    this.pendingEnterRoomCode = cleanCode;
+    this.pendingLobbySubmit = true;
+    this.socket.send({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: this.playerId,
+      playerName,
+      roomId: cleanCode,
+      password: ''
+    });
+  }
+
+  deleteMyRoom(roomId, roomCode) {
+    if (!roomId && !roomCode) return;
+    if (!this.socket?.connected) {
+      this.setLobbyError('Aguarde a conexão para apagar a sala.');
+      return;
+    }
+
+    this.setLobbyError('');
+    this.socket.send({
+      type: 'DELETE_ROOM',
+      playerId: this.playerId,
+      roomId: roomId || roomCode,
+      roomCode: roomCode || ''
+    });
+  }
+
+  renderMyRoomsList() {
+    const listEl = document.getElementById('my-rooms-list');
+    const emptyEl = document.getElementById('my-rooms-empty');
+    const badgeEl = document.getElementById('my-rooms-count-badge');
+
+    const count = Array.isArray(this.myRooms) ? this.myRooms.length : 0;
+    if (badgeEl) {
+      badgeEl.textContent = String(count);
+      badgeEl.classList.toggle('hidden', count === 0);
+    }
+
+    if (!listEl || !emptyEl) return;
+    emptyEl.classList.toggle('hidden', count > 0);
+    if (count === 0) {
+      listEl.innerHTML = '';
+      return;
+    }
+
+    listEl.innerHTML = this.myRooms
+      .map((r) => {
+        const isCurrent = Boolean(
+          this.room && ((r.id && this.room.id === r.id) || (r.roomCode && this.room.roomCode === r.roomCode))
+        );
+        const consoleLabel = r.console === 'nds' ? 'DS' : 'GBA';
+        const gameLabel = GAME_VERSION_LABELS[r.gameVersion] || r.gameVersion || '';
+        const formatLabel = r.formatLabel || r.format || '';
+        const playersCount = Number(r.playersCount) || 0;
+        const maxPlayers = Number(r.maxPlayers) || 2;
+        const playersText = `${playersCount}/${maxPlayers} jogadores`;
+
+        return `
+          <div class="my-room-card ${isCurrent ? 'is-current' : ''}">
+            <div class="my-room-info">
+              <div class="my-room-top">
+                <span class="my-room-code">${escapeHtml(r.roomCode)}</span>
+                <span class="my-room-tag">${escapeHtml(consoleLabel)} · ${escapeHtml(gameLabel)}</span>
+                ${r.hasPassword ? '<span class="my-room-tag is-locked">Com senha</span>' : ''}
+                ${r.randomizerEnabled ? '<span class="my-room-tag">Randomizer</span>' : ''}
+                ${isCurrent ? '<span class="my-room-tag is-current">Atual</span>' : ''}
+              </div>
+              <div class="my-room-meta">${escapeHtml(formatLabel)} · ${escapeHtml(playersText)}</div>
+            </div>
+            <div class="my-room-actions">
+              <button
+                type="button"
+                class="btn-xs"
+                data-enter-room-code="${escapeHtml(r.roomCode)}"
+                aria-label="Entrar na sala ${escapeHtml(r.roomCode)}"
+                ${isCurrent ? 'disabled' : ''}
+              >${isCurrent ? 'Na Sala' : 'Entrar'}</button>
+              <button
+                type="button"
+                class="btn-danger-xs"
+                data-delete-room-id="${escapeHtml(r.id)}"
+                data-delete-room-code="${escapeHtml(r.roomCode)}"
+                aria-label="Apagar sala ${escapeHtml(r.roomCode)}"
+              >Apagar</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('[data-enter-room-code]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!btn.disabled) {
+          this.enterMyRoom(btn.dataset.enterRoomCode);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-delete-room-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        btn.disabled = true;
+        this.deleteMyRoom(btn.dataset.deleteRoomId, btn.dataset.deleteRoomCode);
+      });
+    });
   }
 
   populateEditRoomForm() {
@@ -814,6 +1069,7 @@ class SoulLinkApp {
       this.closeAllMobileOverlays();
       this.touchGamepad?.releaseAll();
       this.setLobbyError('');
+      this.requestMyRooms();
       if (this.room) {
         if (closeLobbyBtn) closeLobbyBtn.classList.remove('hidden');
         this.setLobbyMode('edit');
@@ -1103,6 +1359,8 @@ class SoulLinkApp {
 
       this.lastRoomJoinPassword = password;
       this.pendingLobbySubmit = true;
+      const createPwEl = document.getElementById('create-room-password');
+      if (createPwEl) createPwEl.value = '';
       this.socket.send(createPayload);
     });
 
@@ -1817,6 +2075,7 @@ class SoulLinkApp {
 
     if (this.pendingLobbySubmit) {
       this.pendingLobbySubmit = false;
+      this.pendingEnterRoomCode = '';
       this.setLobbyError('');
       document.getElementById('lobby-modal')?.classList.add('hidden');
       if (evt?.kind === 'ROOM_UPDATED') {
@@ -1832,6 +2091,8 @@ class SoulLinkApp {
     }
     if (this.lobbyMode === 'edit' && !document.getElementById('lobby-modal')?.classList.contains('hidden')) {
       this.populateEditRoomForm();
+    } else if (this.lobbyMode === 'my-rooms') {
+      this.renderMyRoomsList();
     }
 
     document.getElementById('header-room-title').textContent = fixedCode;

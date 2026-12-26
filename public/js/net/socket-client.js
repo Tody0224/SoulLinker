@@ -40,6 +40,8 @@ export class SoulLinkSocketClient {
           this.handlers.onPlayerScreenOff(msg);
         } else if (msg.type === 'ROOM_DELETED' && this.handlers.onRoomDeleted) {
           this.handlers.onRoomDeleted(msg);
+        } else if (msg.type === 'MY_ROOMS_LIST' && this.handlers.onMyRoomsList) {
+          this.handlers.onMyRoomsList(Array.isArray(msg.rooms) ? msg.rooms : []);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
             this.lastJoinPayload = null;

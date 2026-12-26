@@ -39,6 +39,10 @@ test('HTML contract preserves all GBA, Nintendo DS, Lobby, and Mobile MyBoy! con
     'input-game-version',
     'input-format',
     'join-room-form',
+    'my-rooms-view',
+    'my-rooms-list',
+    'my-rooms-empty',
+    'my-rooms-count-badge',
     'gba-shell',
     'gba-screen',
     'coop-overlay',
@@ -77,6 +81,13 @@ test('HTML contract preserves all GBA, Nintendo DS, Lobby, and Mobile MyBoy! con
   // Both consoles selectable in Lobby
   assert.ok(html.includes('data-console="gba"'));
   assert.ok(html.includes('data-console="nds"'));
+  assert.ok(html.includes('data-lobby-mode="my-rooms"'));
+  const socketJs = fs.readFileSync(path.join(ROOT, 'public', 'js', 'net', 'socket-client.js'), 'utf8');
+  assert.ok(appJs.includes('LIST_MY_ROOMS'));
+  assert.ok(appJs.includes('DELETE_ROOM'));
+  assert.ok(appJs.includes('handleRoomDeleted'));
+  assert.ok(socketJs.includes('ROOM_DELETED'));
+  assert.ok(socketJs.includes('MY_ROOMS_LIST'));
 
   // All virtual touch buttons present
   for (const btn of ['L', 'R', 'X', 'Y', 'B', 'A', 'Select', 'Start']) {
@@ -110,6 +121,7 @@ test('CSS contract has balanced braces and preserves Desktop, Nintendo DS dual-l
   assert.ok(css.includes('container-type: size'));
   assert.ok(css.includes('100cqh'));
   assert.ok(css.includes('.lobby-modal-card'));
+  assert.ok(css.includes('.my-room-card'));
   assert.ok(css.includes('height: min(610px, 92dvh)'));
 });
 

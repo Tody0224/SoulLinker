@@ -577,3 +577,112 @@ test('WebSocket autoRelease rule automatically releases both player and partner 
   }
 });
 
+test('WebSocket Minhas Salas: LIST_MY_ROOMS lists only creator rooms and DELETE_ROOM is creator-only with ROOM_DELETED broadcast', async () => {
+  const creator = await connectWs();
+  const peer = await connectWs();
+  const other = await connectWs();
+
+  try {
+    // Creator creates 2 rooms (one GBA password-protected, one DS)
+    creator.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'creator-1',
+      playerName: 'Red',
+      console: 'gba',
+      gameVersion: 'firered',
+      format: 'coop2_story',
+      password: 'kanto'
+    });
+    const r1State = await creator.nextMessage((m) => m.type === 'ROOM_STATE');
+    const code1 = r1State.room.roomCode;
+
+    // Wait for automatic MY_ROOMS_LIST after join
+    const list1 = await creator.nextMessage((m) => m.type === 'MY_ROOMS_LIST');
+    assert.equal(list1.rooms.length, 1);
+    assert.equal(list1.rooms[0].roomCode, code1);
+    assert.equal(list1.rooms[0].hasPassword, true);
+    assert.equal('passwordHash' in list1.rooms[0], false);
+
+    // Other creator creates a separate room
+    other.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'other-1',
+      playerName: 'Blue',
+      console: 'gba',
+      gameVersion: 'emerald',
+      format: 'coop2_story'
+    });
+    const otherState = await other.nextMessage((m) => m.type === 'ROOM_STATE');
+    const otherCode = otherState.room.roomCode;
+
+    // Creator creates a second room (also switches creator out of code1)
+    creator.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'creator-1',
+      playerName: 'Red',
+      console: 'nds',
+      gameVersion: 'bw',
+      format: 'coop2_story'
+    });
+    const r2State = await creator.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.roomCode !== code1);
+    const code2 = r2State.room.roomCode;
+
+    // Explicit LIST_MY_ROOMS returns only creator-1 rooms (2), excluding other-1 room
+    creator.sendJson({ type: 'LIST_MY_ROOMS', playerId: 'creator-1' });
+    const myList = await creator.nextMessage((m) => m.type === 'MY_ROOMS_LIST' && m.rooms.length === 2);
+    const myCodes = myList.rooms.map((r) => r.roomCode).sort();
+    assert.deepEqual(myCodes, [code1, code2].sort());
+    assert.equal(myList.rooms.some((r) => r.roomCode === otherCode), false);
+
+    // Peer joins code2
+    peer.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'peer-2',
+      playerName: 'Leaf',
+      roomId: code2
+    });
+    await peer.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    // Peer (not creator) cannot delete code2
+    peer.sendJson({ type: 'DELETE_ROOM', playerId: 'peer-2', roomCode: code2 });
+    const notHostErr = await peer.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(notHostErr.code, 'NOT_HOST');
+
+    // Creator can re-enter password-protected code1 using creator playerId without re-entering password
+    creator.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'creator-1',
+      playerName: 'Red',
+      roomId: code1,
+      password: ''
+    });
+    const rejoined = await creator.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.roomCode === code1);
+    assert.equal(rejoined.room.roomCode, code1);
+
+    // Creator deletes code2 (which peer is currently inside) -> peer gets ROOM_DELETED, creator gets updated MY_ROOMS_LIST
+    creator.sendJson({ type: 'DELETE_ROOM', playerId: 'creator-1', roomCode: code2 });
+    const peerDeleted = await peer.nextMessage((m) => m.type === 'ROOM_DELETED');
+    assert.equal(peerDeleted.roomCode, code2);
+    const afterDelList = await creator.nextMessage((m) => m.type === 'MY_ROOMS_LIST' && m.rooms.length === 1);
+    assert.equal(afterDelList.rooms[0].roomCode, code1);
+    assert.equal(serverApi.findRoomByCodeOrId(code2), null);
+
+    // Creator deletes their remaining active room code1
+    creator.sendJson({ type: 'DELETE_ROOM', playerId: 'creator-1', roomCode: code1 });
+    const selfDeleted = await creator.nextMessage((m) => m.type === 'ROOM_DELETED');
+    assert.equal(selfDeleted.roomCode, code1);
+    const emptyList = await creator.nextMessage((m) => m.type === 'MY_ROOMS_LIST' && m.rooms.length === 0);
+    assert.equal(emptyList.rooms.length, 0);
+    assert.equal(serverApi.findRoomByCodeOrId(code1), null);
+  } finally {
+    creator.close();
+    peer.close();
+    other.close();
+  }
+});
+

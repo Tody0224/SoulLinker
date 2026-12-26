@@ -2397,8 +2397,8 @@ select option {
 
 .lobby-mode-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
   padding: 4px;
   margin-bottom: 12px;
   background: var(--surface-inset);
@@ -2409,16 +2409,40 @@ select option {
 
 .lobby-mode-btn {
   height: 34px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.16s var(--ease-out), color 0.16s, border-color 0.16s;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.06s var(--ease-out), color 0.06s, border-color 0.06s;
+}
+
+.lobby-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(94, 234, 212, 0.18);
+  border: 1px solid rgba(94, 234, 212, 0.4);
+  color: #5eead4;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .lobby-mode-btn:hover:not(:disabled) {
@@ -2436,6 +2460,156 @@ select option {
 .lobby-mode-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+.my-rooms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.my-rooms-empty {
+  margin: auto 0;
+  padding: 26px 18px;
+  border-radius: 10px;
+  border: 1px dashed rgba(139, 132, 232, 0.28);
+  background: var(--surface-inset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+}
+
+.my-rooms-empty strong {
+  font-size: 13px;
+  color: var(--text-main);
+}
+
+.my-rooms-empty span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  max-width: 34ch;
+}
+
+.my-room-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-inset);
+  transition: border-color 0.16s, background 0.16s;
+}
+
+.my-room-card.is-current {
+  border-color: rgba(94, 234, 212, 0.55);
+  background: linear-gradient(180deg, rgba(20, 184, 166, 0.11) 0%, rgba(15, 23, 42, 0.5) 100%);
+}
+
+.my-room-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.my-room-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.my-room-code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #5eead4;
+}
+
+.my-room-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(141, 88, 255, 0.18);
+  border: 1px solid rgba(164, 156, 255, 0.28);
+  color: #e0ddff;
+}
+
+.my-room-tag.is-current {
+  background: rgba(20, 184, 166, 0.2);
+  border-color: rgba(94, 234, 212, 0.45);
+  color: #5eead4;
+}
+
+.my-room-tag.is-locked {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.my-room-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-room-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.my-room-actions .btn-xs,
+.my-room-actions .btn-danger-xs {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+.btn-danger-xs {
+  border-radius: 7px;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.16);
+  color: #fecdd3;
+  font-family: var(--font-display);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.12s;
+}
+
+.btn-danger-xs:hover:not(:disabled) {
+  background: rgba(244, 63, 94, 0.3);
+  border-color: rgba(251, 113, 133, 0.72);
+}
+
+.btn-danger-xs:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 480px) {
+  .lobby-mode-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .my-room-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .my-room-actions {
+    justify-content: flex-end;
+  }
 }
 
 .lobby-error-banner {

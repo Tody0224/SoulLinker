@@ -395,6 +395,9 @@
         <button type="button" class="lobby-mode-btn" data-lobby-mode="join" role="tab" aria-selected="false">
           Entrar
         </button>
+        <button type="button" class="lobby-mode-btn" data-lobby-mode="my-rooms" role="tab" aria-selected="false">
+          Minhas Salas <span id="my-rooms-count-badge" class="lobby-count-badge hidden">0</span>
+        </button>
         <button type="button" class="lobby-mode-btn" data-lobby-mode="edit" role="tab" aria-selected="false" disabled title="Entre ou crie uma sala primeiro">
           Editar Sala
         </button>
@@ -565,7 +568,16 @@
         </div>
       </form>
 
-      <!-- 3. INTERFACE: EDITAR SALA (console/código/cartucho fixos; senha, regras e randomizer editáveis pelo host) -->
+      <!-- 3. INTERFACE: MINHAS SALAS (salas criadas por você, com Entrar e Apagar) -->
+      <div id="my-rooms-view" class="lobby-view hidden" data-lobby-view="my-rooms">
+        <div id="my-rooms-list" class="my-rooms-list"></div>
+        <div id="my-rooms-empty" class="my-rooms-empty">
+          <strong>Nenhuma sala criada ainda.</strong>
+          <span>Quando você criar uma sala, ela vai aparecer aqui para você entrar rápido ou apagar quando quiser.</span>
+        </div>
+      </div>
+
+      <!-- 4. INTERFACE: EDITAR SALA (console/código/cartucho fixos; senha, regras e randomizer editáveis pelo host) -->
       <form id="edit-room-form" class="lobby-view hidden" data-lobby-view="edit">
         <div class="room-identity-grid">
           <div class="identity-item identity-code-item">
