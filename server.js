@@ -66,10 +66,29 @@ const DEFAULT_RULES = {
   dupesClause: true
 };
 
+const VALID_CONSOLES = new Set(['gba', 'nds']);
+const NDS_GAME_VERSIONS = new Set(['bw', 'b2w2']);
+
+function resolveConsoleAndGame(requestedConsole, requestedGameVersion) {
+  const gv = String(requestedGameVersion || '').toLowerCase();
+  const cons = String(requestedConsole || '').toLowerCase();
+  if (NDS_GAME_VERSIONS.has(gv)) {
+    return { console: 'nds', gameVersion: gv };
+  }
+  if (cons === 'nds') {
+    return { console: 'nds', gameVersion: 'bw' };
+  }
+  return {
+    console: 'gba',
+    gameVersion: gv === 'firered' ? 'firered' : 'emerald'
+  };
+}
+
 const rooms = new Map();
 const pendingPersistTimers = new Map();
 const dbRepo = process.env.DATABASE_URL ? createRepository() : null;
 let cachedWasmAvailable = null;
+let cachedNdsCoreAvailable = null;
 
 function checkWasmCoreAvailable() {
   if (cachedWasmAvailable !== null) return cachedWasmAvailable;
@@ -78,6 +97,15 @@ function checkWasmCoreAvailable() {
     fs.existsSync(path.join(vendorDir, 'mgba.js')) &&
     fs.existsSync(path.join(vendorDir, 'mgba.wasm'));
   return cachedWasmAvailable;
+}
+
+function checkNdsCoreAvailable() {
+  if (cachedNdsCoreAvailable !== null) return cachedNdsCoreAvailable;
+  const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'nds');
+  cachedNdsCoreAvailable =
+    fs.existsSync(path.join(vendorDir, 'desmume-core.js')) &&
+    fs.existsSync(path.join(vendorDir, 'desmond.wasm'));
+  return cachedNdsCoreAvailable;
 }
 
 function scheduleRoomPersist(room) {
@@ -142,11 +170,13 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/health' || pathname === '/health') {
     const wasmCoreAvailable = checkWasmCoreAvailable();
+    const ndsCoreAvailable = checkNdsCoreAvailable();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(
       JSON.stringify({
         ok: true,
         wasmCoreAvailable,
+        ndsCoreAvailable,
         timestamp: new Date().toISOString()
       })
     );
@@ -238,7 +268,7 @@ function getOrCreateRoom(roomId, options = {}) {
   const format = FORMAT_META[options.format] ? options.format : 'coop2_story';
   const formatMeta = FORMAT_META[format];
   const isCoop = Boolean(formatMeta.isCoop);
-  const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
+  const { console: roomConsole, gameVersion } = resolveConsoleAndGame(options.console, options.gameVersion);
   const passwordHash = options.password ? hashPassword(String(options.password)) : null;
 
   let teamRoutes = null;
@@ -255,6 +285,7 @@ function getOrCreateRoom(roomId, options = {}) {
   const room = {
     id: cleanId,
     displayName: rawId,
+    console: roomConsole,
     format,
     formatMeta,
     isCoop,
@@ -289,6 +320,7 @@ function serializeRoom(room) {
   return {
     id: room.id,
     displayName: room.displayName || room.id,
+    console: room.console || (NDS_GAME_VERSIONS.has(room.gameVersion) ? 'nds' : 'gba'),
     format: room.format,
     formatMeta: room.formatMeta,
     isCoop,
@@ -407,6 +439,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'JOIN_ROOM') {
       const room = getOrCreateRoom(msg.roomId, {
+        console: msg.console,
         format: msg.format,
         gameVersion: msg.gameVersion,
         rules: msg.rules,
@@ -505,9 +538,23 @@ wss.on('connection', (ws) => {
     if (msg.type === 'ROM_LOADED') {
       player.romHash = msg.romHash || 'loaded';
       player.romTitle = msg.romTitle ? String(msg.romTitle).trim().slice(0, 48) : null;
-      const romDesc = player.romTitle ? player.romTitle : 'cartucho GBA';
+      const romDesc = player.romTitle || (room.console === 'nds' ? 'cartucho Nintendo DS' : 'cartucho GBA');
       addAudit(room, 'INFO', `${player.name} carregou ${romDesc}.`);
       broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_BADGES') {
+      const raw = Number(msg.badges);
+      if (!Number.isFinite(raw)) return;
+      const nextBadges = Math.max(0, Math.min(8, Math.floor(raw)));
+      if (nextBadges !== (player.badges || 0)) {
+        if (nextBadges > (player.badges || 0)) {
+          addAudit(room, 'LINK', `${player.name} conquistou a ${nextBadges}ª Insígnia!`);
+        }
+        player.badges = nextBadges;
+        broadcastRoom(room);
+      }
       return;
     }
 
@@ -706,27 +753,33 @@ wss.on('connection', (ws) => {
     if (msg.type === 'NICKNAME_SET') {
       const routeId = Number(msg.routeId);
       const record = getRouteBag(room, player)?.[routeId];
-      if (!record || !msg.nickname) return;
+      const cleanNick = String(msg.nickname || '').trim().slice(0, 12);
+      if (!record || !cleanNick) return;
 
-      record.syncedNickname = msg.nickname;
+      record.syncedNickname = cleanNick;
       if (record.members[player.id]?.pokemon) {
-        record.members[player.id].pokemon.nickname = msg.nickname;
+        record.members[player.id].pokemon.nickname = cleanNick;
       }
 
       if (room.rules.syncNicknames) {
+        for (const member of Object.values(record.members)) {
+          if (member?.pokemon) {
+            member.pokemon.nickname = cleanNick;
+          }
+        }
         for (const peer of room.players) {
           if (isSameGroup(room, peer, player) && peer.id !== player.id) {
             sendJson(peer.ws, {
               type: 'ENFORCE_NICKNAME',
               routeId,
               pid: null,
-              nickname: msg.nickname
+              nickname: cleanNick
             });
           }
         }
       }
 
-      addAudit(room, 'INFO', `${player.name} definiu apelido "${msg.nickname}" em ${record.routeName}.`);
+      addAudit(room, 'INFO', `${player.name} definiu apelido "${cleanNick}" em ${record.routeName}.`);
       broadcastRoom(room);
       return;
     }
@@ -827,13 +880,15 @@ async function hydrateRoomsFromDb() {
       const isCoop = Boolean(formatMeta.isCoop);
       const cleanId = r.roomKey || crypto.createHash('sha256').update(String(r.id)).digest('hex').slice(0, 16);
       if (rooms.has(cleanId)) continue;
+      const resolved = resolveConsoleAndGame(null, r.gameVersion);
       rooms.set(cleanId, {
         id: cleanId,
         displayName: r.id,
+        console: resolved.console,
         format,
         formatMeta,
         isCoop,
-        gameVersion: r.gameVersion === 'firered' ? 'firered' : 'emerald',
+        gameVersion: resolved.gameVersion,
         passwordHash: r.passwordHash || null,
         rules: { ...DEFAULT_RULES, ...(r.rules || {}) },
         players: (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null })),
@@ -869,7 +924,9 @@ async function shutdownGracefully() {
 if (require.main === module) {
   hydrateRoomsFromDb().finally(() => {
     server.listen(PORT, '0.0.0.0', () => {
-      console.log(`[Soulinker] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
+      console.log(
+        `[Soulinker] Web Server rodando na porta ${PORT} (GBA WASM: ${checkWasmCoreAvailable()}, NDS WASM: ${checkNdsCoreAvailable()})`
+      );
     });
   });
   process.once('SIGTERM', shutdownGracefully);
@@ -881,6 +938,10 @@ module.exports = {
   wss,
   rooms,
   FORMAT_META,
+  VALID_CONSOLES,
+  resolveConsoleAndGame,
+  checkWasmCoreAvailable,
+  checkNdsCoreAvailable,
   isCoopRoom,
   getRouteBag,
   isSameGroup,

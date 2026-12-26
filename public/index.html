@@ -2,13 +2,23 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Soulinker</title>
-  <meta name="description" content="Soulinker — Emulador GBA Co-op com extração nativa de rotas e sprites direto da ROM e sincronização Soul Link." />
+  <meta name="description" content="Soulinker — Emulador GBA e Nintendo DS Co-op com sincronização Soul Link, rotas nativas e multiplayer em tempo real." />
   <link rel="icon" type="image/png" href="/assets/soulinker-icon.png" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
+  <!-- Alça retrátil estilo MyBoy! para abrir/recolher barras e abas no celular -->
+  <button id="mobile-menu-fab" class="mobile-menu-fab" type="button" aria-label="Abrir ou recolher menu" aria-expanded="false">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+      <line x1="4" y1="7" x2="20" y2="7"></line>
+      <line x1="4" y1="12" x2="20" y2="12"></line>
+      <line x1="4" y1="17" x2="20" y2="17"></line>
+    </svg>
+    <span>Menu</span>
+  </button>
+  <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop hidden" aria-hidden="true"></div>
   <header class="topbar">
     <div class="topbar-left">
       <button id="toggle-left-btn" class="toolbar-btn hidden" type="button" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
@@ -41,16 +51,22 @@
       <button id="toggle-right-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
         Painel
       </button>
+      <button id="mobile-hide-chrome-btn" class="toolbar-btn mobile-only-btn" type="button" aria-label="Recolher barras">
+        ✕
+      </button>
     </div>
   </header>
 
   <main id="workspace" class="workspace left-collapsed">
-    <!-- Painel Esquerdo: Monitor de Rotas & Encontros Nativos da ROM (exibido somente após carregar a ROM) -->
+    <!-- Painel Esquerdo: Monitor de Rotas & Encontros Nativos da ROM (retrátil no celular) -->
     <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
       <div id="routes-panel-header" class="panel-header hidden">
         <div class="panel-header-top">
           <h3>Rotas &amp; Encontros</h3>
-          <span id="rom-source-caption" class="source-caption">Aguardando ROM</span>
+          <div class="panel-header-actions">
+            <span id="rom-source-caption" class="source-caption">Aguardando ROM</span>
+            <button id="close-left-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar rotas">✕</button>
+          </div>
         </div>
         <span id="route-stats-summary" class="sub-caption">Carregue uma ROM para iniciar o monitoramento</span>
       </div>
@@ -69,10 +85,11 @@
       <div id="routes-list" class="scroll-area hidden"></div>
     </aside>
 
-    <!-- Centro: Console GBA Indigo Clássico + Barra de Ações -->
-    <section class="emulator-stage" aria-label="Console GBA">
+    <!-- Centro: Consoles Indigo Clássicos (GBA / Nintendo DS) + Barra de Ações -->
+    <section class="emulator-stage" aria-label="Console">
       <div class="screen-wrapper">
-        <div class="gba-shell">
+        <!-- Console GBA Indigo Clássico -->
+        <div id="gba-shell" class="gba-shell">
           <div class="gba-shell-grip gba-grip-left" aria-hidden="true">
             <svg class="gba-grip-svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
               <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" stroke-linejoin="round" />
@@ -121,14 +138,145 @@
             </svg>
           </div>
         </div>
+
+        <!-- Console Nintendo DS Indigo Translúcido (Vertical Clássico + Lado a Lado) -->
+        <div id="nds-shell" class="nds-shell hidden" data-layout="vertical" data-testid="nds-shell">
+          <div class="nds-lid-top">
+            <div class="nds-speaker-col" aria-hidden="true">
+              <svg class="nds-speaker-svg" width="16" height="28" viewBox="0 0 16 28" fill="none">
+                <circle cx="5" cy="5" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="5" r="1.4" fill="currentColor" />
+                <circle cx="5" cy="11" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="11" r="1.4" fill="currentColor" />
+                <circle cx="5" cy="17" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="17" r="1.4" fill="currentColor" />
+                <circle cx="8" cy="23" r="1.4" fill="currentColor" />
+              </svg>
+            </div>
+
+            <div class="nds-lens nds-lens-top">
+              <div class="nds-viewport nds-viewport-top">
+                <canvas id="nds-screen-top" width="256" height="192" tabindex="0" data-testid="nds-screen-top"></canvas>
+              </div>
+              <div class="nds-lens-footer">
+                <span class="nds-wordmark">NINTENDO <em>DS</em></span>
+              </div>
+            </div>
+
+            <div class="nds-speaker-col" aria-hidden="true">
+              <svg class="nds-speaker-svg" width="16" height="28" viewBox="0 0 16 28" fill="none">
+                <circle cx="5" cy="5" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="5" r="1.4" fill="currentColor" />
+                <circle cx="5" cy="11" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="11" r="1.4" fill="currentColor" />
+                <circle cx="5" cy="17" r="1.4" fill="currentColor" />
+                <circle cx="11" cy="17" r="1.4" fill="currentColor" />
+                <circle cx="8" cy="23" r="1.4" fill="currentColor" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="nds-hinge" aria-hidden="true">
+            <div class="nds-hinge-cap nds-hinge-left"></div>
+            <div class="nds-hinge-center">
+              <span class="nds-mic-group">
+                <span class="nds-mic-dot"></span>
+                <span class="nds-hinge-label">MIC</span>
+              </span>
+              <span class="nds-power-group" title="Indicador de energia do Nintendo DS">
+                <span id="nds-power-led" class="gba-power-led"></span>
+                <span class="gba-power-text">POWER</span>
+              </span>
+            </div>
+            <div class="nds-hinge-cap nds-hinge-right"></div>
+          </div>
+
+          <div class="nds-base-bottom">
+            <div class="nds-grip nds-grip-left" aria-hidden="true">
+              <svg class="gba-grip-svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" stroke-linejoin="round" />
+                <circle cx="12" cy="12" r="2.2" fill="currentColor" fill-opacity="0.18" />
+              </svg>
+            </div>
+
+            <div class="nds-lens nds-lens-bottom">
+              <div class="nds-viewport nds-viewport-bottom">
+                <canvas id="nds-screen-bottom" width="256" height="192" data-testid="nds-screen-bottom"></canvas>
+                <span id="nds-touch-ripple" class="nds-touch-ripple" aria-hidden="true"></span>
+              </div>
+              <div class="nds-touch-footer">
+                <span class="nds-touch-caption">TELA SENSÍVEL AO TOQUE · STYLUS</span>
+              </div>
+            </div>
+
+            <div class="nds-grip nds-grip-right" aria-hidden="true">
+              <svg class="gba-grip-svg" width="26" height="44" viewBox="0 0 26 44" fill="none">
+                <circle cx="13" cy="6" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
+                <circle cx="6" cy="13" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
+                <circle cx="20" cy="13" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
+                <circle cx="13" cy="20" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
+                <rect x="8" y="30" width="10" height="3" rx="1.5" fill="currentColor" fill-opacity="0.24" />
+                <rect x="8" y="36" width="10" height="3" rx="1.5" fill="currentColor" fill-opacity="0.24" />
+              </svg>
+            </div>
+          </div>
+
+          <div id="nds-rom-overlay" class="rom-overlay nds-rom-overlay">
+            <div class="rom-card">
+              <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
+              <h2>Carregar ROM de Pokémon (.nds)</h2>
+              <p>Selecione sua ROM local de Nintendo DS (Black, White, Black 2 ou White 2) para jogar com duas telas, toque Stylus na tela inferior e rotas Soul Link de Unova.</p>
+              <input id="nds-rom-file-input" type="file" accept=".nds" hidden />
+              <input id="nds-sav-file-input" type="file" accept=".sav,.dsv" hidden />
+              <div id="nds-loading-status" class="nds-loading-status hidden" aria-live="polite"></div>
+              <div class="rom-actions">
+                <button id="select-nds-rom-btn" class="btn-primary" type="button">Selecionar ROM .nds</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <!-- Barra de Controles Rápidos do Emulador -->
+      <!-- Controle Virtual Touch estilo MyBoy! (exibido apenas no celular/touch) -->
+      <div id="touch-gamepad" class="touch-gamepad" data-console="gba" aria-label="Controles virtuais">
+        <div class="touch-shoulders">
+          <button type="button" class="touch-btn touch-shoulder" data-touch-btn="L" aria-label="Botão L">L</button>
+          <button type="button" class="touch-btn touch-shoulder" data-touch-btn="R" aria-label="Botão R">R</button>
+        </div>
+
+        <div class="touch-main-row">
+          <div class="touch-dpad" data-touch-dpad aria-label="Direcional D-Pad">
+            <div class="dpad-arm dpad-up" data-dpad-arm="Up"></div>
+            <div class="dpad-arm dpad-down" data-dpad-arm="Down"></div>
+            <div class="dpad-arm dpad-left" data-dpad-arm="Left"></div>
+            <div class="dpad-arm dpad-right" data-dpad-arm="Right"></div>
+            <div class="dpad-center"></div>
+          </div>
+
+          <div class="touch-face-cluster" aria-label="Botões de ação">
+            <button type="button" class="touch-btn touch-face touch-btn-x" data-touch-btn="X" aria-label="Botão X">X</button>
+            <button type="button" class="touch-btn touch-face touch-btn-y" data-touch-btn="Y" aria-label="Botão Y">Y</button>
+            <button type="button" class="touch-btn touch-face touch-btn-b" data-touch-btn="B" aria-label="Botão B">B</button>
+            <button type="button" class="touch-btn touch-face touch-btn-a" data-touch-btn="A" aria-label="Botão A">A</button>
+          </div>
+        </div>
+
+        <div class="touch-meta-row">
+          <button type="button" class="touch-btn touch-pill-btn" data-touch-btn="Select" aria-label="Select">SELECT</button>
+          <button type="button" class="touch-btn touch-pill-btn" data-touch-btn="Start" aria-label="Start">START</button>
+        </div>
+      </div>
+
+      <!-- Barra de Controles Rápidos do Emulador (retrátil no celular) -->
       <div class="emu-toolbar">
         <div class="emu-toolbar-group">
-          <button id="open-controls-btn" class="btn-xs" type="button" title="Configurar teclas do controle GBA">Controles</button>
+          <button id="open-controls-btn" class="btn-xs" type="button" title="Configurar teclas do controle">Controles</button>
 
-          <div class="ff-control-group" title="Acelerar emulação (Fast Forward)">
+          <button id="toggle-touch-pad-btn" class="btn-xs mobile-only-btn active" type="button" title="Exibir ou ocultar controles na tela">
+            Pad: On
+          </button>
+
+          <div id="ff-control-group" class="ff-control-group" title="Acelerar emulação (Fast Forward)">
             <button id="ff-toggle-btn" class="btn-xs btn-ff" type="button" title="Ativar ou desativar Fast Forward">FF: 1x</button>
             <select id="ff-speed-select" class="ff-select" aria-label="Velocidade do Fast Forward" title="Velocidade do Fast Forward">
               <option value="2">2x</option>
@@ -136,6 +284,14 @@
               <option value="4">4x</option>
             </select>
           </div>
+
+          <button id="nds-layout-btn" class="btn-xs hidden" type="button" title="Alternar entre telas verticais e lado a lado">
+            Layout: Vertical
+          </button>
+
+          <button id="nds-pause-btn" class="btn-xs hidden" type="button" title="Pausar ou retomar emulação Nintendo DS">
+            Pausar
+          </button>
 
           <div class="dropdown-container">
             <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save">Save ▾</button>
@@ -169,12 +325,13 @@
       </div>
     </section>
 
-    <!-- Painel Direito: Co-op / Times, Regras e Histórico -->
+    <!-- Painel Direito: Co-op / Times, Regras e Histórico (retrátil no celular) -->
     <aside class="sidebar sidebar-right" aria-label="Sala e Regras">
       <div class="tab-bar" role="tablist">
         <button id="right-tab-group-btn" class="tab-btn active" type="button" data-right-tab="teams">Co-op</button>
         <button class="tab-btn" type="button" data-right-tab="rules">Regras</button>
         <button class="tab-btn" type="button" data-right-tab="audit">Histórico</button>
+        <button id="close-right-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar painel">✕</button>
       </div>
       <div id="right-panel-content" class="scroll-area"></div>
     </aside>
@@ -195,6 +352,20 @@
       </div>
 
       <div class="form-grid">
+        <div class="console-picker-field full-span">
+          <span class="field-label">Console</span>
+          <input id="input-console" type="hidden" value="gba" />
+          <div id="lobby-console-switch" class="console-segmented" role="radiogroup" aria-label="Selecionar console">
+            <button type="button" class="console-seg-btn active" data-console="gba" role="radio" aria-checked="true">
+              <span class="console-seg-title">Game Boy Advance</span>
+              <span class="console-seg-sub">Gen 3 · Hoenn / Kanto</span>
+            </button>
+            <button type="button" class="console-seg-btn" data-console="nds" role="radio" aria-checked="false">
+              <span class="console-seg-title">Nintendo DS</span>
+              <span class="console-seg-sub">Gen 5 · Unova</span>
+            </button>
+          </div>
+        </div>
         <label>
           Seu Nome
           <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
@@ -285,7 +456,7 @@
       <div class="modal-header">
         <div>
           <span class="modal-eyebrow">Mapeamento de Teclado</span>
-          <h2>Configurar Controles GBA</h2>
+          <h2 id="controls-modal-title">Configurar Controles GBA</h2>
         </div>
         <button type="button" id="close-controls-btn" class="icon-btn" aria-label="Fechar controles">X</button>
       </div>
@@ -294,7 +465,7 @@
         Clique em qualquer botão abaixo e pressione a tecla desejada no teclado. As alterações são salvas automaticamente.
       </p>
 
-      <div class="ff-mode-row">
+      <div id="ff-mode-row" class="ff-mode-row">
         <label for="ff-behavior-select"><strong>Comportamento do Fast Forward</strong></label>
         <select id="ff-behavior-select">
           <option value="toggle">Alternar (Pressionar para ligar / desligar)</option>

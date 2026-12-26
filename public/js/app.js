@@ -1,11 +1,40 @@
 import { getRoutesForGame, getSpeciesName } from './data/routes-gen3.js';
+import {
+  buildGen5SpriteSvg,
+  getGen5Routes,
+  getGen5SpeciesList,
+  getGen5SpeciesName,
+  isNdsGameVersion
+} from './data/routes-gen5.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
+import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
+import { TouchGamepadController } from './emulator/touch-gamepad.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
 const COOP_FORMATS = new Set(['coop2_story', 'coop2', 'coop3', 'coop4']);
+const STORAGE_NDS_LAYOUT_KEY = 'sl_nds_layout_v1';
+const STORAGE_TOUCH_PAD_HIDDEN_KEY = 'sl_touch_pad_hidden_v1';
+
+const CONSOLE_CARTRIDGES = {
+  gba: [
+    { value: 'emerald', label: 'Pokémon Emerald (Hoenn)' },
+    { value: 'firered', label: 'Pokémon FireRed / LeafGreen (Kanto)' }
+  ],
+  nds: [
+    { value: 'bw', label: 'Pokémon Black / White (Unova)' },
+    { value: 'b2w2', label: 'Pokémon Black 2 / White 2 (Unova)' }
+  ]
+};
+
+const GAME_VERSION_LABELS = {
+  emerald: 'Emerald',
+  firered: 'FireRed',
+  bw: 'Black / White',
+  b2w2: 'Black 2 / White 2'
+};
 
 function isCoopFormatId(fmt) {
   return COOP_FORMATS.has(fmt);
@@ -48,6 +77,10 @@ class SoulLinkApp {
 
     this.romCatalog = null;
     this.romLoaded = false;
+    this.ndsRomLoaded = false;
+    this.activeConsole = 'gba'; // 'gba' | 'nds'
+    this.ndsLayout = localStorage.getItem(STORAGE_NDS_LAYOUT_KEY) === 'side-by-side' ? 'side-by-side' : 'vertical';
+    this.touchPadHidden = localStorage.getItem(STORAGE_TOUCH_PAD_HIDDEN_KEY) === '1';
     this.localPose = null;
     this.partnerStates = new Map();
     this.routeMethodTabs = new Map();
@@ -59,6 +92,7 @@ class SoulLinkApp {
     const savedRoom = localStorage.getItem('sl_last_room');
     const savedFormat = localStorage.getItem('sl_last_format');
     const savedGameVersion = localStorage.getItem('sl_game_version');
+    const savedConsole = localStorage.getItem('sl_last_console') || (isNdsGameVersion(savedGameVersion) ? 'nds' : 'gba');
     const savedTeam = localStorage.getItem('sl_last_team');
 
     if (savedName) document.getElementById('input-player-name').value = savedName;
@@ -66,7 +100,7 @@ class SoulLinkApp {
     if (savedFormat && document.querySelector(`#input-format option[value="${savedFormat}"]`)) {
       document.getElementById('input-format').value = savedFormat;
     }
-    if (savedGameVersion) document.getElementById('input-game-version').value = savedGameVersion;
+    this.setLobbyConsole(savedConsole, savedGameVersion);
     if (savedTeam) document.getElementById('input-team').value = savedTeam;
 
     this.canvas = document.getElementById('gba-screen');
@@ -81,6 +115,18 @@ class SoulLinkApp {
     });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
+    this.ndsBridge = new NdsBridge(
+      document.getElementById('nds-screen-top'),
+      document.getElementById('nds-screen-bottom'),
+      {
+        onVolumeChange: (volume, muted) => this.updateVolumeUi(volume, muted),
+        onKeymapChange: () => {},
+        onPauseChange: (paused) => this.updateNdsPauseUi(paused),
+        onTouchRipple: (pctX, pctY) => this.triggerNdsTouchRipple(pctX, pctY),
+        onStatusChange: (text) => this.updateNdsLoadingStatus(text)
+      }
+    );
+
     this.socket = new SoulLinkSocketClient({
       onConnectionChange: (ok) => {
         this.updateConnBadge(ok);
@@ -89,6 +135,7 @@ class SoulLinkApp {
           const n = localStorage.getItem('sl_player_name') || 'Treinador';
           const f = localStorage.getItem('sl_last_format') || 'coop2_story';
           const g = localStorage.getItem('sl_game_version') || 'emerald';
+          const c = localStorage.getItem('sl_last_console') || (isNdsGameVersion(g) ? 'nds' : 'gba');
           const t = localStorage.getItem('sl_last_team') || 'A';
           if (r) {
             const joinPayload = {
@@ -96,6 +143,7 @@ class SoulLinkApp {
               playerId: this.playerId,
               playerName: n,
               roomId: r,
+              console: c,
               format: f,
               gameVersion: g,
               rules: {}
@@ -116,7 +164,15 @@ class SoulLinkApp {
       onError: (msg) => this.showToast(msg, 'danger')
     });
 
+    this.touchGamepad = new TouchGamepadController(document.getElementById('touch-gamepad'), {
+      onPress: (btnId) => this.getActiveBridge()?.pressButton(btnId),
+      onRelease: (btnId) => this.getActiveBridge()?.releaseButton(btnId)
+    });
+
     this.bindUiEvents();
+    this.applyNdsLayout(this.ndsLayout);
+    this.applyTouchPadVisibility(this.touchPadHidden, { save: false });
+    this.applyConsoleMode('gba');
     this.updateLobbyFormatVisibility();
     this.updateRoutePanelVisibility(false);
     this.updateFastForwardUi(1);
@@ -124,6 +180,7 @@ class SoulLinkApp {
     this.cachedBadges = 0;
     this.lastSoloPosePollAt = 0;
     this._routeNameMapCache = new Map();
+    this._gen5SpeciesListCache = null;
     this.socket.connect();
 
     this._pollRamTimer = setInterval(() => this.pollRam(), 750);
@@ -141,10 +198,249 @@ class SoulLinkApp {
       clearInterval(this._pollPoseTimer);
       this._pollPoseTimer = null;
     }
+    this.touchGamepad?.dispose();
     this.coopOverlay?.stop();
     this.bridge?.stopMainLoopSafely();
+    this.ndsBridge?.dispose();
     this.romCatalog?.dispose();
     this.partnerStates.clear();
+  }
+
+  isMobileViewport() {
+    return window.matchMedia('(max-width: 900px), (hover: none) and (pointer: coarse)').matches;
+  }
+
+  syncMobileBackdrop() {
+    const body = document.body;
+    const anyOpen =
+      body.classList.contains('mobile-chrome-open') ||
+      body.classList.contains('mobile-left-open') ||
+      body.classList.contains('mobile-right-open');
+
+    const backdrop = document.getElementById('mobile-drawer-backdrop');
+    if (backdrop) {
+      backdrop.classList.toggle('hidden', !anyOpen);
+      backdrop.setAttribute('aria-hidden', anyOpen ? 'false' : 'true');
+    }
+
+    const fab = document.getElementById('mobile-menu-fab');
+    if (fab) {
+      fab.setAttribute('aria-expanded', body.classList.contains('mobile-chrome-open') ? 'true' : 'false');
+    }
+  }
+
+  closeAllMobileOverlays() {
+    document.body.classList.remove('mobile-chrome-open', 'mobile-left-open', 'mobile-right-open');
+    document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+    this.syncMobileBackdrop();
+  }
+
+  toggleMobileChrome(force) {
+    const body = document.body;
+    const shouldOpen = typeof force === 'boolean' ? force : !body.classList.contains('mobile-chrome-open');
+    if (shouldOpen) {
+      body.classList.remove('mobile-left-open', 'mobile-right-open');
+      body.classList.add('mobile-chrome-open');
+      this.touchGamepad?.releaseAll();
+    } else {
+      body.classList.remove('mobile-chrome-open');
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+    }
+    this.syncMobileBackdrop();
+  }
+
+  openMobileDrawer(side) {
+    const body = document.body;
+    const targetClass = side === 'left' ? 'mobile-left-open' : 'mobile-right-open';
+    const otherClass = side === 'left' ? 'mobile-right-open' : 'mobile-left-open';
+    const isAlreadyOpen = body.classList.contains(targetClass);
+
+    body.classList.remove('mobile-chrome-open', otherClass);
+    document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+
+    if (isAlreadyOpen) {
+      body.classList.remove(targetClass);
+    } else {
+      body.classList.add(targetClass);
+      this.touchGamepad?.releaseAll();
+    }
+    this.syncMobileBackdrop();
+  }
+
+  applyTouchPadVisibility(hidden, { save = true } = {}) {
+    this.touchPadHidden = Boolean(hidden);
+    document.body.classList.toggle('touch-pad-hidden', this.touchPadHidden);
+    if (this.touchPadHidden) {
+      this.touchGamepad?.releaseAll();
+    }
+    if (save) {
+      try {
+        localStorage.setItem(STORAGE_TOUCH_PAD_HIDDEN_KEY, this.touchPadHidden ? '1' : '0');
+      } catch {}
+    }
+    const btn = document.getElementById('toggle-touch-pad-btn');
+    if (btn) {
+      btn.textContent = this.touchPadHidden ? 'Pad: Off' : 'Pad: On';
+      btn.classList.toggle('active', !this.touchPadHidden);
+    }
+  }
+
+  isNdsMode() {
+    return this.activeConsole === 'nds';
+  }
+
+  getActiveBridge() {
+    return this.isNdsMode() ? this.ndsBridge : this.bridge;
+  }
+
+  getActiveButtonList() {
+    return this.isNdsMode() ? NDS_BUTTON_LIST : GBA_BUTTON_LIST;
+  }
+
+  setLobbyConsole(consoleType, preferredGame = null) {
+    const normalized = consoleType === 'nds' ? 'nds' : 'gba';
+    const hiddenInput = document.getElementById('input-console');
+    if (hiddenInput) hiddenInput.value = normalized;
+
+    document.querySelectorAll('#lobby-console-switch .console-seg-btn').forEach((btn) => {
+      const active = btn.dataset.console === normalized;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    });
+
+    const gameSelect = document.getElementById('input-game-version');
+    if (gameSelect) {
+      const options = CONSOLE_CARTRIDGES[normalized];
+      gameSelect.innerHTML = options
+        .map((opt) => `<option value="${opt.value}">${escapeHtml(opt.label)}</option>`)
+        .join('');
+      const hasPreferred = preferredGame && options.some((opt) => opt.value === preferredGame);
+      gameSelect.value = hasPreferred ? preferredGame : options[0].value;
+    }
+
+    const roomInput = document.getElementById('input-room-id');
+    if (roomInput) {
+      if (normalized === 'nds' && roomInput.value === 'emerald-link') {
+        roomInput.value = 'unova-link';
+      } else if (normalized === 'gba' && roomInput.value === 'unova-link') {
+        roomInput.value = 'emerald-link';
+      }
+    }
+  }
+
+  applyConsoleMode(consoleType) {
+    const isNds = consoleType === 'nds';
+    const nextConsole = isNds ? 'nds' : 'gba';
+    const prevConsole = this.activeConsole;
+    this.activeConsole = nextConsole;
+
+    if (prevConsole !== nextConsole) {
+      if (isNds && this.romLoaded) {
+        this.bridge?.releaseSession();
+        this.romCatalog?.dispose();
+        this.romCatalog = null;
+        this.monitor?.setRomCatalog(null);
+        this.romLoaded = false;
+        document.getElementById('rom-overlay')?.classList.remove('hidden');
+        document.getElementById('power-led')?.classList.remove('active');
+      } else if (!isNds && this.ndsRomLoaded) {
+        this.ndsBridge?.releaseSession();
+        this.ndsRomLoaded = false;
+        document.getElementById('nds-rom-overlay')?.classList.remove('hidden');
+        document.getElementById('nds-power-led')?.classList.remove('active');
+      }
+    }
+
+    if (this.bridge) {
+      this.bridge.keyboardActive = !isNds;
+      if (isNds && this.bridge.fastForwardSpeed > 1) {
+        this.bridge.setFastForward(1);
+      }
+    }
+    if (this.ndsBridge) {
+      this.ndsBridge.keyboardActive = isNds;
+    }
+
+    document.getElementById('gba-shell')?.classList.toggle('hidden', isNds);
+    document.getElementById('nds-shell')?.classList.toggle('hidden', !isNds);
+    document.getElementById('touch-gamepad')?.setAttribute('data-console', isNds ? 'nds' : 'gba');
+    this.touchGamepad?.releaseAll();
+
+    document.getElementById('ff-control-group')?.classList.toggle('hidden', isNds);
+    document.getElementById('toggle-coop-overlay-btn')?.classList.toggle('hidden', isNds);
+    document.getElementById('nds-layout-btn')?.classList.toggle('hidden', !isNds);
+    document.getElementById('nds-pause-btn')?.classList.toggle('hidden', !isNds);
+
+    const searchInput = document.getElementById('route-search');
+    if (searchInput) {
+      searchInput.placeholder = isNds
+        ? 'Filtrar rota de Unova (ex: Route 1, Nuvema)...'
+        : 'Filtrar rota (ex: Route 101, Petalburg)...';
+    }
+
+    const expandBtn = document.getElementById('toggle-expand-routes-btn');
+    if (expandBtn) {
+      expandBtn.classList.toggle('hidden', isNds);
+    }
+
+    const statusPill = document.getElementById('rom-status-pill');
+    if (statusPill) {
+      if (isNds) {
+        statusPill.textContent = this.ndsRomLoaded
+          ? (this.ndsBridge?.romHeader?.gameName || this.ndsBridge?.romName?.replace(/\.nds$/i, '') || 'Nintendo DS')
+          : 'Sem cartucho .nds';
+      } else if (!this.romLoaded) {
+        statusPill.textContent = 'Sem cartucho';
+      }
+    }
+
+    if (isNds) {
+      const sourceCaption = document.getElementById('rom-source-caption');
+      if (sourceCaption) sourceCaption.textContent = 'Catálogo Unova · Gen 5';
+    }
+  }
+
+  applyNdsLayout(layout) {
+    const normalized = layout === 'side-by-side' ? 'side-by-side' : 'vertical';
+    this.ndsLayout = normalized;
+    try {
+      localStorage.setItem(STORAGE_NDS_LAYOUT_KEY, normalized);
+    } catch {}
+    const shell = document.getElementById('nds-shell');
+    if (shell) shell.dataset.layout = normalized;
+    const btn = document.getElementById('nds-layout-btn');
+    if (btn) {
+      btn.textContent = normalized === 'side-by-side' ? 'Layout: Lado a Lado' : 'Layout: Vertical';
+    }
+  }
+
+  updateNdsPauseUi(paused) {
+    const btn = document.getElementById('nds-pause-btn');
+    if (!btn) return;
+    btn.textContent = paused ? 'Retomar' : 'Pausar';
+    btn.classList.toggle('active', paused);
+  }
+
+  updateNdsLoadingStatus(text) {
+    const el = document.getElementById('nds-loading-status');
+    if (!el) return;
+    if (text) {
+      el.textContent = text;
+      el.classList.remove('hidden');
+    } else {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+
+  triggerNdsTouchRipple(pctX, pctY) {
+    const ripple = document.getElementById('nds-touch-ripple');
+    if (!ripple) return;
+    ripple.style.left = `${pctX.toFixed(1)}%`;
+    ripple.style.top = `${pctY.toFixed(1)}%`;
+    ripple.classList.remove('active');
+    void ripple.offsetWidth;
+    ripple.classList.add('active');
   }
 
   isRoomCoop() {
@@ -185,7 +481,9 @@ class SoulLinkApp {
     if (!workspace) return;
     if (!show) {
       workspace.classList.add('left-collapsed');
-    } else if (expandSidebar) {
+      document.body.classList.remove('mobile-left-open');
+      this.syncMobileBackdrop();
+    } else if (expandSidebar && !this.isMobileViewport()) {
       workspace.classList.remove('left-collapsed');
     }
   }
@@ -196,13 +494,27 @@ class SoulLinkApp {
   }
 
   getActiveGameVersion() {
+    if (this.isNdsMode()) {
+      return this.ndsBridge?.romHeader?.gameVersion || this.room?.gameVersion || 'bw';
+    }
     if (this.romCatalog?.header?.gameVersion) return this.romCatalog.header.gameVersion;
     if (this.bridge.detectedLayout?.version) return this.bridge.detectedLayout.version;
     return this.room?.gameVersion || 'emerald';
   }
 
+  getActiveRoutesList(gameVersion = this.getActiveGameVersion()) {
+    return isNdsGameVersion(gameVersion) ? getGen5Routes(gameVersion) : getRoutesForGame(gameVersion);
+  }
+
+  getActiveSpeciesName(speciesId) {
+    return this.isNdsMode() ? getGen5SpeciesName(speciesId) : getSpeciesName(speciesId);
+  }
+
   getSpriteUrl(speciesId, label = '') {
     if (!speciesId) return '';
+    if (this.isNdsMode()) {
+      return buildGen5SpriteSvg(speciesId, label || getGen5SpeciesName(speciesId));
+    }
     if (this.romCatalog) {
       return this.romCatalog.getSpriteDataUrl(speciesId);
     }
@@ -213,7 +525,7 @@ class SoulLinkApp {
     const key = gameVersion || 'emerald';
     if (!this._routeNameMapCache.has(key)) {
       const map = new Map();
-      for (const r of getRoutesForGame(key)) {
+      for (const r of this.getActiveRoutesList(key)) {
         map.set(r.id, r.name);
       }
       this._routeNameMapCache.set(key, map);
@@ -229,11 +541,49 @@ class SoulLinkApp {
 
   bindUiEvents() {
     document.getElementById('toggle-left-btn').addEventListener('click', () => {
-      if (!this.romLoaded) return;
-      document.getElementById('workspace').classList.toggle('left-collapsed');
+      if (this.isNdsMode() ? !this.ndsRomLoaded : !this.romLoaded) return;
+      if (this.isMobileViewport()) {
+        this.openMobileDrawer('left');
+      } else {
+        document.getElementById('workspace').classList.toggle('left-collapsed');
+      }
     });
     document.getElementById('toggle-right-btn').addEventListener('click', () => {
-      document.getElementById('workspace').classList.toggle('right-collapsed');
+      if (this.isMobileViewport()) {
+        this.openMobileDrawer('right');
+      } else {
+        document.getElementById('workspace').classList.toggle('right-collapsed');
+      }
+    });
+
+    document.getElementById('mobile-menu-fab')?.addEventListener('click', () => {
+      this.toggleMobileChrome();
+    });
+    document.getElementById('mobile-hide-chrome-btn')?.addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+    });
+    document.getElementById('close-left-drawer-btn')?.addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+    });
+    document.getElementById('close-right-drawer-btn')?.addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+    });
+    document.getElementById('mobile-drawer-backdrop')?.addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+    });
+    document.getElementById('toggle-touch-pad-btn')?.addEventListener('click', () => {
+      this.applyTouchPadVisibility(!this.touchPadHidden);
+    });
+    window.addEventListener('resize', () => {
+      if (!this.isMobileViewport()) {
+        this.closeAllMobileOverlays();
+      }
+    });
+
+    document.querySelectorAll('#lobby-console-switch .console-seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setLobbyConsole(btn.dataset.console);
+      });
     });
 
     document.getElementById('input-format').addEventListener('change', () => {
@@ -244,13 +594,16 @@ class SoulLinkApp {
     if (closeLobbyBtn) closeLobbyBtn.classList.add('hidden');
 
     document.getElementById('open-lobby-btn').addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+      this.touchGamepad?.releaseAll();
       if (this.room) {
         const savedCode = localStorage.getItem('sl_last_room');
         document.getElementById('input-room-id').value = savedCode || this.room.displayName || this.room.id;
         if (document.querySelector(`#input-format option[value="${this.room.format}"]`)) {
           document.getElementById('input-format').value = this.room.format;
         }
-        document.getElementById('input-game-version').value = this.room.gameVersion;
+        const roomConsole = this.room.console || (isNdsGameVersion(this.room.gameVersion) ? 'nds' : 'gba');
+        this.setLobbyConsole(roomConsole, this.room.gameVersion);
         if (closeLobbyBtn) closeLobbyBtn.classList.remove('hidden');
       } else if (closeLobbyBtn) {
         closeLobbyBtn.classList.add('hidden');
@@ -287,7 +640,10 @@ class SoulLinkApp {
     if (volumeMuteBtn) {
       volumeMuteBtn.addEventListener('click', () => {
         this.bridge.toggleMute();
-        this.bridge.canvas?.focus();
+        this.ndsBridge.muted = this.bridge.muted;
+        this.ndsBridge.volume = this.bridge.volume;
+        this.ndsBridge._applyGainVolume();
+        this.getActiveBridge()?.canvas?.focus();
       });
     }
     if (volumeSlider) {
@@ -295,10 +651,31 @@ class SoulLinkApp {
         const pct = Number(e.target.value);
         if (Number.isFinite(pct)) {
           this.bridge.setVolume(pct / 100);
+          this.ndsBridge.setVolume(pct / 100, { silent: true });
         }
       });
       volumeSlider.addEventListener('change', () => {
-        this.bridge.canvas?.focus();
+        this.getActiveBridge()?.canvas?.focus();
+      });
+    }
+
+    const ndsLayoutBtn = document.getElementById('nds-layout-btn');
+    if (ndsLayoutBtn) {
+      ndsLayoutBtn.addEventListener('click', () => {
+        const next = this.ndsLayout === 'side-by-side' ? 'vertical' : 'side-by-side';
+        this.applyNdsLayout(next);
+        this.ndsBridge.canvas?.focus();
+      });
+    }
+
+    const ndsPauseBtn = document.getElementById('nds-pause-btn');
+    if (ndsPauseBtn) {
+      ndsPauseBtn.addEventListener('click', () => {
+        if (!this.ndsBridge.isReady()) {
+          return this.showToast('Carregue primeiro uma ROM .nds para pausar ou retomar.', 'warning');
+        }
+        this.ndsBridge.togglePause();
+        this.ndsBridge.canvas?.focus();
       });
     }
 
@@ -329,8 +706,17 @@ class SoulLinkApp {
     ffBehaviorSelect.value = this.bridge.fastForwardMode;
 
     document.getElementById('open-controls-btn').addEventListener('click', () => {
+      this.closeAllMobileOverlays();
+      this.touchGamepad?.releaseAll();
       this.listeningButtonId = null;
       this.bridge.isRemapping = false;
+      this.ndsBridge.isRemapping = false;
+      const isNds = this.isNdsMode();
+      const titleEl = document.getElementById('controls-modal-title');
+      if (titleEl) {
+        titleEl.textContent = isNds ? 'Configurar Controles Nintendo DS' : 'Configurar Controles GBA';
+      }
+      document.getElementById('ff-mode-row')?.classList.toggle('hidden', isNds);
       ffBehaviorSelect.value = this.bridge.fastForwardMode;
       this.renderKeymapModal();
       controlsModal.classList.remove('hidden');
@@ -354,8 +740,9 @@ class SoulLinkApp {
     const closeControlsModal = () => {
       this.listeningButtonId = null;
       this.bridge.isRemapping = false;
+      this.ndsBridge.isRemapping = false;
       controlsModal.classList.add('hidden');
-      this.bridge.canvas?.focus();
+      this.getActiveBridge()?.canvas?.focus();
     };
 
     document.getElementById('close-controls-btn').addEventListener('click', closeControlsModal);
@@ -374,7 +761,8 @@ class SoulLinkApp {
     document.getElementById('reset-controls-btn').addEventListener('click', () => {
       this.listeningButtonId = null;
       this.bridge.isRemapping = false;
-      this.bridge.resetKeymap();
+      this.ndsBridge.isRemapping = false;
+      this.getActiveBridge().resetKeymap();
       this.renderKeymapModal();
       this.showToast('Controles restaurados para o padrão.', 'info');
     });
@@ -389,14 +777,16 @@ class SoulLinkApp {
         if (e.code === 'Escape') {
           this.listeningButtonId = null;
           this.bridge.isRemapping = false;
+          this.ndsBridge.isRemapping = false;
           this.renderKeymapModal();
           return;
         }
 
         const targetBtn = this.listeningButtonId;
-        this.bridge.setButtonMapping(targetBtn, e.code, e.key);
+        this.getActiveBridge().setButtonMapping(targetBtn, e.code, e.key);
         this.listeningButtonId = null;
         this.bridge.isRemapping = false;
+        this.ndsBridge.isRemapping = false;
         this.renderKeymapModal();
       },
       true
@@ -435,6 +825,7 @@ class SoulLinkApp {
       const playerName = document.getElementById('input-player-name').value || 'Treinador';
       const roomId = document.getElementById('input-room-id').value || 'emerald-link';
       const password = document.getElementById('input-room-password').value;
+      const consoleType = document.getElementById('input-console')?.value === 'nds' ? 'nds' : 'gba';
       const format = document.getElementById('input-format').value;
       const gameVersion = document.getElementById('input-game-version').value;
       const isCoop = isCoopFormatId(format);
@@ -442,6 +833,7 @@ class SoulLinkApp {
 
       localStorage.setItem('sl_player_name', playerName);
       localStorage.setItem('sl_last_room', roomId);
+      localStorage.setItem('sl_last_console', consoleType);
       localStorage.setItem('sl_last_format', format);
       localStorage.setItem('sl_game_version', gameVersion);
       if (!isCoop) {
@@ -454,6 +846,7 @@ class SoulLinkApp {
         playerName,
         roomId,
         password,
+        console: consoleType,
         format,
         gameVersion,
         rules
@@ -485,9 +878,41 @@ class SoulLinkApp {
       }
     });
 
+    const ndsRomInput = document.getElementById('nds-rom-file-input');
+    const selectNdsRomBtn = document.getElementById('select-nds-rom-btn');
+    if (selectNdsRomBtn && ndsRomInput) {
+      selectNdsRomBtn.addEventListener('click', () => ndsRomInput.click());
+      ndsRomInput.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        selectNdsRomBtn.disabled = true;
+        try {
+          const info = await this.ndsBridge.loadRomFile(file);
+          this.onNdsRomReady(info);
+        } catch (err) {
+          this.updateNdsLoadingStatus('');
+          this.showToast(
+            err?.message || 'Não foi possível iniciar o emulador com esta ROM .nds.',
+            'danger'
+          );
+        } finally {
+          selectNdsRomBtn.disabled = false;
+          e.target.value = '';
+        }
+      });
+    }
+
     const savInput = document.getElementById('sav-file-input');
+    const ndsSavInput = document.getElementById('nds-sav-file-input');
     document.getElementById('import-sav-btn').addEventListener('click', () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      if (this.isNdsMode()) {
+        if (!this.ndsBridge.isReady()) {
+          return this.showToast('Carregue primeiro uma ROM .nds para importar o save.', 'warning');
+        }
+        ndsSavInput?.click();
+        return;
+      }
       if (this.bridge.mode !== 'WASM') {
         return this.showToast('Carregue primeiro uma ROM .gba no emulador para importar o save.', 'warning');
       }
@@ -502,11 +927,25 @@ class SoulLinkApp {
         ok ? 'Save (.sav) carregado e console reiniciado.' : 'Não foi possível importar o arquivo .sav.',
         ok ? 'info' : 'danger'
       );
+      e.target.value = '';
     });
+
+    if (ndsSavInput) {
+      ndsSavInput.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const ok = await this.ndsBridge.importSaveFile(file);
+        this.showToast(
+          ok ? 'Save Nintendo DS (.sav) carregado e cartucho reiniciado.' : 'Não foi possível importar o arquivo .sav.',
+          ok ? 'info' : 'danger'
+        );
+        e.target.value = '';
+      });
+    }
 
     document.getElementById('export-sav-btn').addEventListener('click', () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
-      const ok = this.bridge.exportSaveFile();
+      const ok = this.getActiveBridge().exportSaveFile();
       if (!ok) {
         this.showToast('Nenhum arquivo .sav disponível no cartucho ainda.', 'warning');
       } else {
@@ -586,14 +1025,17 @@ class SoulLinkApp {
     const grid = document.getElementById('keymap-grid');
     if (!grid) return;
 
+    const activeBridge = this.getActiveBridge();
+    const buttonList = this.getActiveButtonList();
+
     const codeCounts = {};
-    for (const item of GBA_BUTTON_LIST) {
-      const c = this.bridge.keymap[item.id]?.code;
+    for (const item of buttonList) {
+      const c = activeBridge.keymap[item.id]?.code;
       if (c) codeCounts[c] = (codeCounts[c] || 0) + 1;
     }
 
-    grid.innerHTML = GBA_BUTTON_LIST.map((item) => {
-      const mapping = this.bridge.keymap[item.id];
+    grid.innerHTML = buttonList.map((item) => {
+      const mapping = activeBridge.keymap[item.id];
       const isListening = this.listeningButtonId === item.id;
       const isConflict = !isListening && mapping?.code && codeCounts[mapping.code] > 1;
       const btnText = isListening ? 'Pressione...' : (mapping?.label || '-');
@@ -616,10 +1058,37 @@ class SoulLinkApp {
     grid.querySelectorAll('[data-remap-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.listeningButtonId = btn.dataset.remapBtn;
-        this.bridge.isRemapping = true;
+        activeBridge.isRemapping = true;
         this.renderKeymapModal();
       });
     });
+  }
+
+  onNdsRomReady(info) {
+    this.ndsRomLoaded = true;
+    document.getElementById('nds-rom-overlay')?.classList.add('hidden');
+    this.updateRoutePanelVisibility(true, true);
+
+    const powerLed = document.getElementById('nds-power-led');
+    if (powerLed) powerLed.classList.add('active');
+
+    const romTitle = info.romHeader?.gameName || info.romName.replace(/\.nds$/i, '');
+    const statusPill = document.getElementById('rom-status-pill');
+    const sourceCaption = document.getElementById('rom-source-caption');
+    if (statusPill) statusPill.textContent = romTitle;
+    if (sourceCaption) sourceCaption.textContent = 'Catálogo Unova · Gen 5';
+
+    this.showToast(`${romTitle} carregado no Nintendo DS — use o teclado e toque na tela inferior.`, 'info');
+    this.ndsBridge.canvas?.focus();
+
+    this.socket.send({
+      type: 'ROM_LOADED',
+      romHash: info.romHash,
+      romTitle
+    });
+
+    this.renderRouteMonitor();
+    this.renderRightPanel();
   }
 
   onRomReady(info) {
@@ -719,7 +1188,7 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (!this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || !this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
     // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose para evitar scans extras
     if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null) return;
 
@@ -834,7 +1303,7 @@ class SoulLinkApp {
   }
 
   pollRam() {
-    if (!this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || !this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
     if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
       this.monitor.setGameVersion(this.bridge.detectedLayout.version);
       this.coopOverlay.setGameVersion(this.bridge.detectedLayout.version);
@@ -897,31 +1366,51 @@ class SoulLinkApp {
     const roomChanged = this.lastRoomId !== room.id;
     this.room = room;
     this.lastRoomId = room.id;
-    this.bridge.preferredGameVersion = room.gameVersion;
 
-    const targetVersion = this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion;
-    this.monitor.setGameVersion(targetVersion);
-    this.coopOverlay.setGameVersion(targetVersion);
+    const roomConsole = room.console || (isNdsGameVersion(room.gameVersion) ? 'nds' : 'gba');
+    const consoleChanged = this.activeConsole !== roomConsole;
+    this.applyConsoleMode(roomConsole);
+
+    if (roomConsole === 'gba') {
+      this.bridge.preferredGameVersion = room.gameVersion;
+      const targetVersion = this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion;
+      this.monitor.setGameVersion(targetVersion);
+      this.coopOverlay.setGameVersion(targetVersion);
+    }
 
     const me = this.getMe();
-    if (roomChanged) {
+    if (roomChanged || consoleChanged) {
       this.lastPartySignature = '';
       this.lastPoseSignature = '';
       this.partnerStates.clear();
       this.coopOverlay.clearPartners();
       this.monitor.resetTracking();
-      if (this.bridge.isReady() && me && !me.romHash) {
-        this.socket.send({
-          type: 'ROM_LOADED',
-          romHash: this.bridge.romHash || 'loaded',
-          romTitle: this.romCatalog?.header?.gameName || this.bridge.romName
-        });
+      if (roomConsole === 'nds') {
+        this.updateRoutePanelVisibility(this.ndsRomLoaded, this.ndsRomLoaded);
+        if (this.ndsBridge.isReady() && me && !me.romHash) {
+          this.socket.send({
+            type: 'ROM_LOADED',
+            romHash: this.ndsBridge.romHash || 'loaded',
+            romTitle: this.ndsBridge.romHeader?.gameName || this.ndsBridge.romName
+          });
+        }
+      } else {
+        this.updateRoutePanelVisibility(this.romLoaded, this.romLoaded);
+        if (this.bridge.isReady() && me && !me.romHash) {
+          this.socket.send({
+            type: 'ROM_LOADED',
+            romHash: this.bridge.romHash || 'loaded',
+            romTitle: this.romCatalog?.header?.gameName || this.bridge.romName
+          });
+        }
       }
     }
 
     const isCoop = this.isRoomCoop();
+    const consoleLabel = roomConsole === 'nds' ? 'DS' : 'GBA';
+    const gameLabel = GAME_VERSION_LABELS[room.gameVersion] || room.gameVersion;
     document.getElementById('header-room-title').textContent = room.displayName || room.id;
-    document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} (${room.gameVersion === 'firered' ? 'FireRed' : 'Emerald'})`;
+    document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} (${consoleLabel} · ${gameLabel})`;
 
     const teamBadge = document.getElementById('header-team-badge');
     const teamSep = document.getElementById('header-team-sep');
@@ -960,7 +1449,7 @@ class SoulLinkApp {
   }
 
   getRouteEncounterData(route) {
-    if (this.romCatalog) {
+    if (!this.isNdsMode() && this.romCatalog) {
       return this.romCatalog.getRouteEncounters(route.id);
     }
 
@@ -971,7 +1460,7 @@ class SoulLinkApp {
         methods: {
           land: route.encounters.map((id) => ({
             speciesId: id,
-            name: getSpeciesName(id),
+            name: this.getActiveSpeciesName(id),
             minLevel: route.category === 'Inicial' ? 5 : null,
             maxLevel: route.category === 'Inicial' ? 5 : null,
             chance: route.category === 'Inicial' ? null : equalPct
@@ -992,7 +1481,7 @@ class SoulLinkApp {
   }
 
   renderEncounterRow(entry) {
-    const spName = escapeHtml(entry.name || getSpeciesName(entry.speciesId));
+    const spName = escapeHtml(entry.name || this.getActiveSpeciesName(entry.speciesId));
     const spriteUrl = this.getSpriteUrl(entry.speciesId, entry.name);
     let levelText = '';
     if (entry.minLevel && entry.maxLevel) {
@@ -1088,21 +1577,141 @@ class SoulLinkApp {
     `;
   }
 
+  renderDsRouteEncountersStrip(route, canSelect = false) {
+    if (!route?.encounters || route.encounters.length === 0) return '';
+    const chips = route.encounters
+      .map((id) => {
+        const name = getGen5SpeciesName(id);
+        const sprite = buildGen5SpriteSvg(id, name);
+        if (canSelect) {
+          return `
+            <button
+              type="button"
+              class="ds-enc-chip"
+              data-ds-pick="${route.id}:${id}"
+              title="Selecionar ${escapeHtml(name)} para captura"
+            >
+              <img src="${sprite}" alt="" class="ds-enc-sprite" />
+              <span>${escapeHtml(name)}</span>
+            </button>
+          `;
+        }
+        return `
+          <span class="ds-enc-chip ds-enc-chip-static">
+            <img src="${sprite}" alt="" class="ds-enc-sprite" />
+            <span>${escapeHtml(name)}</span>
+          </span>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="ds-encounters-strip" aria-label="Espécies nativas de ${escapeHtml(route.name)}">
+        <div class="ds-encounters-label">${route.category === 'Inicial' ? 'Iniciais' : 'Espécies da rota'}</div>
+        <div class="ds-encounters-chips">${chips}</div>
+      </div>
+    `;
+  }
+
+  renderDsRouteActions(route, record, me) {
+    if (!this.isNdsMode() || !me) return '';
+    const status = record?.linkStatus || 'AVAILABLE';
+    const myEntry = record?.members?.[me.id] || null;
+
+    if (!myEntry && (status === 'AVAILABLE' || status === 'PARTIAL')) {
+      if (!this._gen5SpeciesListCache) {
+        this._gen5SpeciesListCache = getGen5SpeciesList();
+      }
+      const routeSpecies = (route.encounters || []).map((id) => ({
+        id,
+        name: getGen5SpeciesName(id)
+      }));
+      const routeIds = new Set(routeSpecies.map((s) => s.id));
+      const otherSpecies = this._gen5SpeciesListCache.filter((s) => !routeIds.has(s.id));
+
+      const routeOpts = routeSpecies.length
+        ? `<optgroup label="Nativos desta rota">${routeSpecies
+            .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+            .join('')}</optgroup>`
+        : '';
+      const otherOpts = `<optgroup label="Outras espécies (Unova / Randomizer)">${otherSpecies
+        .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+        .join('')}</optgroup>`;
+
+      return `
+        <div class="ds-route-actions" data-ds-route="${route.id}">
+          <input
+            type="search"
+            class="ds-species-search"
+            placeholder="Buscar espécie (ex: Zorua, Axew)..."
+            data-ds-species-search="${route.id}"
+            aria-label="Filtrar espécie para ${escapeHtml(route.name)}"
+          />
+          <div class="ds-capture-row">
+            <select data-ds-species="${route.id}" aria-label="Espécie capturada em ${escapeHtml(route.name)}">
+              ${routeOpts}${otherOpts}
+            </select>
+            <input type="text" maxlength="12" placeholder="Apelido" data-ds-nick="${route.id}" aria-label="Apelido opcional" />
+          </div>
+          <div class="ds-action-buttons">
+            <button type="button" class="btn-xs btn-xs-emerald" data-ds-capture="${route.id}">Capturar</button>
+            <button type="button" class="btn-xs btn-xs-danger" data-ds-fail="${route.id}">Falhou</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (myEntry?.status === 'CAPTURED' && (status === 'LINKED' || status === 'PARTIAL')) {
+      const currentNick = record?.syncedNickname || myEntry.pokemon?.nickname || myEntry.pokemon?.speciesName || '';
+      return `
+        <div class="ds-route-actions">
+          <div class="ds-rename-row">
+            <input
+              type="text"
+              maxlength="12"
+              value="${escapeHtml(currentNick)}"
+              placeholder="Apelido"
+              data-ds-rename-input="${route.id}"
+              aria-label="Apelido sincronizado em ${escapeHtml(route.name)}"
+            />
+            <button type="button" class="btn-xs" data-ds-rename="${route.id}">Apelido</button>
+          </div>
+          <div class="ds-action-buttons">
+            <button type="button" class="btn-xs btn-xs-danger" data-ds-faint="${route.id}">Marcar Morte</button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (status === 'DEAD_PENDING_RELEASE' && myEntry?.status === 'CAPTURED' && !myEntry.released) {
+      return `
+        <div class="ds-route-actions">
+          <div class="ds-action-buttons">
+            <button type="button" class="btn-xs btn-xs-danger" data-ds-release="${route.id}">Confirmar Release</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
+  }
+
   renderRouteMonitor() {
     const container = document.getElementById('routes-list');
-    if (!this.room || !this.romLoaded) return;
+    const isNds = this.isNdsMode();
+    if (!this.room || (isNds ? !this.ndsRomLoaded : !this.romLoaded)) return;
 
     const isCoop = this.isRoomCoop();
     const me = this.getMe();
     const myTeam = !isCoop ? (me?.team || this.room.formatMeta?.teams?.[0] || 'A') : null;
     const teamRoutes = this.getActiveRouteBag();
-    const allRoutes = getRoutesForGame(this.getActiveGameVersion());
+    const allRoutes = this.getActiveRoutesList(this.getActiveGameVersion());
 
     let availableCount = 0;
     let linkedCount = 0;
     let deadCount = 0;
 
-    const leadMon = me?.party?.[0] || this.monitor.readParty()?.[0];
+    const leadMon = !isNds ? (me?.party?.[0] || this.monitor.readParty()?.[0]) : null;
     const resolvedRouteId =
       this.currentRouteId !== null && this.currentRouteId !== undefined
         ? this.currentRouteId
@@ -1133,7 +1742,7 @@ class SoulLinkApp {
       `${summaryPrefix}${availableCount} livres · ${linkedCount} ativas · ${deadCount} mortas`;
 
     let listToRender;
-    if (this.expandAllRoutes || this.routeSearch || this.routeFilter !== 'ALL') {
+    if (isNds || this.expandAllRoutes || this.routeSearch || this.routeFilter !== 'ALL') {
       listToRender = filtered;
     } else {
       const recordedRoutes = allRoutes.filter((r) => {
@@ -1176,8 +1785,12 @@ class SoulLinkApp {
             ? `<div class="synced-nick-row">Apelido sincronizado: <strong>${escapeHtml(record.syncedNickname)}</strong></div>`
             : '';
 
-        const isCurrent = !this.expandAllRoutes && route.id === currentRouteObj.id;
-        const encountersHtml = this.renderRouteEncountersSection(route);
+        const isCurrent = !isNds && !this.expandAllRoutes && route.id === currentRouteObj.id;
+        const canSelectDsSpecies = isNds && me && !record?.members?.[me.id] && (status === 'AVAILABLE' || status === 'PARTIAL');
+        const encountersHtml = isNds
+          ? this.renderDsRouteEncountersStrip(route, canSelectDsSpecies)
+          : this.renderRouteEncountersSection(route);
+        const dsActionsHtml = isNds ? this.renderDsRouteActions(route, record, me) : '';
 
         return `
           <article class="route-card ${statusMeta.cls} ${isCurrent ? 'is-current' : ''}" data-route-card="${route.id}">
@@ -1194,6 +1807,7 @@ class SoulLinkApp {
             </div>
             ${syncedRow}
             <div class="route-members">${membersHtml}</div>
+            ${dsActionsHtml}
             ${encountersHtml}
           </article>
         `;
@@ -1208,6 +1822,152 @@ class SoulLinkApp {
       });
     });
 
+    if (isNds) {
+      const routeById = new Map(allRoutes.map((r) => [r.id, r]));
+      if (!this._gen5SpeciesListCache) {
+        this._gen5SpeciesListCache = getGen5SpeciesList();
+      }
+
+      container.querySelectorAll('[data-ds-pick]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          const [rIdStr, spIdStr] = chip.dataset.dsPick.split(':');
+          const select = container.querySelector(`[data-ds-species="${rIdStr}"]`);
+          const search = container.querySelector(`[data-ds-species-search="${rIdStr}"]`);
+          if (search && search.value) {
+            search.value = '';
+            search.dispatchEvent(new Event('input'));
+          }
+          if (select) {
+            select.value = spIdStr;
+            select.focus();
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-ds-species-search]').forEach((input) => {
+        input.addEventListener('input', () => {
+          const rId = Number(input.dataset.dsSpeciesSearch);
+          const route = routeById.get(rId);
+          const select = container.querySelector(`[data-ds-species="${rId}"]`);
+          if (!select) return;
+          const q = input.value.trim().toLowerCase();
+          const routeIds = new Set(route?.encounters || []);
+
+          if (!q) {
+            const routeSpecies = (route?.encounters || []).map((id) => ({ id, name: getGen5SpeciesName(id) }));
+            const otherSpecies = this._gen5SpeciesListCache.filter((s) => !routeIds.has(s.id));
+            const routeOpts = routeSpecies.length
+              ? `<optgroup label="Nativos desta rota">${routeSpecies
+                  .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+                  .join('')}</optgroup>`
+              : '';
+            const otherOpts = `<optgroup label="Outras espécies (Unova / Randomizer)">${otherSpecies
+              .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+              .join('')}</optgroup>`;
+            select.innerHTML = `${routeOpts}${otherOpts}`;
+            return;
+          }
+
+          const matches = this._gen5SpeciesListCache.filter((s) => s.name.toLowerCase().includes(q));
+          if (matches.length === 0) {
+            select.innerHTML = `<option value="495">Nenhuma espécie encontrada</option>`;
+          } else {
+            select.innerHTML = matches
+              .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+              .join('');
+          }
+        });
+      });
+
+      container.querySelectorAll('[data-ds-capture]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rId = Number(btn.dataset.dsCapture);
+          const route = routeById.get(rId);
+          const speciesSelect = container.querySelector(`[data-ds-species="${rId}"]`);
+          const nickInput = container.querySelector(`[data-ds-nick="${rId}"]`);
+          const speciesId = Number(speciesSelect?.value || 495);
+          const speciesName = getGen5SpeciesName(speciesId);
+          const nickname = (nickInput?.value || '').trim() || speciesName;
+
+          this.socket.send({
+            type: 'ROUTE_ENCOUNTER',
+            routeId: rId,
+            routeName: route?.name || `Rota #${rId}`,
+            status: 'CAPTURED',
+            pokemon: {
+              pid: Date.now() & 0x7fffffff,
+              speciesId,
+              speciesName,
+              nickname,
+              routeId: rId,
+              level: 5,
+              hp: 20,
+              maxHp: 20
+            }
+          });
+        });
+      });
+
+      container.querySelectorAll('[data-ds-fail]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rId = Number(btn.dataset.dsFail);
+          const route = routeById.get(rId);
+          this.socket.send({
+            type: 'ROUTE_ENCOUNTER',
+            routeId: rId,
+            routeName: route?.name || `Rota #${rId}`,
+            status: 'FAILED',
+            pokemon: null
+          });
+        });
+      });
+
+      container.querySelectorAll('[data-ds-rename]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rId = Number(btn.dataset.dsRename);
+          const input = container.querySelector(`[data-ds-rename-input="${rId}"]`);
+          const nickname = (input?.value || '').trim();
+          if (!nickname) return;
+          this.socket.send({
+            type: 'NICKNAME_SET',
+            routeId: rId,
+            nickname
+          });
+        });
+      });
+
+      container.querySelectorAll('[data-ds-faint]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rId = Number(btn.dataset.dsFaint);
+          const rec = teamRoutes[rId];
+          const myMon = rec?.members?.[me?.id]?.pokemon;
+          if (!myMon) return;
+          this.socket.send({
+            type: 'POKEMON_FAINTED',
+            routeId: rId,
+            pid: myMon.pid,
+            speciesName: myMon.speciesName,
+            nickname: myMon.nickname
+          });
+        });
+      });
+
+      container.querySelectorAll('[data-ds-release]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const rId = Number(btn.dataset.dsRelease);
+          const rec = teamRoutes[rId];
+          const myMon = rec?.members?.[me?.id]?.pokemon;
+          if (!myMon) return;
+          this.socket.send({
+            type: 'POKEMON_RELEASED',
+            routeId: rId,
+            speciesName: myMon.speciesName,
+            nickname: myMon.nickname
+          });
+        });
+      });
+    }
+
     if (listToRender.length === 0) {
       container.innerHTML = `<div class="muted" style="text-align:center; padding:22px 12px;">Nenhuma rota corresponde a esse filtro.</div>`;
     }
@@ -1221,7 +1981,9 @@ class SoulLinkApp {
 
     if (this.activeRightTab === 'teams') {
       const me = this.getMe();
-      const renderPlayerCard = (m) => {
+      const isNds = this.isNdsMode();
+
+      const renderPlayerCard = (m, routesObj) => {
         const isMe = m.id === this.playerId;
         const livePartner = !isMe ? this.partnerStates.get(m.id) : null;
         const effectivePose = isMe ? this.localPose : (livePartner?.pose || m.pose);
@@ -1260,30 +2022,71 @@ class SoulLinkApp {
           `;
         }
 
-        const partyHtml =
-          Array.isArray(m.party) && m.party.length
-            ? `<div class="party-grid">${m.party
-                .map((p) => {
-                  const ratio = p.maxHp > 0 ? Math.max(0, Math.min(1, p.hp / p.maxHp)) : 0;
-                  const hpCls = ratio > 0.5 ? 'hp-high' : ratio > 0.2 ? 'hp-mid' : 'hp-low';
+        let partyHtml = '';
+        if (isNds) {
+          const dsCaptures = Object.values(routesObj || {})
+            .filter((r) => {
+              const entry = r?.members?.[m.id];
+              return entry?.status === 'CAPTURED' && entry.pokemon && !entry.released && r.linkStatus !== 'RELEASED';
+            })
+            .slice(0, 6);
+
+          partyHtml = dsCaptures.length
+            ? `<div class="party-grid">${dsCaptures
+                .map((r) => {
+                  const p = r.members[m.id].pokemon;
+                  const isDead = r.linkStatus === 'DEAD_PENDING_RELEASE' || p.hp === 0;
                   const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
                   return `
-                    <div class="party-mon-card ${p.hp === 0 ? 'fainted' : ''}">
+                    <div class="party-mon-card ${isDead ? 'fainted' : ''}">
                       <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
                       <div class="party-mon-info">
                         <div class="party-mon-top">
                           <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>
-                          <span class="party-mon-meta">Lv.${p.level} · ${p.hp}/${p.maxHp}</span>
+                          <span class="party-mon-meta">${escapeHtml(p.speciesName)}</span>
                         </div>
-                        <div class="hp-track">
-                          <div class="hp-fill ${hpCls}" style="transform:scaleX(${ratio.toFixed(3)})"></div>
-                        </div>
+                        <div class="party-mon-route">${escapeHtml(r.routeName)}</div>
                       </div>
                     </div>
                   `;
                 })
                 .join('')}</div>`
-            : '<div class="muted">Aguardando equipe do cartucho...</div>';
+            : `<div class="muted">${this.ndsRomLoaded ? 'Registre capturas no painel de rotas de Unova.' : 'Carregue uma ROM .nds para iniciar a jornada.'}</div>`;
+        } else {
+          partyHtml =
+            Array.isArray(m.party) && m.party.length
+              ? `<div class="party-grid">${m.party
+                  .map((p) => {
+                    const ratio = p.maxHp > 0 ? Math.max(0, Math.min(1, p.hp / p.maxHp)) : 0;
+                    const hpCls = ratio > 0.5 ? 'hp-high' : ratio > 0.2 ? 'hp-mid' : 'hp-low';
+                    const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
+                    return `
+                      <div class="party-mon-card ${p.hp === 0 ? 'fainted' : ''}">
+                        <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
+                        <div class="party-mon-info">
+                          <div class="party-mon-top">
+                            <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>
+                            <span class="party-mon-meta">Lv.${p.level} · ${p.hp}/${p.maxHp}</span>
+                          </div>
+                          <div class="hp-track">
+                            <div class="hp-fill ${hpCls}" style="transform:scaleX(${ratio.toFixed(3)})"></div>
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}</div>`
+              : `<div class="muted">Aguardando equipe do cartucho...</div>`;
+        }
+
+        const badgeControlHtml =
+          isNds && isMe
+            ? `<span class="badge-stepper">
+                <button type="button" class="badge-step-btn" data-ds-badge-delta="-1" aria-label="Remover insígnia" ${badgeCount <= 0 ? 'disabled' : ''}>−</button>
+                <span class="player-badges-meta">${badgeCount}/8 Insígnias</span>
+                <button type="button" class="badge-step-btn" data-ds-badge-delta="1" aria-label="Adicionar insígnia" ${badgeCount >= 8 ? 'disabled' : ''}>+</button>
+              </span>`
+            : `<span class="player-badges-meta">${badgeCount}/8 Insígnias</span>`;
 
         return `
           <div class="player-card ${sameMapAsMe ? 'is-partner-nearby' : ''}">
@@ -1293,7 +2096,7 @@ class SoulLinkApp {
                 <span>${escapeHtml(m.name)}</span>
                 ${m.isHost ? '<span class="player-role">Host</span>' : ''}
               </span>
-              <span class="player-badges-meta">${badgeCount}/8 Insígnias</span>
+              ${badgeControlHtml}
             </div>
             ${presenceHtml}
             ${partyHtml}
@@ -1316,7 +2119,7 @@ class SoulLinkApp {
               ${switchTeamId ? `<button class="btn-xs" type="button" data-join-team="${switchTeamId}">Entrar</button>` : ''}
             </div>
 
-            ${members.length ? members.map(renderPlayerCard).join('') : `<div class="muted">${escapeHtml(emptyMsg)}</div>`}
+            ${members.length ? members.map((m) => renderPlayerCard(m, routesObj)).join('') : `<div class="muted">${escapeHtml(emptyMsg)}</div>`}
 
             ${
               pendingReleases.length
@@ -1374,6 +2177,19 @@ class SoulLinkApp {
         container.querySelectorAll('[data-join-team]').forEach((btn) => {
           btn.addEventListener('click', () => {
             this.socket.send({ type: 'SWITCH_TEAM', team: btn.dataset.joinTeam });
+          });
+        });
+      }
+
+      if (isNds && me) {
+        container.querySelectorAll('[data-ds-badge-delta]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const delta = Number(btn.dataset.dsBadgeDelta) || 0;
+            const current = Number(me.badges) || 0;
+            const next = Math.max(0, Math.min(8, current + delta));
+            if (next !== current) {
+              this.socket.send({ type: 'UPDATE_BADGES', badges: next });
+            }
           });
         });
       }

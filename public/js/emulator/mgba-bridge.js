@@ -271,6 +271,7 @@ export class MgbaBridge {
     // Controles customizados
     this.keymap = this.loadKeymap();
     this.isRemapping = false;
+    this.keyboardActive = true;
 
     this._installGlobalKeyboardInterceptor();
   }
@@ -374,7 +375,7 @@ export class MgbaBridge {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (this.isRemapping || isTypingTarget(e.target)) return;
+        if (!this.keyboardActive || this.isRemapping || isTypingTarget(e.target)) return;
         const modalOpen = !document.getElementById('lobby-modal')?.classList.contains('hidden');
         const controlsModalOpen = !document.getElementById('controls-modal')?.classList.contains('hidden');
         if (modalOpen || controlsModalOpen) return;
@@ -406,7 +407,7 @@ export class MgbaBridge {
     window.addEventListener(
       'keyup',
       (e) => {
-        if (this.isRemapping) return;
+        if (!this.keyboardActive || this.isRemapping) return;
         const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
         if (!matchedBtn) return;
 
@@ -457,6 +458,14 @@ export class MgbaBridge {
         }
       } catch {}
     }
+  }
+
+  pressButton(btnId) {
+    this.pressGbaButton(btnId);
+  }
+
+  releaseButton(btnId) {
+    this.releaseGbaButton(btnId);
   }
 
   setFastForward(multiplier = 1) {
@@ -1016,5 +1025,22 @@ export class MgbaBridge {
         heap.set(data, ptr);
       }
     }
+  }
+
+  releaseSession() {
+    this.stopMainLoopSafely();
+    this.mode = 'IDLE';
+    this.module = null;
+    this.wasmMemory = null;
+    this._heapU8 = null;
+    this.cachedEwramBase = null;
+    this.cachedIwramBase = null;
+    this.detectedLayout = null;
+    this.romHash = null;
+    this.romName = null;
+  }
+
+  dispose() {
+    this.releaseSession();
   }
 }

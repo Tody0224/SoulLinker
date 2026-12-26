@@ -851,6 +851,325 @@ select option {
   font-weight: 700;
 }
 
+/* ==================== CONSOLE NINTENDO DS INDIGO TRANSLÚCIDO ==================== */
+
+.nds-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(504px, 100%, calc((100vh - 210px) * 0.69));
+  max-height: 100%;
+  transition: width 0.22s var(--ease-out);
+}
+
+.nds-lid-top,
+.nds-base-bottom {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 32px 1fr 32px;
+  align-items: center;
+  background: linear-gradient(
+    158deg,
+    rgba(96, 84, 206, 0.44) 0%,
+    rgba(65, 55, 162, 0.36) 52%,
+    rgba(40, 34, 108, 0.48) 100%
+  );
+  border: 1px solid rgba(176, 170, 255, 0.34);
+  padding: 10px 8px;
+  box-shadow:
+    0 24px 52px rgba(3, 3, 14, 0.72),
+    0 1px 0 rgba(232, 228, 255, 0.3) inset,
+    0 -2px 0 rgba(16, 14, 48, 0.5) inset;
+  backdrop-filter: blur(12px);
+}
+
+.nds-lid-top {
+  border-radius: 24px 24px 14px 14px;
+}
+
+.nds-base-bottom {
+  border-radius: 14px 14px 24px 24px;
+}
+
+.nds-speaker-col,
+.nds-grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #c8c4ff;
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.nds-speaker-svg {
+  display: block;
+  opacity: 0.65;
+}
+
+.nds-hinge {
+  width: 96%;
+  height: 18px;
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  align-items: center;
+  gap: 3px;
+  margin: -1px 0;
+  z-index: 2;
+}
+
+.nds-hinge-cap {
+  height: 100%;
+  border-radius: 9px;
+  background: linear-gradient(
+    180deg,
+    rgba(130, 120, 232, 0.55) 0%,
+    rgba(68, 58, 164, 0.65) 55%,
+    rgba(32, 28, 92, 0.78) 100%
+  );
+  border: 1px solid rgba(176, 170, 255, 0.28);
+  box-shadow: 0 1px 0 rgba(235, 230, 255, 0.25) inset;
+}
+
+.nds-hinge-center {
+  height: 100%;
+  border-radius: 9px;
+  background: linear-gradient(
+    180deg,
+    rgba(92, 82, 198, 0.58) 0%,
+    rgba(46, 40, 126, 0.74) 60%,
+    rgba(24, 21, 70, 0.85) 100%
+  );
+  border: 1px solid rgba(176, 170, 255, 0.3);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow:
+    0 2px 8px rgba(4, 4, 16, 0.55),
+    0 1px 0 rgba(235, 230, 255, 0.22) inset;
+}
+
+.nds-mic-group,
+.nds-power-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nds-mic-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #0b0b18;
+  box-shadow: 0 0 0 1px rgba(205, 200, 255, 0.22);
+}
+
+.nds-hinge-label {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #9e99cc;
+}
+
+.nds-lens {
+  background: linear-gradient(180deg, #171726 0%, #10101b 100%);
+  border: 1px solid rgba(205, 200, 255, 0.16);
+  border-radius: 13px;
+  padding: 7px 10px 6px;
+  box-shadow:
+    0 6px 16px rgba(4, 4, 14, 0.56) inset,
+    0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.nds-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 256 / 192;
+  background: #06060c;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 2px solid #090912;
+  box-shadow: 0 0 0 1px rgba(139, 132, 232, 0.14);
+}
+
+.nds-viewport-bottom {
+  box-shadow:
+    0 0 0 1px rgba(20, 216, 155, 0.22),
+    0 2px 10px rgba(0, 0, 0, 0.55) inset;
+}
+
+#nds-screen-top,
+#nds-screen-bottom {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #06060c;
+  outline: none;
+}
+
+#nds-screen-bottom {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.nds-touch-ripple {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(20, 216, 155, 0.85);
+  background: rgba(20, 216, 155, 0.22);
+  transform: translate(-50%, -50%) scale(0.4);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.nds-touch-ripple.active {
+  animation: nds-ripple 0.34s var(--ease-out) forwards;
+}
+
+@keyframes nds-ripple {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale(0.45);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.7);
+  }
+}
+
+.nds-lens-footer,
+.nds-touch-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nds-wordmark {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #7c78a8;
+  user-select: none;
+}
+
+.nds-wordmark em {
+  font-style: normal;
+  color: #a8a4dc;
+  font-weight: 800;
+}
+
+.nds-touch-caption {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #6b6891;
+  user-select: none;
+}
+
+.rom-overlay.nds-rom-overlay {
+  border-radius: 24px;
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.nds-rom-overlay .rom-card {
+  pointer-events: auto;
+  max-width: 330px;
+  padding: 15px 18px;
+  background: rgba(18, 16, 40, 0.94);
+  border: 1px solid rgba(164, 156, 255, 0.44);
+  box-shadow: 0 20px 48px rgba(3, 3, 14, 0.85), 0 0 0 1px rgba(20, 216, 155, 0.14);
+}
+
+.nds-rom-overlay .rom-card-logo {
+  width: 112px;
+  margin-bottom: 9px;
+}
+
+.nds-rom-overlay .rom-card h2 {
+  font-size: 14.5px;
+  margin-bottom: 6px;
+}
+
+.nds-rom-overlay .rom-card p {
+  font-size: 11.5px;
+  margin-bottom: 12px;
+}
+
+.nds-loading-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #5eead4;
+  margin-bottom: 10px;
+}
+
+/* Layout Lado a Lado (Widescreen Dual-Screen Indigo) */
+.nds-shell[data-layout="side-by-side"] {
+  width: min(980px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 22px 1fr;
+  align-items: stretch;
+  gap: 0;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-lid-top {
+  grid-template-columns: 28px 1fr;
+  border-radius: 24px 12px 12px 24px;
+  padding: 12px 10px 12px 8px;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-lid-top .nds-speaker-col:last-child {
+  display: none;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-base-bottom {
+  grid-template-columns: 1fr 30px;
+  border-radius: 12px 24px 24px 12px;
+  padding: 12px 8px 12px 10px;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-base-bottom .nds-grip-left {
+  display: none;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-hinge {
+  width: 22px;
+  height: auto;
+  margin: 14px -1px;
+  grid-template-columns: 1fr;
+  grid-template-rows: 34px 1fr 34px;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-hinge-center {
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  padding: 10px 2px;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-hinge-label,
+.nds-shell[data-layout="side-by-side"] .nds-power-group .gba-power-text {
+  display: none;
+}
+
+.nds-shell[data-layout="side-by-side"] .nds-rom-overlay {
+  border-radius: 24px;
+}
+
 .ff-hud-badge {
   position: absolute;
   top: 10px;
@@ -1629,8 +1948,136 @@ select option {
   font-weight: 500;
 }
 
-.form-grid label.full-span {
+.form-grid label.full-span,
+.form-grid .full-span {
   grid-column: 1 / -1;
+}
+
+/* Seletor Segmentado de Console (GBA | Nintendo DS) no Lobby */
+.console-picker-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.console-segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+}
+
+.console-seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.16s var(--ease-out), border-color 0.16s var(--ease-out), color 0.16s;
+}
+
+.console-seg-btn:hover {
+  background: rgba(141, 88, 255, 0.1);
+  color: var(--text-main);
+}
+
+.console-seg-btn.active {
+  background: linear-gradient(160deg, rgba(116, 108, 240, 0.28) 0%, rgba(76, 67, 194, 0.34) 100%);
+  border-color: rgba(164, 156, 255, 0.56);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(82, 73, 212, 0.3);
+}
+
+.console-seg-title {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.console-seg-sub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.console-seg-btn.active .console-seg-sub {
+  color: #5eead4;
+}
+
+/* Ações rápidas inline nos cards de rota do Nintendo DS */
+.ds-route-actions {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(139, 132, 232, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ds-capture-row {
+  display: grid;
+  grid-template-columns: 1fr 94px;
+  gap: 5px;
+}
+
+.ds-capture-row select,
+.ds-capture-row input {
+  height: 28px;
+  font-size: 11px;
+  padding: 0 7px;
+  line-height: 26px;
+}
+
+.ds-action-buttons {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.ds-action-buttons .btn-xs {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  font-size: 10.5px;
+  padding: 0 8px;
+}
+
+.btn-xs-danger {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(244, 63, 94, 0.42);
+  color: #fda4af;
+}
+
+.btn-xs-danger:hover {
+  background: rgba(244, 63, 94, 0.25);
+  color: #fff;
+}
+
+.btn-xs-emerald {
+  background: rgba(20, 216, 155, 0.16);
+  border-color: rgba(20, 216, 155, 0.45);
+  color: #a7f3d0;
+}
+
+.btn-xs-emerald:hover {
+  background: rgba(20, 216, 155, 0.28);
+  color: #fff;
 }
 
 .code-input-row {
@@ -1858,6 +2305,894 @@ select option {
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
+  }
+}
+
+/* ==================== ESPÉCIES NATIVAS, BUSCA, APELIDO E INSÍGNIAS (NINTENDO DS) ==================== */
+
+.ds-encounters-strip {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(139, 132, 232, 0.14);
+}
+
+.ds-encounters-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.ds-encounters-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ds-enc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 4px;
+  border-radius: 6px;
+  border: 1px solid rgba(139, 132, 232, 0.22);
+  background: rgba(18, 16, 40, 0.78);
+  color: var(--text-soft);
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.ds-enc-chip:hover:not(.ds-enc-chip-static) {
+  border-color: var(--emerald);
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--text-main);
+}
+
+.ds-enc-chip-static {
+  cursor: default;
+  opacity: 0.85;
+}
+
+.ds-enc-sprite {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.ds-species-search {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(139, 132, 232, 0.24);
+  background: rgba(12, 11, 28, 0.88);
+  color: var(--text-main);
+  font-size: 11.5px;
+}
+
+.ds-species-search:focus {
+  outline: none;
+  border-color: var(--indigo-bright);
+}
+
+.ds-rename-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ds-rename-row input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(139, 132, 232, 0.24);
+  background: rgba(12, 11, 28, 0.88);
+  color: var(--text-main);
+  font-size: 11.5px;
+}
+
+.party-mon-route {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badge-step-btn {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid rgba(139, 132, 232, 0.3);
+  background: rgba(24, 22, 52, 0.85);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.badge-step-btn:hover:not(:disabled) {
+  border-color: var(--indigo-bright);
+  background: rgba(107, 99, 232, 0.28);
+}
+
+.badge-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* ==================== ELEMENTOS EXCLUSIVOS DE CELULAR (OCULTOS NO DESKTOP) ==================== */
+
+.mobile-menu-fab,
+.mobile-drawer-backdrop,
+.mobile-drawer-close,
+.mobile-only-btn,
+.touch-gamepad {
+  display: none;
+}
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ==================== MODO CELULAR ESTILO MYBOY! (ABAS 100% RETRÁTEIS) ==================== */
+
+@media (max-width: 900px), (hover: none) and (pointer: coarse) {
+  html,
+  body {
+    height: 100dvh;
+    width: 100vw;
+    overflow: hidden;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Alça flutuante retrátil no topo (estilo botão de menu do MyBoy!) */
+  .mobile-menu-fab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    position: fixed;
+    top: max(6px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 55;
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 999px;
+    border: 1px solid rgba(176, 170, 255, 0.34);
+    background: rgba(16, 15, 36, 0.78);
+    backdrop-filter: blur(8px);
+    color: var(--text-main);
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    box-shadow: 0 6px 18px rgba(3, 3, 14, 0.55);
+    cursor: pointer;
+    transition: opacity 0.18s var(--ease-out), transform 0.18s var(--ease-out), background 0.15s;
+  }
+
+  .mobile-menu-fab:active {
+    transform: translateX(-50%) scale(0.95);
+    background: rgba(116, 108, 240, 0.45);
+  }
+
+  body.mobile-chrome-open .mobile-menu-fab,
+  body.mobile-left-open .mobile-menu-fab,
+  body.mobile-right-open .mobile-menu-fab {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(-10px);
+  }
+
+  .mobile-only-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mobile-drawer-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+  }
+
+  .mobile-drawer-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    background: rgba(5, 5, 14, 0.62);
+    backdrop-filter: blur(3px);
+  }
+
+  .mobile-drawer-backdrop.hidden {
+    display: none !important;
+  }
+
+  /* Barra superior retrátil (oculta por padrão até tocar em Menu) */
+  .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: auto;
+    min-height: 48px;
+    padding: max(6px, env(safe-area-inset-top)) 10px 6px;
+    z-index: 75;
+    gap: 6px;
+    transform: translateY(-115%);
+    transition: transform 0.22s var(--ease-out);
+    box-shadow: 0 12px 30px rgba(3, 3, 14, 0.72);
+  }
+
+  body.mobile-chrome-open .topbar {
+    transform: translateY(0);
+  }
+
+  .topbar-divider,
+  .meta-sep,
+  .meta-secondary,
+  .rom-meta-text,
+  .brand-name,
+  .conn-label {
+    display: none;
+  }
+
+  .session-meta {
+    display: flex;
+    min-width: 0;
+  }
+
+  #header-room-title {
+    max-width: 108px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .topbar-left,
+  .topbar-right {
+    gap: 6px;
+  }
+
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+  }
+
+  .topbar .toolbar-btn,
+  .topbar .btn-primary {
+    height: 32px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+
+  /* Workspace em tela cheia (100dvh) */
+  .workspace,
+  .workspace.left-collapsed,
+  .workspace.right-collapsed,
+  .workspace.left-collapsed.right-collapsed {
+    height: 100dvh;
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Abas laterais convertidas em gavetas deslizantes retráteis */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: min(86vw, 336px);
+    height: 100dvh;
+    z-index: 80;
+    box-shadow: 0 24px 60px rgba(2, 2, 10, 0.85);
+    transition: transform 0.24s var(--ease-out);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sidebar-left {
+    left: 0;
+    right: auto;
+    border-right: 1px solid var(--border-strong);
+    transform: translateX(-105%);
+  }
+
+  body.mobile-left-open .sidebar-left {
+    transform: translateX(0);
+  }
+
+  .sidebar-right {
+    right: 0;
+    left: auto;
+    border-left: 1px solid var(--border-strong);
+    transform: translateX(105%);
+  }
+
+  body.mobile-right-open .sidebar-right {
+    transform: translateX(0);
+  }
+
+  .sidebar-right .tab-bar {
+    grid-template-columns: 1fr 1fr 1fr auto;
+    align-items: center;
+  }
+
+  /* Barra de ferramentas do emulador também retrátil na parte inferior */
+  .emu-toolbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: auto;
+    min-height: 52px;
+    padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+    z-index: 75;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    transform: translateY(115%);
+    transition: transform 0.22s var(--ease-out);
+    box-shadow: 0 -12px 30px rgba(3, 3, 14, 0.72);
+  }
+
+  .emu-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  body.mobile-chrome-open .emu-toolbar {
+    transform: translateY(0);
+  }
+
+  .emu-toolbar-group {
+    margin: 0 auto;
+    gap: 6px;
+  }
+
+  .dropdown-menu {
+    position: fixed;
+    bottom: 62px;
+    right: 12px;
+    z-index: 90;
+  }
+
+  /* Palco do console em modo retrato (tela maximizada no topo + pad embaixo) */
+  .emulator-stage {
+    height: 100dvh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding-top: max(38px, calc(env(safe-area-inset-top) + 34px));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+
+  .screen-wrapper {
+    flex: 0 1 auto;
+    padding: 4px 8px;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Carcaça GBA compacta e nítida para celular */
+  .gba-shell {
+    grid-template-columns: 1fr;
+    max-width: 100%;
+    border-radius: 16px;
+    padding: 6px;
+  }
+
+  .gba-shell-grip {
+    display: none;
+  }
+
+  .gba-lens {
+    border-radius: 12px;
+    padding: 6px 8px 5px;
+    gap: 4px;
+  }
+
+  .gba-wordmark {
+    font-size: 9px;
+  }
+
+  /* Carcaça Nintendo DS compacta no celular retrato */
+  .nds-shell {
+    width: min(350px, 94vw, calc((56dvh - 34px) * 0.666));
+  }
+
+  .nds-lid-top,
+  .nds-base-bottom {
+    grid-template-columns: 1fr;
+    padding: 5px;
+  }
+
+  .nds-lid-top {
+    border-radius: 16px 16px 10px 10px;
+  }
+
+  .nds-base-bottom {
+    border-radius: 10px 10px 16px 16px;
+  }
+
+  .nds-speaker-col,
+  .nds-grip,
+  .nds-touch-footer {
+    display: none;
+  }
+
+  .nds-lens {
+    border-radius: 9px;
+    padding: 4px;
+    gap: 3px;
+  }
+
+  .nds-hinge {
+    height: 13px;
+    grid-template-columns: 24px 1fr 24px;
+  }
+
+  .nds-hinge-label {
+    font-size: 7.5px;
+  }
+
+  .nds-wordmark {
+    font-size: 8.5px;
+  }
+
+  .nds-shell[data-layout="side-by-side"] {
+    width: min(98vw, 680px);
+    grid-template-columns: 1fr 12px 1fr;
+  }
+
+  .nds-shell[data-layout="side-by-side"] .nds-lid-top,
+  .nds-shell[data-layout="side-by-side"] .nds-base-bottom {
+    grid-template-columns: 1fr;
+    padding: 4px;
+  }
+
+  .nds-shell[data-layout="side-by-side"] .nds-hinge {
+    width: 12px;
+    margin: 10px -1px;
+  }
+
+  .rom-overlay {
+    padding: 10px;
+  }
+
+  .rom-card,
+  .nds-rom-overlay .rom-card {
+    max-width: 300px;
+    padding: 12px 14px;
+  }
+
+  .rom-card-logo,
+  .nds-rom-overlay .rom-card-logo {
+    width: 96px;
+    margin-bottom: 7px;
+  }
+
+  .rom-card h2,
+  .nds-rom-overlay .rom-card h2 {
+    font-size: 13.5px;
+    margin-bottom: 5px;
+  }
+
+  .rom-card p,
+  .nds-rom-overlay .rom-card p {
+    font-size: 11px;
+    line-height: 1.4;
+    margin-bottom: 10px;
+  }
+
+  /* ==================== CONTROLE VIRTUAL TOUCH ESTILO MYBOY! ==================== */
+
+  .touch-gamepad {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 8px 16px 6px;
+    gap: 8px;
+    touch-action: none;
+  }
+
+  body.touch-pad-hidden .touch-gamepad {
+    display: none !important;
+  }
+
+  body.touch-pad-hidden .screen-wrapper {
+    flex: 1;
+  }
+
+  .touch-shoulders {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 2px;
+  }
+
+  .touch-btn {
+    border: 1px solid rgba(176, 170, 255, 0.28);
+    background: linear-gradient(180deg, rgba(46, 42, 92, 0.72) 0%, rgba(24, 22, 54, 0.82) 100%);
+    color: rgba(243, 243, 252, 0.9);
+    font-family: var(--font-display);
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow:
+      0 6px 16px rgba(3, 3, 14, 0.45),
+      0 1px 0 rgba(226, 222, 255, 0.22) inset;
+    transition: transform 0.06s, background 0.06s, border-color 0.06s;
+  }
+
+  .touch-btn.pressed {
+    transform: scale(0.92);
+    background: linear-gradient(180deg, rgba(132, 96, 255, 0.85) 0%, rgba(92, 74, 214, 0.9) 100%);
+    border-color: rgba(20, 216, 155, 0.78);
+    color: #ffffff;
+  }
+
+  .touch-shoulder {
+    width: 78px;
+    height: 32px;
+    border-radius: 10px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+  }
+
+  .touch-main-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+    min-height: 132px;
+    padding: 0 2px;
+  }
+
+  /* D-Pad circular com braços táteis */
+  .touch-dpad {
+    position: relative;
+    width: 132px;
+    height: 132px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(32, 29, 68, 0.46) 0%, rgba(16, 15, 36, 0.24) 70%);
+    border: 1px solid rgba(154, 146, 255, 0.16);
+    touch-action: none;
+    flex-shrink: 0;
+  }
+
+  .dpad-arm {
+    position: absolute;
+    background: linear-gradient(180deg, rgba(50, 46, 98, 0.86) 0%, rgba(28, 25, 60, 0.92) 100%);
+    border: 1px solid rgba(176, 170, 255, 0.28);
+    pointer-events: none;
+    transition: background 0.06s, border-color 0.06s;
+  }
+
+  .dpad-arm.pressed {
+    background: linear-gradient(180deg, rgba(141, 88, 255, 0.92) 0%, rgba(96, 76, 224, 0.94) 100%);
+    border-color: rgba(20, 216, 155, 0.82);
+  }
+
+  .dpad-up {
+    top: 8px;
+    left: 46px;
+    width: 40px;
+    height: 44px;
+    border-radius: 9px 9px 2px 2px;
+  }
+
+  .dpad-down {
+    bottom: 8px;
+    left: 46px;
+    width: 40px;
+    height: 44px;
+    border-radius: 2px 2px 9px 9px;
+  }
+
+  .dpad-left {
+    left: 8px;
+    top: 46px;
+    width: 44px;
+    height: 40px;
+    border-radius: 9px 2px 2px 9px;
+  }
+
+  .dpad-right {
+    right: 8px;
+    top: 46px;
+    width: 44px;
+    height: 40px;
+    border-radius: 2px 9px 9px 2px;
+  }
+
+  .dpad-center {
+    position: absolute;
+    left: 46px;
+    top: 46px;
+    width: 40px;
+    height: 40px;
+    background: rgba(34, 30, 72, 0.95);
+    pointer-events: none;
+  }
+
+  .dpad-center::after {
+    content: '';
+    position: absolute;
+    inset: 11px;
+    border-radius: 50%;
+    background: rgba(16, 15, 36, 0.65);
+    border: 1px solid rgba(154, 146, 255, 0.16);
+  }
+
+  /* Botões A/B (GBA) e X/Y/A/B (Nintendo DS) */
+  .touch-face-cluster {
+    position: relative;
+    width: 136px;
+    height: 132px;
+    flex-shrink: 0;
+  }
+
+  .touch-face {
+    position: absolute;
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    font-size: 16px;
+  }
+
+  /* Layout GBA (apenas A e B ergonômicos em diagonal) */
+  .touch-gamepad[data-console="gba"] .touch-btn-x,
+  .touch-gamepad[data-console="gba"] .touch-btn-y {
+    display: none;
+  }
+
+  .touch-gamepad[data-console="gba"] .touch-btn-b {
+    left: 8px;
+    bottom: 18px;
+  }
+
+  .touch-gamepad[data-console="gba"] .touch-btn-a {
+    right: 6px;
+    top: 22px;
+    border-color: rgba(20, 216, 155, 0.42);
+  }
+
+  /* Layout Nintendo DS (losango X / Y / A / B) */
+  .touch-gamepad[data-console="nds"] .touch-face {
+    width: 46px;
+    height: 46px;
+    font-size: 14px;
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-btn-x {
+    top: 2px;
+    left: 45px;
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-btn-y {
+    left: 2px;
+    top: 43px;
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-btn-a {
+    right: 2px;
+    top: 43px;
+    border-color: rgba(20, 216, 155, 0.42);
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-btn-b {
+    bottom: 2px;
+    left: 45px;
+  }
+
+  .touch-meta-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 18px;
+    padding-bottom: 2px;
+  }
+
+  .touch-pill-btn {
+    height: 28px;
+    min-width: 76px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+  }
+
+  /* Modais adaptados para telas estreitas */
+  .modal-card {
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding: 14px 16px;
+  }
+
+  .toast-stack {
+    bottom: 12px;
+    right: 12px;
+    left: 12px;
+    max-width: none;
+  }
+}
+
+@media (max-width: 540px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .rules-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .keymap-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==================== CELULAR PAISAGEM (OVERLAY TRANSLÚCIDO ESTILO MYBOY!) ==================== */
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .mobile-menu-fab {
+    top: 4px;
+    height: 24px;
+    padding: 0 10px;
+    font-size: 10px;
+    opacity: 0.72;
+  }
+
+  .emulator-stage {
+    padding-top: 0;
+    padding-bottom: 0;
+    justify-content: center;
+  }
+
+  .screen-wrapper {
+    flex: 1;
+    height: 100dvh;
+    padding: 4px 12px;
+  }
+
+  .gba-shell {
+    width: auto;
+    height: calc(100dvh - 10px);
+    max-width: calc((100dvh - 10px) * 1.54);
+    padding: 4px;
+    border-radius: 12px;
+  }
+
+  .gba-lens {
+    height: 100%;
+    padding: 4px 6px;
+  }
+
+  .gba-lens-top,
+  .gba-lens-footer {
+    display: none;
+  }
+
+  .gba-viewport {
+    height: 100%;
+    width: auto;
+  }
+
+  .nds-shell[data-layout="side-by-side"] {
+    width: min(78vw, calc((100dvh - 12px) * 2.68));
+  }
+
+  .nds-shell[data-layout="vertical"] {
+    width: min(44vw, calc((100dvh - 20px) * 0.66));
+  }
+
+  .nds-lens-footer {
+    display: none;
+  }
+
+  /* Controle virtual flutuante translúcido nas bordas (estilo MyBoy paisagem) */
+  .touch-gamepad {
+    position: fixed;
+    inset: 0;
+    max-width: none;
+    padding: 10px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+    pointer-events: none;
+    z-index: 25;
+    opacity: 0.72;
+  }
+
+  .touch-btn,
+  .touch-dpad {
+    pointer-events: auto;
+  }
+
+  .touch-shoulder {
+    width: 68px;
+    height: 28px;
+  }
+
+  .touch-dpad {
+    width: 118px;
+    height: 118px;
+  }
+
+  .dpad-up { top: 6px; left: 41px; width: 36px; height: 40px; }
+  .dpad-down { bottom: 6px; left: 41px; width: 36px; height: 40px; }
+  .dpad-left { left: 6px; top: 41px; width: 40px; height: 36px; }
+  .dpad-right { right: 6px; top: 41px; width: 40px; height: 36px; }
+  .dpad-center { left: 41px; top: 41px; width: 36px; height: 36px; }
+
+  .touch-face-cluster {
+    width: 122px;
+    height: 118px;
+  }
+
+  .touch-face {
+    width: 48px;
+    height: 48px;
+    font-size: 14px;
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-face {
+    width: 42px;
+    height: 42px;
+    font-size: 13px;
+  }
+
+  .touch-gamepad[data-console="nds"] .touch-btn-x { top: 2px; left: 40px; }
+  .touch-gamepad[data-console="nds"] .touch-btn-y { left: 2px; top: 38px; }
+  .touch-gamepad[data-console="nds"] .touch-btn-a { right: 2px; top: 38px; }
+  .touch-gamepad[data-console="nds"] .touch-btn-b { bottom: 2px; left: 40px; }
+
+  .touch-meta-row {
+    gap: 12px;
+  }
+
+  .touch-pill-btn {
+    height: 24px;
+    min-width: 64px;
+    font-size: 9px;
   }
 }
 

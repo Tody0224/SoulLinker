@@ -23,7 +23,21 @@ import {
   parseGfRomHeader,
   trimRgbaSpriteToSquare
 } from '../public/js/emulator/gen3-rom-parser.js';
+import {
+  buildGen5SpriteSvg,
+  getGen5Routes,
+  getGen5SpeciesList,
+  getGen5SpeciesName,
+  isNdsGameVersion
+} from '../public/js/data/routes-gen5.js';
+import {
+  buildKeyMaskFromSet,
+  mapPointerToNdsTouch,
+  NDS_BUTTON_LIST,
+  parseNdsRomHeader
+} from '../public/js/emulator/nds-bridge.js';
 import { computePartnerScreenPosition } from '../public/js/emulator/coop-overlay.js';
+import { resolveDpadDirections } from '../public/js/emulator/touch-gamepad.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -622,5 +636,108 @@ test('sweepIdleRooms evicts disconnected idle rooms while preserving active room
   assert.equal(catalog.rom, null);
   assert.equal(catalog._spriteCache.size, 0);
 });
+
+test('Gen 5 Unova routes catalog covers BW and B2W2 with unique IDs and offline SVG sprites', () => {
+  assert.equal(isNdsGameVersion('bw'), true);
+  assert.equal(isNdsGameVersion('b2w2'), true);
+  assert.equal(isNdsGameVersion('emerald'), false);
+
+  const bwRoutes = getGen5Routes('bw');
+  const b2w2Routes = getGen5Routes('b2w2');
+  assert.ok(bwRoutes.length >= 35, 'BW should list Unova routes');
+  assert.ok(b2w2Routes.length >= 35, 'B2W2 should list Unova routes');
+  assert.ok(bwRoutes[0].name.includes('Nuvema Town'));
+  assert.ok(b2w2Routes[0].name.includes('Aspertia City'));
+
+  const bwIds = new Set(bwRoutes.map((r) => r.id));
+  const b2w2Ids = new Set(b2w2Routes.map((r) => r.id));
+  assert.equal(bwIds.size, bwRoutes.length);
+  assert.equal(b2w2Ids.size, b2w2Routes.length);
+
+  assert.equal(getGen5SpeciesName(495), 'Snivy');
+  assert.equal(getGen5SpeciesName(635), 'Hydreigon');
+  assert.ok(getGen5SpeciesList().length >= 150);
+
+  const svgUri = buildGen5SpriteSvg(495, 'Snivy');
+  assert.ok(svgUri.startsWith('data:image/svg+xml;utf8,'));
+});
+
+test('NDS pure helpers parse BW/B2W2 ROM headers, clamp stylus touch coords, and encode 12-button keyMask', () => {
+  assert.equal(NDS_BUTTON_LIST.length, 12);
+
+  const makeFakeNdsRom = (title, code) => {
+    const buf = new Uint8Array(0x200);
+    for (let i = 0; i < title.length && i < 12; i++) buf[i] = title.charCodeAt(i);
+    for (let i = 0; i < code.length && i < 4; i++) buf[0x0c + i] = code.charCodeAt(i);
+    return buf;
+  };
+
+  const blackHdr = parseNdsRomHeader(makeFakeNdsRom('POKEMON B', 'IRBO'));
+  assert.equal(blackHdr.valid, true);
+  assert.equal(blackHdr.gameVersion, 'bw');
+  assert.equal(blackHdr.gameName, 'Pokémon Black');
+
+  const white2Hdr = parseNdsRomHeader(makeFakeNdsRom('POKEMON W2', 'IRDO'));
+  assert.equal(white2Hdr.valid, true);
+  assert.equal(white2Hdr.gameVersion, 'b2w2');
+  assert.equal(white2Hdr.gameName, 'Pokémon White 2');
+
+  const rect = { left: 100, top: 50, width: 256, height: 192 };
+  const center = mapPointerToNdsTouch(228, 146, rect);
+  assert.equal(center.x, 128);
+  assert.equal(center.y, 96);
+
+  const clamped = mapPointerToNdsTouch(999, -20, rect);
+  assert.equal(clamped.x, 255);
+  assert.equal(clamped.y, 0);
+
+  const mask = buildKeyMaskFromSet(new Set(['Right', 'A', 'X', 'Start']));
+  assert.equal(mask, (1 << 0) | (1 << 7) | (1 << 9) | (1 << 5));
+});
+
+test('server supports Nintendo DS rooms (bw/b2w2), console normalization, and detects NDS WASM core', () => {
+  assert.deepEqual(serverApi.resolveConsoleAndGame('nds', 'b2w2'), { console: 'nds', gameVersion: 'b2w2' });
+  assert.deepEqual(serverApi.resolveConsoleAndGame('nds', 'emerald'), { console: 'nds', gameVersion: 'bw' });
+  assert.deepEqual(serverApi.resolveConsoleAndGame('gba', 'bw'), { console: 'nds', gameVersion: 'bw' });
+  assert.deepEqual(serverApi.resolveConsoleAndGame('gba', 'firered'), { console: 'gba', gameVersion: 'firered' });
+
+  const ndsRoom = serverApi.getOrCreateRoom('unit-unova-coop', {
+    console: 'nds',
+    format: 'coop2_story',
+    gameVersion: 'b2w2'
+  });
+  assert.equal(ndsRoom.console, 'nds');
+  assert.equal(ndsRoom.gameVersion, 'b2w2');
+  assert.equal(serverApi.isCoopRoom(ndsRoom), true);
+
+  const serialized = serverApi.serializeRoom(ndsRoom);
+  assert.equal(serialized.console, 'nds');
+  assert.equal(serialized.gameVersion, 'b2w2');
+  assert.equal(serialized.isCoop, true);
+  assert.equal('teamRoutes' in serialized, false);
+
+  assert.equal(serverApi.checkNdsCoreAvailable(), true);
+  serverApi.rooms.delete(ndsRoom.id);
+});
+
+test('resolveDpadDirections resolves deadzone, 4 cardinal directions, and 4 diagonals accurately', () => {
+  // Deadzone center and invalid radius
+  assert.deepEqual(resolveDpadDirections(0, 0, 70), []);
+  assert.deepEqual(resolveDpadDirections(10, -8, 70), []);
+  assert.deepEqual(resolveDpadDirections(40, 0, 0), []);
+
+  // 4 cardinal directions
+  assert.deepEqual(resolveDpadDirections(50, 0, 70), ['Right']);
+  assert.deepEqual(resolveDpadDirections(-50, 5, 70), ['Left']);
+  assert.deepEqual(resolveDpadDirections(0, -50, 70), ['Up']);
+  assert.deepEqual(resolveDpadDirections(-4, 55, 70), ['Down']);
+
+  // 4 diagonals
+  assert.deepEqual(resolveDpadDirections(45, -45, 70), ['Right', 'Up']);
+  assert.deepEqual(resolveDpadDirections(45, 45, 70), ['Right', 'Down']);
+  assert.deepEqual(resolveDpadDirections(-45, 45, 70), ['Left', 'Down']);
+  assert.deepEqual(resolveDpadDirections(-45, -45, 70), ['Left', 'Up']);
+});
+
 
 
