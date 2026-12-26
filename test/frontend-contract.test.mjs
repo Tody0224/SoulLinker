@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { MgbaBridge } from '../public/js/emulator/mgba-bridge.js';
-import { NdsBridge } from '../public/js/emulator/nds-bridge.js';
+import { DEFAULT_KEYMAP, MgbaBridge } from '../public/js/emulator/mgba-bridge.js';
+import { DEFAULT_NDS_KEYMAP, NdsBridge } from '../public/js/emulator/nds-bridge.js';
 import { TouchGamepadController, resolveDpadDirections } from '../public/js/emulator/touch-gamepad.js';
 import { SoulLinkSocketClient } from '../public/js/net/socket-client.js';
 
@@ -132,6 +132,15 @@ test('MgbaBridge and NdsBridge implement the unified ConsoleAdapter contract', (
     assert.equal(typeof MgbaBridge.prototype[method], 'function', `MgbaBridge.${method} ausente`);
     assert.equal(typeof NdsBridge.prototype[method], 'function', `NdsBridge.${method} ausente`);
   }
+
+  assert.equal(DEFAULT_KEYMAP.A.code, 'KeyZ');
+  assert.equal(DEFAULT_KEYMAP.B.code, 'KeyX');
+  assert.equal(DEFAULT_KEYMAP.Start.code, 'KeyC');
+  assert.equal(DEFAULT_KEYMAP.Select.code, 'KeyV');
+  assert.equal(DEFAULT_NDS_KEYMAP.A.code, 'KeyZ');
+  assert.equal(DEFAULT_NDS_KEYMAP.B.code, 'KeyX');
+  assert.equal(DEFAULT_NDS_KEYMAP.Start.code, 'KeyC');
+  assert.equal(DEFAULT_NDS_KEYMAP.Select.code, 'KeyV');
 
   assert.equal(typeof SoulLinkSocketClient, 'function');
 });

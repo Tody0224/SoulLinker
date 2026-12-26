@@ -27,8 +27,8 @@ export const DEFAULT_NDS_KEYMAP = {
   Y: { code: 'KeyS', label: 'S' },
   L: { code: 'KeyQ', label: 'Q' },
   R: { code: 'KeyW', label: 'W' },
-  Start: { code: 'Enter', label: 'Enter' },
-  Select: { code: 'Backspace', label: 'Backspace' }
+  Start: { code: 'KeyC', label: 'C' },
+  Select: { code: 'KeyV', label: 'V' }
 };
 
 export const NDS_BUTTON_LIST = [
@@ -62,7 +62,7 @@ export const NDS_KEY_BITS = {
   R: 11
 };
 
-const STORAGE_NDS_KEYMAP_KEY = 'sl_nds_keymap_v1';
+const STORAGE_NDS_KEYMAP_KEY = 'sl_nds_keymap_v2';
 const STORAGE_VOLUME_KEY = 'sl_gba_volume_v1';
 const STORAGE_MUTED_KEY = 'sl_gba_muted_v1';
 const IDB_NAME = 'soulinker_nds_saves';
