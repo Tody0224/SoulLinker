@@ -1,7 +1,7 @@
 /**
- * Shaders de nitidez selecionáveis (Pixel 1x, Sharp 2x, Sharp 3x, Sharp 4x e LCD Grid)
+ * Shaders de suavização de pixels selecionáveis (1x Pixel, Smooth 2x, Smooth 3x, Smooth 4x e LCD 2x)
  * para Game Boy Advance e Nintendo DS.
- * Funciona 100% offline via filtros SVG acelerados por GPU + escalonamento pixel-perfect.
+ * Mantém resolução/tamanho fixo da tela e ganho de brilho unitário (sem estourar luz).
  */
 
 export const STORAGE_SHADER_KEY = 'sl_display_shader_v1';
@@ -9,41 +9,46 @@ export const STORAGE_SHADER_KEY = 'sl_display_shader_v1';
 export const SHADER_PRESETS = [
   {
     id: 'raw',
-    label: '1x',
+    label: '1x Pixel',
     name: 'Pixel 1x (Nativo)',
     scale: 1,
+    smooth: false,
     filter: 'none',
     grid: false
   },
   {
     id: 'sharp2x',
-    label: 'Sharp 2x',
-    name: 'Sharp 2x',
+    label: 'Smooth 2x',
+    name: 'Smooth 2x',
     scale: 2,
+    smooth: true,
     filter: 'url(#sl-shader-sharp2x)',
     grid: false
   },
   {
     id: 'sharp3x',
-    label: 'Sharp 3x',
-    name: 'Sharp 3x',
+    label: 'Smooth 3x',
+    name: 'Smooth 3x',
     scale: 3,
+    smooth: true,
     filter: 'url(#sl-shader-sharp3x)',
     grid: false
   },
   {
     id: 'sharp4x',
-    label: 'Sharp 4x',
-    name: 'Sharp 4x',
+    label: 'Smooth 4x',
+    name: 'Smooth 4x',
     scale: 4,
+    smooth: true,
     filter: 'url(#sl-shader-sharp4x)',
     grid: false
   },
   {
     id: 'lcd',
     label: 'LCD 2x',
-    name: 'LCD Grid (Sharp 2x)',
+    name: 'LCD Smooth (2x)',
     scale: 2,
+    smooth: true,
     filter: 'url(#sl-shader-sharp2x)',
     grid: true
   }
@@ -103,6 +108,7 @@ export function applyDisplayShader(shaderId, { persist = true } = {}) {
   const canvases = document.querySelectorAll('#gba-screen, #nds-screen-top, #nds-screen-bottom');
   for (const cv of canvases) {
     cv.style.filter = preset.filter;
+    cv.style.imageRendering = preset.smooth ? 'auto' : 'pixelated';
   }
 
   const select = document.getElementById('shader-select');

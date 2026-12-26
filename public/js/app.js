@@ -49,8 +49,9 @@ function isCoopFormatId(fmt) {
 
 const RULE_LABELS = [
   { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Mantém o estilo de batalha em SET automaticamente.' },
-  { key: 'noItemsInBattle', title: 'Proibir Itens em Batalha', desc: 'Monitora uso de cura e itens em combate (Pokébolas liberadas).' },
+  { key: 'noItemsInBattle', title: 'Sem Itens da Mochila em Batalha', desc: 'Monitora itens da mochila em combate (Pokébolas e held items liberados).' },
   { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
+  { key: 'autoRelease', title: 'Release Automático (Você e Dupla)', desc: 'Quando um Pokémon morre, libera automaticamente o seu e o vinculado da dupla.' },
   { key: 'syncNicknames', title: 'Apelidos Sincronizados', desc: 'Replica automaticamente o apelido entre parceiros vinculados.', coopDesc: 'Replica automaticamente o apelido entre os jogadores da sala.' },
   { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.', coopDesc: 'Falhar na captura bloqueia a rota para toda a dupla.' },
   { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.', coopDesc: 'Sinaliza espécies repetidas dentro da sala.' }
@@ -1781,6 +1782,35 @@ class SoulLinkApp {
   }
 
   handleMandatoryRelease(cmd) {
+    if (cmd.autoRelease) {
+      if (!this.isNdsMode() && this.bridge.isReady()) {
+        const me = this.getMe();
+        const targetPid = cmd.originPlayerId && me?.id === cmd.originPlayerId ? cmd.pid : null;
+        const result = this.monitor.releasePokemon(cmd.routeId, targetPid);
+        if (result.released) {
+          const where = result.location === 'PC' ? 'Box' : 'Equipe';
+          this.showToast(
+            `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} foi liberado (${where}).`,
+            'danger'
+          );
+          return;
+        }
+        if (result.reason === 'LAST_PARTY_MON') {
+          this.showToast(
+            `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} é o único Pokémon da equipe. Capture ou retire outro para liberá-lo manualmente.`,
+            'danger'
+          );
+          return;
+        }
+      }
+
+      this.showToast(
+        `Release automático (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Vínculo liberado automaticamente para você e a dupla.`,
+        'danger'
+      );
+      return;
+    }
+
     this.showToast(
       `Morte no Soul Link (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Faça o Release do Pokémon vinculado.`,
       'danger'

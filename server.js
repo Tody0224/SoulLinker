@@ -61,6 +61,7 @@ const DEFAULT_RULES = {
   forceSetMode: true,
   noItemsInBattle: true,
   permadeathSyncRelease: true,
+  autoRelease: false,
   syncNicknames: true,
   firstEncounterOnly: true,
   dupesClause: true
@@ -939,13 +940,23 @@ wss.on('connection', (ws) => {
       const routeId = Number(msg.routeId);
       const record = getRouteBag(room, player)?.[routeId];
       const victimName = msg.nickname || msg.speciesName || 'Pokémon';
+      const autoReleaseActive = Boolean(room.rules.permadeathSyncRelease && room.rules.autoRelease);
 
       if (record) {
         if (record.members[player.id]?.pokemon) {
           record.members[player.id].pokemon.hp = 0;
         }
         if (room.rules.permadeathSyncRelease) {
-          record.linkStatus = 'DEAD_PENDING_RELEASE';
+          if (autoReleaseActive) {
+            for (const member of Object.values(record.members)) {
+              if (member.status === 'CAPTURED') {
+                member.released = true;
+              }
+            }
+            record.linkStatus = 'RELEASED';
+          } else {
+            record.linkStatus = 'DEAD_PENDING_RELEASE';
+          }
           for (const peer of room.players) {
             if (isSameGroup(room, peer, player)) {
               sendJson(peer.ws, {
@@ -953,19 +964,23 @@ wss.on('connection', (ws) => {
                 routeId,
                 routeName: record.routeName,
                 victimName,
-                causedBy: player.name
+                causedBy: player.name,
+                originPlayerId: player.id,
+                pid: msg.pid || null,
+                autoRelease: autoReleaseActive
               });
             }
           }
         }
       }
 
+      const suffix = autoReleaseActive ? ' Release automático aplicado em você e na dupla.' : '';
       addAudit(
         room,
         'DEATH',
         isCoop
-          ? `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}!`
-          : `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!`
+          ? `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}!${suffix}`
+          : `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!${suffix}`
       );
       broadcastRoom(room);
       return;
@@ -974,17 +989,44 @@ wss.on('connection', (ws) => {
     if (msg.type === 'POKEMON_RELEASED') {
       const routeId = Number(msg.routeId);
       const record = getRouteBag(room, player)?.[routeId];
+      const autoReleaseActive = Boolean(room.rules.permadeathSyncRelease && room.rules.autoRelease);
+      const victimName = msg.nickname || msg.speciesName || 'Pokémon';
       if (record && record.members[player.id]) {
         record.members[player.id].released = true;
-        const capturedMembers = Object.values(record.members).filter((m) => m.status === 'CAPTURED');
-        if (capturedMembers.every((m) => m.released)) {
+        if (autoReleaseActive) {
+          for (const member of Object.values(record.members)) {
+            if (member.status === 'CAPTURED') {
+              member.released = true;
+            }
+          }
           record.linkStatus = 'RELEASED';
+          for (const peer of room.players) {
+            if (isSameGroup(room, peer, player) && peer.id !== player.id) {
+              sendJson(peer.ws, {
+                type: 'MANDATORY_RELEASE',
+                routeId,
+                routeName: record.routeName,
+                victimName,
+                causedBy: player.name,
+                originPlayerId: player.id,
+                pid: null,
+                autoRelease: true
+              });
+            }
+          }
+        } else {
+          const capturedMembers = Object.values(record.members).filter((m) => m.status === 'CAPTURED');
+          if (capturedMembers.every((m) => m.released)) {
+            record.linkStatus = 'RELEASED';
+          }
         }
       }
       addAudit(
         room,
         'INFO',
-        `${player.name} fez Release de ${msg.nickname || msg.speciesName} (${record?.routeName || `Rota #${routeId}`}).`
+        autoReleaseActive
+          ? `${player.name} fez Release de ${victimName} (${record?.routeName || `Rota #${routeId}`}) — Release automático replicado para a dupla.`
+          : `${player.name} fez Release de ${victimName} (${record?.routeName || `Rota #${routeId}`}).`
       );
       broadcastRoom(room);
       return;

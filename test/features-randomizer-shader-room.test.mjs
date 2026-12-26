@@ -20,6 +20,12 @@ import {
 import { getGen5Routes } from '../public/js/data/routes-gen5.js';
 import { HOENN_ROUTES, KANTO_ROUTES, internalToNationalSpeciesId } from '../public/js/data/routes-gen3.js';
 import { Gen3RomCatalog, nationalToInternalSpeciesId } from '../public/js/emulator/gen3-rom-parser.js';
+import {
+  GEN3_OFFSETS,
+  Gen3MemoryMonitor,
+  HEALING_HELD_ITEM_IDS,
+  isAllowedHeldItemHeal
+} from '../public/js/emulator/gen3-memory.js';
 
 const require = createRequire(import.meta.url);
 const {
@@ -325,6 +331,35 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.ok(html.includes('id="edit-room-randomizer"'));
   assert.equal(html.includes('id="edit-rand-cfg-enabled"'), false, 'Randomizer não deve ser editável após a criação da sala');
   assert.ok(html.includes('id="lobby-error-banner"'));
+  assert.ok(html.includes('id="rule-cfg-autoRelease"'));
+  assert.ok(html.includes('id="edit-rule-cfg-autoRelease"'));
+  assert.ok(html.includes('held items OK'));
+
+  // Garante filtros SVG de suavização com ganho unitário (sem valores negativos nem boost de brilho)
+  const filterMatches = [...html.matchAll(/<filter id="sl-shader-[^"]+"[\s\S]*?<\/filter>/g)];
+  assert.equal(filterMatches.length, 3);
+  for (const [block] of filterMatches) {
+    assert.equal(block.includes('<feComponentTransfer'), false, 'Não deve aumentar brilho/contraste');
+    const km = block.match(/kernelMatrix="([^"]+)"/);
+    const dv = block.match(/divisor="([^"]+)"/);
+    assert.ok(km && dv, 'Filtro deve ter kernelMatrix e divisor normalizado');
+    const weights = km[1].trim().split(/\s+/).map(Number);
+    const divisor = Number(dv[1]);
+    assert.ok(weights.every((w) => w >= 0), 'Todos os pesos de suavização devem ser não-negativos');
+    const sum = weights.reduce((acc, w) => acc + w, 0);
+    assert.equal(sum, divisor, 'Soma dos pesos deve igualar divisor (brilho exato 1.0x)');
+  }
+
+  // Garante que mudar o shader não altera a resolução/tamanho da tela
+  const css = fs.readFileSync(path.join(ROOT, 'public', 'css', 'styles.css'), 'utf8');
+  assert.equal(/\[data-shader=[^\]]+\]\s*\{[^}]*--(?:gba|nds)-cap/.test(css), false, 'Shader não deve mudar --gba-cap/--nds-cap');
+  assert.equal(/\[data-shader=[^\]]+\][^{]*\{[^}]*--nds-sbs-cap/.test(css), false, 'Shader não deve mudar --nds-sbs-cap');
+  assert.ok(css.includes('image-rendering: auto;'));
+  assert.equal(getShaderPreset('raw').smooth, false);
+  assert.equal(getShaderPreset('sharp2x').smooth, true);
+  assert.equal(getShaderPreset('sharp3x').smooth, true);
+  assert.equal(getShaderPreset('sharp4x').smooth, true);
+  assert.equal(getShaderPreset('lcd').smooth, true);
 });
 
 test('Hoenn starters belong to Route 101 (id 16) and not Littleroot Town (id 0)', () => {
@@ -362,5 +397,131 @@ test('Hoenn starters belong to Route 101 (id 16) and not Littleroot Town (id 0)'
   assert.equal(lrEnc.source, 'NONE');
   assert.deepEqual(lrEnc.methods.land, []);
   assert.deepEqual(lrEnc.starters, []);
+});
+
+function buildGen3PartyMonBytes({ pid, otId = 1, speciesNational, heldItem = 0, metLocation = 16, level = 5, hp = 20, maxHp = 20 }) {
+  const bytes = new Uint8Array(100);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0x00, pid, true);
+  view.setUint32(0x04, otId, true);
+  bytes[0x13] = 0x02; // hasSpecies
+
+  const orders = [
+    'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
+    'AGEM', 'AGME', 'AEGM', 'AEMG', 'AMGE', 'AMEG',
+    'EGAM', 'EGMA', 'EAGM', 'EAMG', 'EMGA', 'EMAG',
+    'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
+  ];
+  const order = orders[pid % 24];
+  const growthOff = order.indexOf('G') * 12;
+  const miscOff = order.indexOf('M') * 12;
+
+  const dec = new Uint8Array(48);
+  const decView = new DataView(dec.buffer);
+  decView.setUint16(growthOff + 0x00, nationalToInternalSpeciesId(speciesNational), true);
+  decView.setUint16(growthOff + 0x02, heldItem, true);
+  dec[miscOff + 0x01] = metLocation;
+
+  let checksum = 0;
+  for (let i = 0; i < 48; i += 2) {
+    checksum = (checksum + decView.getUint16(i, true)) & 0xffff;
+  }
+  view.setUint16(0x1c, checksum, true);
+
+  const key = (pid ^ otId) >>> 0;
+  for (let i = 0; i < 48; i += 4) {
+    view.setUint32(0x20 + i, (decView.getUint32(i, true) ^ key) >>> 0, true);
+  }
+
+  bytes[0x54] = level;
+  view.setUint16(0x56, hp, true);
+  view.setUint16(0x58, maxHp, true);
+  return bytes;
+}
+
+test('Held items (Leftovers, Shell Bell, consumed berries) are allowed in battle item audit', () => {
+  assert.ok(HEALING_HELD_ITEM_IDS.has(200));
+  assert.ok(HEALING_HELD_ITEM_IDS.has(219));
+  assert.equal(isAllowedHeldItemHeal({ heldItem: 142 }, { heldItem: 0 }), true);
+  assert.equal(isAllowedHeldItemHeal({ heldItem: 43 }, { heldItem: 0 }), true);
+  assert.equal(isAllowedHeldItemHeal({ heldItem: 200 }, { heldItem: 200 }), true);
+  assert.equal(isAllowedHeldItemHeal({ heldItem: 219 }, { heldItem: 219 }), true);
+  assert.equal(isAllowedHeldItemHeal({ heldItem: 0 }, { heldItem: 0 }), false);
+
+  const violations = [];
+  const monitor = new Gen3MemoryMonitor({ isReady: () => true }, 'emerald');
+
+  // Tick 1: Leftovers (200), Sitrus Berry (142), and no item (0)
+  monitor.auditBattleItems(
+    [
+      { pid: 1, speciesName: 'Snorlax', nickname: 'Snorlax', hp: 100, heldItem: 200 },
+      { pid: 2, speciesName: 'Mudkip', nickname: 'Mudkip', hp: 10, heldItem: 142 },
+      { pid: 3, speciesName: 'Zigzagoon', nickname: 'Ziggy', hp: 10, heldItem: 0 }
+    ],
+    true,
+    (msg) => violations.push(msg)
+  );
+
+  // Tick 2: All three heal >= 15 HP — only Zigzagoon (no held item) should violate
+  monitor.auditBattleItems(
+    [
+      { pid: 1, speciesName: 'Snorlax', nickname: 'Snorlax', hp: 120, heldItem: 200 },
+      { pid: 2, speciesName: 'Mudkip', nickname: 'Mudkip', hp: 40, heldItem: 0 },
+      { pid: 3, speciesName: 'Zigzagoon', nickname: 'Ziggy', hp: 30, heldItem: 0 }
+    ],
+    true,
+    (msg) => violations.push(msg)
+  );
+
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /Ziggy/);
+  assert.match(violations[0], /Held items são permitidos/i);
+});
+
+test('Gen3MemoryMonitor.releasePokemon compacts party safely, protects last mon, and clears PC slot', () => {
+  const mem = new Map();
+  const writeBytes = (addr, arr) => {
+    for (let i = 0; i < arr.length; i++) mem.set(addr + i, arr[i]);
+  };
+  const readBytes = (addr, len) => {
+    const out = new Uint8Array(len);
+    for (let i = 0; i < len; i++) out[i] = mem.get(addr + i) || 0;
+    return out;
+  };
+  const bridge = { isReady: () => true, readBytes, writeBytes };
+  const offsets = GEN3_OFFSETS.emerald;
+  const monitor = new Gen3MemoryMonitor(bridge, 'emerald');
+
+  // Party with 2 Pokémon: Treecko (route 16) at slot 0, Poochyena (route 17) at slot 1
+  writeBytes(offsets.partyCount, new Uint8Array([2]));
+  writeBytes(offsets.partyBase, buildGen3PartyMonBytes({ pid: 100, speciesNational: 252, metLocation: 16, hp: 0, maxHp: 20 }));
+  writeBytes(offsets.partyBase + 100, buildGen3PartyMonBytes({ pid: 200, speciesNational: 261, metLocation: 17, hp: 18, maxHp: 18 }));
+
+  const res1 = monitor.releasePokemon(16, 100);
+  assert.equal(res1.released, true);
+  assert.equal(res1.location, 'PARTY');
+  assert.equal(readBytes(offsets.partyCount, 1)[0], 1);
+  const remaining = monitor.readParty();
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].pid, 200);
+
+  // Refuses to wipe the last remaining party Pokémon
+  const resLast = monitor.releasePokemon(17, 200);
+  assert.equal(resLast.released, false);
+  assert.equal(resLast.reason, 'LAST_PARTY_MON');
+  assert.equal(readBytes(offsets.partyCount, 1)[0], 1);
+
+  // PC Box slot release zeroes the 80-byte slot cleanly
+  const storageAddr = 0x02029000;
+  const ptrBuf = new Uint8Array(4);
+  new DataView(ptrBuf.buffer).setUint32(0, storageAddr, true);
+  writeBytes(offsets.pokemonStoragePtr, ptrBuf);
+  const boxMon = buildGen3PartyMonBytes({ pid: 300, speciesNational: 263, metLocation: 18 }).subarray(0, 80);
+  writeBytes(storageAddr + 4, boxMon);
+
+  const resPc = monitor.releasePokemon(18, null);
+  assert.equal(resPc.released, true);
+  assert.equal(resPc.location, 'PC');
+  assert.equal(monitor.readPcBoxes().length, 0);
 });
 

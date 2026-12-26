@@ -708,7 +708,7 @@ select option {
 }
 
 .gba-shell {
-  --gba-cap: 676px;
+  --gba-cap: 840px;
   width: min(var(--gba-cap), 100%, calc((100vh - 230px) * 1.5 + 124px));
   max-width: 100%;
   max-height: 100%;
@@ -1365,34 +1365,32 @@ select option {
   pointer-events: none;
   z-index: 5;
   background-image:
-    linear-gradient(to right, rgba(6, 6, 12, 0.24) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(6, 6, 12, 0.24) 1px, transparent 1px);
+    linear-gradient(to right, rgba(6, 6, 12, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(6, 6, 12, 0.16) 1px, transparent 1px);
   background-size: 3px 3px;
 }
 
-.gba-shell[data-shader="raw"] {
-  --gba-cap: 720px;
+/* Shaders alteram apenas suavização dos pixels — nunca mudam a resolução/tamanho da tela */
+.gba-shell[data-shader="raw"] #gba-screen,
+.nds-shell[data-shader="raw"] #nds-screen-top,
+.nds-shell[data-shader="raw"] #nds-screen-bottom {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
-.gba-shell[data-shader="sharp2x"],
-.gba-shell[data-shader="lcd"] {
-  --gba-cap: 840px;
-}
-
-.gba-shell[data-shader="sharp3x"] {
-  --gba-cap: 960px;
-}
-
-.gba-shell[data-shader="sharp4x"] {
-  --gba-cap: 1080px;
-}
-
-.nds-shell[data-shader="sharp3x"][data-layout="side-by-side"] {
-  --nds-sbs-cap: 1040px;
-}
-
-.nds-shell[data-shader="sharp4x"][data-layout="side-by-side"] {
-  --nds-sbs-cap: 1160px;
+.gba-shell[data-shader="sharp2x"] #gba-screen,
+.gba-shell[data-shader="sharp3x"] #gba-screen,
+.gba-shell[data-shader="sharp4x"] #gba-screen,
+.gba-shell[data-shader="lcd"] #gba-screen,
+.nds-shell[data-shader="sharp2x"] #nds-screen-top,
+.nds-shell[data-shader="sharp2x"] #nds-screen-bottom,
+.nds-shell[data-shader="sharp3x"] #nds-screen-top,
+.nds-shell[data-shader="sharp3x"] #nds-screen-bottom,
+.nds-shell[data-shader="sharp4x"] #nds-screen-top,
+.nds-shell[data-shader="sharp4x"] #nds-screen-bottom,
+.nds-shell[data-shader="lcd"] #nds-screen-top,
+.nds-shell[data-shader="lcd"] #nds-screen-bottom {
+  image-rendering: auto;
 }
 
 /* Ajuste preciso pela área real disponível do palco (evita sobreposição em telas baixas/largas) */

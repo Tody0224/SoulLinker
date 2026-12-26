@@ -42,6 +42,21 @@ const SUBSTRUCTURE_ORDERS = [
   'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
 ];
 
+export const HEALING_HELD_ITEM_IDS = new Set([
+  200, // Leftovers (0x00C8)
+  219  // Shell Bell (0x00DB)
+]);
+
+export function isAllowedHeldItemHeal(prev, mon) {
+  const prevItem = prev?.heldItem || 0;
+  const curItem = mon?.heldItem || 0;
+  // Held item consumido durante a batalha (ex.: Sitrus Berry, Oran Berry, Berry Juice, Figy Berry...)
+  if (prevItem > 0 && curItem === 0) return true;
+  // Itens de cura passiva mantidos (Leftovers, Shell Bell)
+  if (HEALING_HELD_ITEM_IDS.has(curItem) || HEALING_HELD_ITEM_IDS.has(prevItem)) return true;
+  return false;
+}
+
 export class Gen3MemoryMonitor {
   constructor(bridge, gameVersion = 'emerald') {
     this.bridge = bridge;
@@ -125,6 +140,7 @@ export class Gen3MemoryMonitor {
     const miscIndex = order.indexOf('M') * 12;
 
     const internalSpeciesId = decView.getUint16(growthIndex + 0x00, true);
+    const heldItem = decView.getUint16(growthIndex + 0x02, true);
     const speciesId = internalToNationalSpeciesId(internalSpeciesId);
     if (!speciesId) return null;
 
@@ -156,6 +172,7 @@ export class Gen3MemoryMonitor {
       otId,
       slotAddress,
       internalSpeciesId,
+      heldItem,
       speciesId,
       speciesName,
       nickname,
@@ -357,21 +374,75 @@ export class Gen3MemoryMonitor {
     return true;
   }
 
+  /**
+   * Libera automaticamente um Pokémon da Party (com compactação segura) ou da Box do PC.
+   * Recusa zerar o último Pokémon da equipe para evitar travamento no emulador.
+   */
+  releasePokemon(routeId, pid = null) {
+    if (!this.bridge.isReady()) {
+      return { released: false, reason: 'NOT_READY' };
+    }
+
+    const rawCount = this.readU8(this.offsets.partyCount);
+    const party = this.readParty();
+    const partyIdx = party.findIndex((p) => (pid && p.pid === pid) || p.routeId === routeId);
+
+    if (partyIdx >= 0) {
+      const target = party[partyIdx];
+      if (rawCount <= 1 || party.length <= 1) {
+        return { released: false, reason: 'LAST_PARTY_MON', pokemon: target };
+      }
+
+      const slotIndex = Math.round((target.slotAddress - this.offsets.partyBase) / 100);
+      if (slotIndex < 0 || slotIndex >= rawCount) {
+        return { released: false, reason: 'INVALID_SLOT', pokemon: target };
+      }
+
+      for (let i = slotIndex; i < rawCount - 1; i++) {
+        const nextBytes = this.bridge.readBytes(this.offsets.partyBase + (i + 1) * 100, 100);
+        if (nextBytes && nextBytes.length === 100) {
+          this.bridge.writeBytes(this.offsets.partyBase + i * 100, nextBytes);
+        }
+      }
+      this.bridge.writeBytes(this.offsets.partyBase + (rawCount - 1) * 100, new Uint8Array(100));
+      this.bridge.writeBytes(this.offsets.partyCount, new Uint8Array([rawCount - 1]));
+
+      this.pendingReleasePids.delete(target.pid);
+      this.knownPids.delete(target.pid);
+      this.lastPartyHpSnapshot = this.lastPartyHpSnapshot.filter((p) => p.pid !== target.pid);
+      return { released: true, location: 'PARTY', pokemon: target };
+    }
+
+    const boxed = this.readPcBoxes();
+    const boxTarget = boxed.find((p) => (pid && p.pid === pid) || p.routeId === routeId);
+    if (boxTarget && boxTarget.slotAddress) {
+      this.bridge.writeBytes(boxTarget.slotAddress, new Uint8Array(80));
+      this.pendingReleasePids.delete(boxTarget.pid);
+      this.knownPids.delete(boxTarget.pid);
+      return { released: true, location: 'PC', pokemon: boxTarget };
+    }
+
+    return { released: false, reason: 'NOT_FOUND' };
+  }
+
   auditBattleItems(party, inBattle, onViolation) {
     if (inBattle && this.lastBattleState) {
       for (const mon of party) {
         const prev = this.lastPartyHpSnapshot.find((p) => p.pid === mon.pid);
         if (prev && prev.hp > 0 && mon.hp > prev.hp && (mon.hp - prev.hp) >= 15) {
+          if (isAllowedHeldItemHeal(prev, mon)) {
+            continue;
+          }
           if (onViolation) {
             onViolation(
-              `Possível uso de item de cura em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}).`
+              `Possível uso de item da mochila em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}). Held items são permitidos.`
             );
           }
         }
       }
     }
     this.lastBattleState = inBattle;
-    this.lastPartyHpSnapshot = party.map((m) => ({ pid: m.pid, hp: m.hp }));
+    this.lastPartyHpSnapshot = party.map((m) => ({ pid: m.pid, hp: m.hp, heldItem: m.heldItem || 0 }));
   }
 
   tick(activeRules, callbacks) {

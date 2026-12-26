@@ -504,3 +504,76 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     guest.close();
   }
 });
+
+test('WebSocket autoRelease rule automatically releases both player and partner on faint', async () => {
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'ar-1',
+      playerName: 'May',
+      console: 'gba',
+      gameVersion: 'emerald',
+      format: 'coop_duo',
+      rules: { permadeathSyncRelease: true, autoRelease: true }
+    });
+    const created = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(created.room.rules.autoRelease, true);
+    const code = created.room.roomCode;
+
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'ar-2',
+      playerName: 'Brendan',
+      roomId: code
+    });
+    await p2.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    p1.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 16,
+      routeName: 'Route 101',
+      status: 'CAPTURED',
+      pokemon: { pid: 11, speciesId: 252, speciesName: 'Treecko', nickname: 'Gecko', hp: 20, maxHp: 20 }
+    });
+    await p1.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.routes['16']?.linkStatus === 'PARTIAL');
+
+    p2.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 16,
+      routeName: 'Route 101',
+      status: 'CAPTURED',
+      pokemon: { pid: 22, speciesId: 255, speciesName: 'Torchic', nickname: 'Blaze', hp: 20, maxHp: 20 }
+    });
+    await p2.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.routes['16']?.linkStatus === 'LINKED');
+
+    p1.sendJson({
+      type: 'POKEMON_FAINTED',
+      routeId: 16,
+      pid: 11,
+      speciesName: 'Treecko',
+      nickname: 'Gecko'
+    });
+
+    const cmd1 = await p1.nextMessage((m) => m.type === 'MANDATORY_RELEASE');
+    const cmd2 = await p2.nextMessage((m) => m.type === 'MANDATORY_RELEASE');
+    assert.equal(cmd1.autoRelease, true);
+    assert.equal(cmd1.originPlayerId, 'ar-1');
+    assert.equal(cmd1.pid, 11);
+    assert.equal(cmd2.autoRelease, true);
+    assert.equal(cmd2.originPlayerId, 'ar-1');
+
+    const afterAuto = await p2.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['16']?.linkStatus === 'RELEASED'
+    );
+    assert.equal(afterAuto.room.routes['16'].members['ar-1'].released, true);
+    assert.equal(afterAuto.room.routes['16'].members['ar-2'].released, true);
+  } finally {
+    p1.close();
+    p2.close();
+  }
+});
+
