@@ -48,7 +48,7 @@ Plataforma web multiplayer em tempo real para campanhas **Nuzlocke Soul Link** e
 - **Convite rápido**: código de sala, botão copiar e proteção opcional por senha.
 
 ### 6. Otimizações de Banco de Dados, Rede e Memória
-- **Banco de Dados (`db.js` e `src/db/`)**:
+- **Banco de Dados (`db.js`)**:
   - Pool PostgreSQL enxuto para ambientes serverless (`max: 6`, `idleTimeoutMillis: 20s`, `connectionTimeoutMillis: 8s`, `statement_timeout: 10s`, `allowExitOnIdle: true`).
   - Inicialização coalescida em consulta única com índice `rooms_updated_at_idx`, leitura limitada (`LIMIT 200`), teto no histórico (`100` registros por sala) e poda de salas antigas (`pruneInactiveRooms`).
   - Persistência opcional com *debounce* (`1,5s`) no `server.js`, além de cache em memória + escrita atômica no modo local.
@@ -58,7 +58,7 @@ Plataforma web multiplayer em tempo real para campanhas **Nuzlocke Soul Link** e
   - Compressão `gzip` em streaming para ativos estáticos (incluindo `.wasm`), `Cache-Control` adequado e barreira estrita contra *path traversal*.
 - **Emuladores e Interface (`public/js/`)**:
   - Carregamento sob demanda (*lazy load*) do núcleo DS (`1,9 MB` só baixados quando uma ROM `.nds` é aberta).
-  - Pausa automática dos loops de emulação e polling quando a aba fica em segundo plano (`document.hidden`) e liberação limpa de recursos em `pagehide`.
+  - Pausa automática dos loops de emulação e polling quando a aba fica em segundo plano (`document.hidden`) e liberação limpa de recursos ao trocar de console (`releaseSession()`) ou fechar a aba (`pagehide`).
   - Cache LRU limitado de sprites (`160` entradas) e `dispose()` ao trocar de cartucho.
 
 ---
@@ -70,23 +70,22 @@ Plataforma web multiplayer em tempo real para campanhas **Nuzlocke Soul Link** e
 ├── server.js                           # Servidor HTTP/WS Dual-Console (GBA + NDS), gzip, heartbeat e GC de salas
 ├── db.js                               # Repositório PostgreSQL otimizado / fallback local atômico
 ├── auth.js                             # Autenticação com hash scrypt e verificação segura de sessão
-├── src/db/                             # Schema Drizzle e pool PostgreSQL configurado
 ├── scripts/
 │   ├── setup-mgba.js                   # Prepara os núcleos WASM em public/vendor/mgba/ e public/vendor/nds/
-│   └── gen3-memory.test.mjs            # Testes de RAM Gen 3, ROM/sprites, catálogo Gen 5, helpers NDS e salas Co-op/DS
+│   └── gen3-memory.test.mjs            # Testes de RAM Gen 3, ROM/sprites, catálogo Gen 5, helpers NDS e D-Pad
 ├── test/
-│   ├── auth-db.test.js                 # Testes de autenticação, pool/índices e persistência
-│   └── display-scale.test.js           # Testes de escala da tela do emulador
+│   ├── auth-db.test.js                 # Testes de autenticação, pool/índices PostgreSQL e persistência
+│   ├── server-http-ws.test.js          # Testes E2E HTTP/COOP-COEP/WASM e WebSocket (GBA Co-op/2v2 + DS Soul Link)
+│   └── frontend-contract.test.mjs      # Testes de contrato HTML/CSS, Mobile MyBoy!, ConsoleAdapter e DB local
 └── public/
-    ├── index.html                      # Interface Dual-Console (GBA Indigo + Nintendo DS Indigo)
-    ├── css/styles.css                  # Tema Indigo Translúcido (GBA, DS Vertical e DS Lado a Lado)
+    ├── index.html                      # Interface Dual-Console (GBA Indigo + Nintendo DS Indigo + Mobile MyBoy!)
+    ├── css/styles.css                  # Tema Indigo Translúcido (Desktop, DS Vertical/Lado a Lado e Mobile Retrátil)
     ├── assets/                         # Logo e ícone do Soulinker
     └── js/
         ├── app.js                      # Orquestração da UI, seletor de console, emuladores, rotas e multiplayer
         ├── data/
         │   ├── routes-gen3.js          # Catálogo offline de rotas e espécies Gen 3 (Hoenn / Kanto)
-        │   ├── routes-gen5.js          # Catálogo offline de rotas e espécies Gen 5 (Unova BW / B2W2)
-        │   └── gen3-progression.js     # Tabela de progressão e level caps Gen 3
+        │   └── routes-gen5.js          # Catálogo offline de rotas e espécies Gen 5 (Unova BW / B2W2)
         ├── emulator/
         │   ├── mgba-bridge.js          # Ponte mGBA WebAssembly (GBA)
         │   ├── nds-bridge.js           # Ponte DeSmuME WebAssembly (Nintendo DS: 2 telas, Stylus, áudio e saves)
@@ -94,9 +93,7 @@ Plataforma web multiplayer em tempo real para campanhas **Nuzlocke Soul Link** e
         │   ├── gen3-memory.js          # Decodificação de RAM Gen 3 e regras Soul Link
         │   ├── gen3-rom-parser.js      # Parser nativo de encontros e sprites LZ77/4bpp (GBA)
         │   ├── coop-overlay.js         # Renderização Co-op sobre o canvas GBA
-        │   ├── touch-gamepad.js        # Controle virtual multi-touch (GBA e DS) para celular
-        │   ├── display-scale.js        # Cálculo de escala da tela do emulador
-        │   └── rom-randomizer.js       # Randomizer determinístico por seed no navegador
+        │   └── touch-gamepad.js        # Controle virtual multi-touch (GBA e DS) para celular
         └── net/
             └── socket-client.js        # Cliente WebSocket com reconexão automática
 ```
@@ -131,13 +128,10 @@ O Soulinker funciona normalmente sem nenhuma variável configurada. Para configu
 ## Testes e Verificação
 
 ```bash
-# Testes do motor Gen 3, catálogo/helpers Nintendo DS Gen 5, Co-op e GC de memória
-node --test scripts/gen3-memory.test.mjs
+# Executa toda a suíte de regressão (Gen 3, Gen 5, Auth/DB, HTTP/WS multiplayer e contratos de UI)
+npm test
 
-# Testes de autenticação, otimizações de banco de dados e escala de tela
-node --test test/auth-db.test.js test/display-scale.test.js
-
-# Verificação de sintaxe e preparação dos binários WebAssembly
+# Verificação de sintaxe em todo o backend e frontend + preparação dos binários WebAssembly
 npm run lint
 npm run build
 ```

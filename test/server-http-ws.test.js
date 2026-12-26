@@ -1,0 +1,413 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const zlib = require('node:zlib');
+const WebSocket = require('ws');
+const serverApi = require('../server');
+
+let baseUrl = '';
+let wsUrl = '';
+
+function httpRequest(reqPath, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(`${baseUrl}${reqPath}`, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({
+          statusCode: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks)
+        });
+      });
+    });
+    req.on('error', reject);
+  });
+}
+
+function connectWs() {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const queue = [];
+    const waiters = [];
+
+    ws.on('message', (raw) => {
+      const parsed = JSON.parse(String(raw));
+      if (waiters.length > 0) {
+        const next = waiters.shift();
+        next.resolve(parsed);
+      } else {
+        queue.push(parsed);
+      }
+    });
+
+    ws.nextMessage = (predicate = () => true, timeoutMs = 4000) => {
+      return new Promise((res, rej) => {
+        const tryDrain = () => {
+          while (queue.length > 0) {
+            const msg = queue.shift();
+            if (predicate(msg)) return res(msg);
+          }
+          return null;
+        };
+        if (tryDrain() !== null) return;
+
+        const timer = setTimeout(() => {
+          rej(new Error('Timed out waiting for WebSocket message'));
+        }, timeoutMs);
+
+        const waitNext = () => {
+          waiters.push({
+            resolve: (msg) => {
+              if (predicate(msg)) {
+                clearTimeout(timer);
+                res(msg);
+              } else {
+                waitNext();
+              }
+            }
+          });
+        };
+        waitNext();
+      });
+    };
+
+    ws.sendJson = (obj) => ws.send(JSON.stringify(obj));
+
+    ws.once('open', () => resolve(ws));
+    ws.once('error', reject);
+  });
+}
+
+test.before(async () => {
+  await new Promise((resolve) => {
+    serverApi.server.listen(0, '127.0.0.1', () => {
+      const { port } = serverApi.server.address();
+      baseUrl = `http://127.0.0.1:${port}`;
+      wsUrl = `ws://127.0.0.1:${port}`;
+      resolve();
+    });
+  });
+});
+
+test.after(async () => {
+  for (const client of serverApi.wss.clients) {
+    try {
+      client.terminate();
+    } catch {}
+  }
+  await new Promise((resolve) => serverApi.server.close(resolve));
+});
+
+test('HTTP server serves COOP/COEP/CORP headers, health endpoint, WASM gzip, and blocks path traversal', async () => {
+  const indexRes = await httpRequest('/');
+  assert.equal(indexRes.statusCode, 200);
+  assert.equal(indexRes.headers['cross-origin-opener-policy'], 'same-origin');
+  assert.equal(indexRes.headers['cross-origin-embedder-policy'], 'require-corp');
+  assert.equal(indexRes.headers['cross-origin-resource-policy'], 'cross-origin');
+  assert.ok(indexRes.body.toString('utf8').includes('Soulinker'));
+
+  const healthRes = await httpRequest('/api/health');
+  assert.equal(healthRes.statusCode, 200);
+  const health = JSON.parse(healthRes.body.toString('utf8'));
+  assert.equal(health.ok, true);
+  assert.equal(health.wasmCoreAvailable, true);
+  assert.equal(health.ndsCoreAvailable, true);
+
+  const gbaWasmRes = await httpRequest('/vendor/mgba/mgba.wasm', { 'Accept-Encoding': 'gzip' });
+  assert.equal(gbaWasmRes.statusCode, 200);
+  assert.equal(gbaWasmRes.headers['content-type'], 'application/wasm');
+  assert.equal(gbaWasmRes.headers['content-encoding'], 'gzip');
+  const gbaHeader = zlib.gunzipSync(gbaWasmRes.body).subarray(0, 4);
+  assert.deepEqual(Array.from(gbaHeader), [0x00, 0x61, 0x73, 0x6d]); // \0asm
+
+  const ndsWasmRes = await httpRequest('/vendor/nds/desmond.wasm', { 'Accept-Encoding': 'gzip' });
+  assert.equal(ndsWasmRes.statusCode, 200);
+  assert.equal(ndsWasmRes.headers['content-type'], 'application/wasm');
+  assert.equal(ndsWasmRes.headers['content-encoding'], 'gzip');
+  const ndsHeader = zlib.gunzipSync(ndsWasmRes.body).subarray(0, 4);
+  assert.deepEqual(Array.from(ndsHeader), [0x00, 0x61, 0x73, 0x6d]);
+
+  const traversal1 = await httpRequest('/..%2Fpackage.json');
+  assert.ok(traversal1.statusCode === 403 || traversal1.statusCode === 404);
+  assert.equal(traversal1.body.toString('utf8').includes('"dependencies"'), false);
+
+  const traversal2 = await httpRequest('/../server.js');
+  assert.ok(traversal2.statusCode === 403 || traversal2.statusCode === 404);
+});
+
+test('WebSocket GBA Co-op: password protection, maxPlayers guard, RAM_SYNC, PLAYER_POS relay, and host-only UPDATE_RULES', async () => {
+  const roomName = `ws-gba-coop-${Date.now()}`;
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+  const p3 = await connectWs();
+
+  try {
+    // Player 1 creates password-protected GBA Co-op room
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'p1-gba',
+      playerName: 'Brendan',
+      roomId: roomName,
+      console: 'gba',
+      format: 'coop2_story',
+      gameVersion: 'emerald',
+      password: 'hoenn'
+    });
+    const r1 = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(r1.room.console, 'gba');
+    assert.equal(r1.room.isCoop, true);
+    assert.equal('passwordHash' in r1.room, false);
+    assert.equal('teamRoutes' in r1.room, false);
+    assert.equal(r1.room.players[0].isHost, true);
+
+    // Player 2 rejected with wrong password
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'p2-gba',
+      playerName: 'May',
+      roomId: roomName,
+      password: 'wrong'
+    });
+    const errPwd = await p2.nextMessage((m) => m.type === 'ERROR');
+    assert.match(errPwd.message, /Senha/i);
+
+    // Player 2 joins with correct password
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'p2-gba',
+      playerName: 'May',
+      roomId: roomName,
+      password: 'hoenn'
+    });
+    const r2 = await p2.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(r2.room.players.length, 2);
+    assert.equal(r2.room.players[1].isHost, false);
+
+    // Player 3 rejected because coop2_story maxPlayers = 2
+    p3.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'p3-gba',
+      playerName: 'Wally',
+      roomId: roomName,
+      password: 'hoenn'
+    });
+    const errFull = await p3.nextMessage((m) => m.type === 'ERROR');
+    assert.match(errFull.message, /limite máximo/i);
+
+    // Non-host UPDATE_RULES is ignored; Host UPDATE_RULES applies
+    p2.sendJson({ type: 'UPDATE_RULES', rules: { dupesClause: false } });
+    p1.sendJson({ type: 'UPDATE_RULES', rules: { noItemsInBattle: false } });
+    const afterRules = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.rules.noItemsInBattle === false
+    );
+    assert.equal(afterRules.room.rules.dupesClause, true);
+
+    // RAM_SYNC updates party & badges
+    p1.sendJson({
+      type: 'RAM_SYNC',
+      party: [{ pid: 1, speciesId: 258, speciesName: 'Mudkip', nickname: 'Kip', routeId: 16, level: 8, hp: 25, maxHp: 25 }],
+      badges: 1
+    });
+    const afterSync = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.players[0].badges === 1
+    );
+    assert.equal(afterSync.room.players[0].party.length, 1);
+
+    // PLAYER_POS relays PARTNER_POS directly to Player 2
+    p1.sendJson({
+      type: 'PLAYER_POS',
+      pose: { mapGroup: 0, mapNum: 16, routeId: 16, x: 10, y: 12, facing: 'up', moving: true, gender: 0, inBattle: false },
+      badges: 1
+    });
+    const partnerPos = await p2.nextMessage((m) => m.type === 'PARTNER_POS');
+    assert.equal(partnerPos.playerId, 'p1-gba');
+    assert.equal(partnerPos.pose.routeId, 16);
+    assert.equal(partnerPos.pose.facing, 'up');
+  } finally {
+    p1.close();
+    p2.close();
+    p3.close();
+  }
+});
+
+test('WebSocket Competitive 2v2: team isolation and SWITCH_TEAM work cleanly', async () => {
+  const roomName = `ws-comp-2v2-${Date.now()}`;
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'c1',
+      playerName: 'Red',
+      roomId: roomName,
+      console: 'gba',
+      format: '2v2',
+      gameVersion: 'firered',
+      team: 'A'
+    });
+    const r1 = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(r1.room.isCoop, false);
+    assert.equal(r1.room.players[0].team, 'A');
+    assert.ok('A' in r1.room.teamRoutes && 'B' in r1.room.teamRoutes);
+
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'c2',
+      playerName: 'Blue',
+      roomId: roomName,
+      team: 'A'
+    });
+    await p2.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    p2.sendJson({ type: 'SWITCH_TEAM', team: 'B' });
+    const afterSwitch = await p2.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.players.find((p) => p.id === 'c2')?.team === 'B'
+    );
+    assert.equal(afterSwitch.room.players.find((p) => p.id === 'c2').team, 'B');
+  } finally {
+    p1.close();
+    p2.close();
+  }
+});
+
+test('WebSocket Nintendo DS Soul Link lifecycle: capture, link, dupes clause, nickname sync, permadeath release, failed route, and badges', async () => {
+  const roomName = `ws-nds-unova-${Date.now()}`;
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'nds-1',
+      playerName: 'Hilbert',
+      roomId: roomName,
+      console: 'nds',
+      format: 'coop2_story',
+      gameVersion: 'b2w2'
+    });
+    const s1 = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(s1.room.console, 'nds');
+    assert.equal(s1.room.gameVersion, 'b2w2');
+
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      playerId: 'nds-2',
+      playerName: 'Hilda',
+      roomId: roomName
+    });
+    await p2.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    // 1. P1 captures Snivy on Route 5001 -> PARTIAL
+    p1.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 5001,
+      routeName: 'Aspertia City (Inicial)',
+      status: 'CAPTURED',
+      pokemon: { pid: 101, speciesId: 495, speciesName: 'Snivy', nickname: 'Folha', routeId: 5001, level: 5, hp: 20, maxHp: 20 }
+    });
+    const afterCap1 = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5001']?.linkStatus === 'PARTIAL'
+    );
+    assert.equal(afterCap1.room.routes['5001'].syncedNickname, 'Folha');
+
+    // 2. P1 tries capturing again on same route -> 1st Encounter Only ERROR
+    p1.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 5001,
+      routeName: 'Aspertia City (Inicial)',
+      status: 'CAPTURED',
+      pokemon: { pid: 102, speciesId: 498, speciesName: 'Tepig', nickname: 'Braseiro', routeId: 5001, level: 5, hp: 20, maxHp: 20 }
+    });
+    const errFirst = await p1.nextMessage((m) => m.type === 'ERROR');
+    assert.match(errFirst.message, /1º Encontro/i);
+
+    // 3. P2 captures Tepig on Route 5001 -> LINKED + ENFORCE_NICKNAME("Folha")
+    p2.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 5001,
+      routeName: 'Aspertia City (Inicial)',
+      status: 'CAPTURED',
+      pokemon: { pid: 201, speciesId: 498, speciesName: 'Tepig', nickname: 'Chama', routeId: 5001, level: 5, hp: 20, maxHp: 20 }
+    });
+    const enforce1 = await p2.nextMessage((m) => m.type === 'ENFORCE_NICKNAME');
+    assert.equal(enforce1.nickname, 'Folha');
+    const afterLink = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5001']?.linkStatus === 'LINKED'
+    );
+    assert.equal(afterLink.room.routes['5001'].members['nds-2'].pokemon.nickname, 'Folha');
+
+    // 4. Dupes Clause blocks duplicate Snivy (495) on Route 5002
+    p1.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 5002,
+      routeName: 'Route 19',
+      status: 'CAPTURED',
+      pokemon: { pid: 103, speciesId: 495, speciesName: 'Snivy', nickname: 'Outro', routeId: 5002, level: 3, hp: 15, maxHp: 15 }
+    });
+    const dupeAlert = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.type === 'VIOLATION_ALERT'
+    );
+    assert.match(dupeAlert.event.detail, /Dupes Clause/i);
+    assert.equal(dupeAlert.room.routes['5002'], undefined);
+
+    // 5. NICKNAME_SET updates BOTH partners and emits ENFORCE_NICKNAME
+    p1.sendJson({ type: 'NICKNAME_SET', routeId: 5001, nickname: 'Serperior' });
+    const enforce2 = await p2.nextMessage((m) => m.type === 'ENFORCE_NICKNAME' && m.nickname === 'Serperior');
+    assert.equal(enforce2.nickname, 'Serperior');
+    const afterNick = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5001']?.syncedNickname === 'Serperior'
+    );
+    assert.equal(afterNick.room.routes['5001'].members['nds-1'].pokemon.nickname, 'Serperior');
+    assert.equal(afterNick.room.routes['5001'].members['nds-2'].pokemon.nickname, 'Serperior');
+
+    // 6. Permadeath: POKEMON_FAINTED -> MANDATORY_RELEASE -> both POKEMON_RELEASED -> RELEASED
+    p1.sendJson({
+      type: 'POKEMON_FAINTED',
+      routeId: 5001,
+      pid: 101,
+      speciesName: 'Snivy',
+      nickname: 'Serperior'
+    });
+    const relCmd1 = await p1.nextMessage((m) => m.type === 'MANDATORY_RELEASE');
+    const relCmd2 = await p2.nextMessage((m) => m.type === 'MANDATORY_RELEASE');
+    assert.equal(relCmd1.routeId, 5001);
+    assert.equal(relCmd2.causedBy, 'Hilbert');
+
+    p1.sendJson({ type: 'POKEMON_RELEASED', routeId: 5001, speciesName: 'Snivy', nickname: 'Serperior' });
+    const afterRel1 = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5001']?.members['nds-1']?.released === true
+    );
+    assert.equal(afterRel1.room.routes['5001'].linkStatus, 'DEAD_PENDING_RELEASE');
+
+    p2.sendJson({ type: 'POKEMON_RELEASED', routeId: 5001, speciesName: 'Tepig', nickname: 'Serperior' });
+    const afterRel2 = await p2.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5001']?.linkStatus === 'RELEASED'
+    );
+    assert.equal(afterRel2.room.routes['5001'].linkStatus, 'RELEASED');
+
+    // 7. FAILED encounter marks route FAILED
+    p1.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 5002,
+      routeName: 'Route 19',
+      status: 'FAILED',
+      pokemon: null
+    });
+    const afterFail = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.routes['5002']?.linkStatus === 'FAILED'
+    );
+    assert.equal(afterFail.room.routes['5002'].linkStatus, 'FAILED');
+
+    // 8. UPDATE_BADGES clamps 0..8 and broadcasts
+    p1.sendJson({ type: 'UPDATE_BADGES', badges: 12 });
+    const afterBadges = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.players.find((p) => p.id === 'nds-1')?.badges === 8
+    );
+    assert.equal(afterBadges.room.players.find((p) => p.id === 'nds-1').badges, 8);
+  } finally {
+    p1.close();
+    p2.close();
+  }
+});

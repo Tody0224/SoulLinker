@@ -3,9 +3,6 @@ const path = require('path');
 const crypto = require('crypto');
 const { Pool } = require('pg');
 
-const ROOMS_FILE = path.join(__dirname, 'rooms_storage.json');
-const USERS_FILE = path.join(__dirname, 'users_storage.json');
-
 const DEFAULT_MAX_AUDIT_ENTRIES = 100;
 const DEFAULT_LOAD_ROOMS_LIMIT = 200;
 const DEFAULT_POOL_MAX = Number(process.env.DB_POOL_MAX) || 6;
@@ -20,6 +17,9 @@ function createRepository(options = {}) {
   const connectionString = options.connectionString !== undefined ? options.connectionString : process.env.DATABASE_URL;
   const mode = connectionString ? 'postgres' : 'local';
   const ownsPool = !options.pool;
+  const baseDir = options.dataDir ? path.resolve(options.dataDir) : __dirname;
+  const roomsFile = path.join(baseDir, 'rooms_storage.json');
+  const usersFile = path.join(baseDir, 'users_storage.json');
 
   let pool = null;
   let initialized = false;
@@ -50,8 +50,8 @@ function createRepository(options = {}) {
   function readLocalUsers() {
     if (localUsersCache !== null) return localUsersCache;
     try {
-      if (fs.existsSync(USERS_FILE)) {
-        localUsersCache = JSON.parse(fs.readFileSync(USERS_FILE, 'utf-8')) || {};
+      if (fs.existsSync(usersFile)) {
+        localUsersCache = JSON.parse(fs.readFileSync(usersFile, 'utf-8')) || {};
         return localUsersCache;
       }
     } catch {}
@@ -61,14 +61,14 @@ function createRepository(options = {}) {
 
   function writeLocalUsers(users) {
     localUsersCache = users;
-    atomicWriteJsonSync(USERS_FILE, users);
+    atomicWriteJsonSync(usersFile, users);
   }
 
   function readLocalRooms() {
     if (localRoomsCache !== null) return localRoomsCache;
     try {
-      if (fs.existsSync(ROOMS_FILE)) {
-        localRoomsCache = JSON.parse(fs.readFileSync(ROOMS_FILE, 'utf-8')) || {};
+      if (fs.existsSync(roomsFile)) {
+        localRoomsCache = JSON.parse(fs.readFileSync(roomsFile, 'utf-8')) || {};
         return localRoomsCache;
       }
     } catch {}
@@ -78,7 +78,7 @@ function createRepository(options = {}) {
 
   function writeLocalRooms(roomsObj) {
     localRoomsCache = roomsObj;
-    atomicWriteJsonSync(ROOMS_FILE, roomsObj);
+    atomicWriteJsonSync(roomsFile, roomsObj);
   }
 
   async function init() {
@@ -143,6 +143,7 @@ function createRepository(options = {}) {
 
   async function createUser({ username, usernameLower, passwordHash }) {
     await init();
+    const safeLower = String(usernameLower || username || '').trim().toLowerCase();
     const id = `usr_${crypto.randomUUID()}`;
     if (mode === 'postgres') {
       try {
@@ -150,7 +151,7 @@ function createRepository(options = {}) {
           `INSERT INTO users (id, username, username_lower, password_hash)
            VALUES ($1, $2, $3, $4)
            RETURNING id, username, username_lower, created_at`,
-          [id, username, usernameLower, passwordHash]
+          [id, username, safeLower, passwordHash]
         );
         return {
           id: res.rows[0].id,
@@ -169,21 +170,21 @@ function createRepository(options = {}) {
     }
 
     const users = readLocalUsers();
-    if (users[usernameLower]) {
+    if (users[safeLower]) {
       const dupErr = new Error('USER_EXISTS');
       dupErr.code = 'USER_EXISTS';
       throw dupErr;
     }
     const createdAt = Date.now();
-    users[usernameLower] = {
+    users[safeLower] = {
       id,
       username,
-      usernameLower,
+      usernameLower: safeLower,
       passwordHash,
       createdAt
     };
     writeLocalUsers(users);
-    return { id, username, usernameLower, createdAt };
+    return { id, username, usernameLower: safeLower, createdAt };
   }
 
   async function findUserByUsername(username) {
