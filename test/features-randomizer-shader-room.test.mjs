@@ -1059,3 +1059,109 @@ test('Nintendo DS randomizer patches consecutive trdata/trpoke NARCs across form
     }
   }
 });
+
+test('FireRed randomizer patches real Oak Lab 3-ball setvar triad even when VAR_TEMP_2/3 are reused elsewhere', () => {
+  const rom = new Uint8Array(0x180000);
+  writeAscii(rom, 0xa0, 'POKEMON FIRE');
+  writeAscii(rom, 0xac, 'BPRE');
+  rom[0xbc] = 0;
+
+  const base = 0x169ba0;
+  // Unrelated map script inside the same window reuses VAR_TEMP_2 (0x4002) with 0 and 2!
+  const otherMap = 0x168500;
+  rom[otherMap] = 0x16; rom[otherMap + 1] = 0x02; rom[otherMap + 2] = 0x40; writeU16(rom, otherMap + 3, 0);
+  rom[otherMap + 8] = 0x16; rom[otherMap + 9] = 0x02; rom[otherMap + 10] = 0x40; writeU16(rom, otherMap + 11, 2);
+  rom[otherMap + 16] = 0x16; rom[otherMap + 17] = 0x02; rom[otherMap + 18] = 0x40; writeU16(rom, otherMap + 19, 1);
+
+  // Real Oak's Lab 3 Poké Ball scripts:
+  // Bulbasaur ball: setvar 0x4001, 0; setvar 0x4002, 1; setvar 0x4003, 4
+  const b1 = base;
+  rom[b1] = 0x16; rom[b1 + 1] = 0x01; rom[b1 + 2] = 0x40; writeU16(rom, b1 + 3, 0);
+  rom[b1 + 5] = 0x16; rom[b1 + 6] = 0x02; rom[b1 + 7] = 0x40; writeU16(rom, b1 + 8, 1);
+  rom[b1 + 10] = 0x16; rom[b1 + 11] = 0x03; rom[b1 + 12] = 0x40; writeU16(rom, b1 + 13, 4);
+
+  // Squirtle ball: setvar 0x4001, 1; setvar 0x4002, 7; setvar 0x4003, 1
+  const b2 = base + 0x1d0;
+  rom[b2] = 0x16; rom[b2 + 1] = 0x01; rom[b2 + 2] = 0x40; writeU16(rom, b2 + 3, 1);
+  rom[b2 + 5] = 0x16; rom[b2 + 6] = 0x02; rom[b2 + 7] = 0x40; writeU16(rom, b2 + 8, 7);
+  rom[b2 + 10] = 0x16; rom[b2 + 11] = 0x03; rom[b2 + 12] = 0x40; writeU16(rom, b2 + 13, 1);
+
+  // Charmander ball: setvar 0x4001, 2; setvar 0x4002, 4; setvar 0x4003, 7
+  const b3 = base + 0x208;
+  rom[b3] = 0x16; rom[b3 + 1] = 0x01; rom[b3 + 2] = 0x40; writeU16(rom, b3 + 3, 2);
+  rom[b3 + 5] = 0x16; rom[b3 + 6] = 0x02; rom[b3 + 7] = 0x40; writeU16(rom, b3 + 8, 4);
+  rom[b3 + 10] = 0x16; rom[b3 + 11] = 0x03; rom[b3 + 12] = 0x40; writeU16(rom, b3 + 13, 7);
+
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'KNT-REAL01',
+    wildEncounters: false,
+    trainers: false,
+    starters: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true);
+  assert.equal(res.startersPatched, 3);
+  assert.equal(new Set(res.starterIds).size, 3);
+
+  const [bulba, charm, squirt] = res.starterIds.map((n) => nationalToInternalSpeciesId(n));
+  // Unrelated map VAR_TEMP_2 instructions MUST remain completely untouched
+  assert.equal(res.romBytes[otherMap + 3] | (res.romBytes[otherMap + 4] << 8), 0);
+  assert.equal(res.romBytes[otherMap + 11] | (res.romBytes[otherMap + 12] << 8), 2);
+  assert.equal(res.romBytes[otherMap + 19] | (res.romBytes[otherMap + 20] << 8), 1);
+
+  // PLAYER_STARTER_NUM (0x4001) untouched
+  assert.equal(res.romBytes[b1 + 3] | (res.romBytes[b1 + 4] << 8), 0);
+  assert.equal(res.romBytes[b2 + 3] | (res.romBytes[b2 + 4] << 8), 1);
+  assert.equal(res.romBytes[b3 + 3] | (res.romBytes[b3 + 4] << 8), 2);
+
+  // Player & rival species triangles updated consistently
+  assert.equal(res.romBytes[b1 + 8] | (res.romBytes[b1 + 9] << 8), bulba);
+  assert.equal(res.romBytes[b1 + 13] | (res.romBytes[b1 + 14] << 8), charm);
+  assert.equal(res.romBytes[b2 + 8] | (res.romBytes[b2 + 9] << 8), squirt);
+  assert.equal(res.romBytes[b2 + 13] | (res.romBytes[b2 + 14] << 8), bulba);
+  assert.equal(res.romBytes[b3 + 8] | (res.romBytes[b3 + 9] << 8), charm);
+  assert.equal(res.romBytes[b3 + 13] | (res.romBytes[b3 + 14] << 8), squirt);
+});
+
+test('GBA randomizer finds repointed gTrainers table anchored by TRAINER_NONE', () => {
+  const rom = new Uint8Array(0x280000);
+  writeAscii(rom, 0xa0, 'POKEMON FIRE');
+  writeAscii(rom, 0xac, 'BPRS'); // Código alterado / tradução
+  rom[0xbc] = 0;
+
+  // Repointed gTrainers outside vanilla offsets
+  const trainersOff = 0x260000;
+  const partyOff = 0x265000;
+  rom[partyOff + 2] = 10;
+  writeU16(rom, partyOff + 4, nationalToInternalSpeciesId(19)); // Rattata
+
+  // Entry 0 is TRAINER_NONE (all zeros)
+  // Entries 1..26 are valid trainers
+  for (let i = 1; i <= 26; i++) {
+    const eOff = trainersOff + i * 40;
+    rom[eOff] = 0;
+    rom[eOff + 0x20] = 1;
+    writeU32(rom, eOff + 0x24, 0x08000000 + partyOff);
+  }
+
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'KNT-REPT01',
+    wildEncounters: false,
+    trainers: true,
+    starters: false,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true);
+  assert.equal(res.trainersOffset, trainersOff);
+  assert.equal(res.trainersPatched, 26);
+  const newSp = internalToNationalSpeciesId(res.romBytes[partyOff + 4] | (res.romBytes[partyOff + 5] << 8));
+  assert.ok(newSp >= 1 && newSp <= 386);
+  assert.equal(GEN3_LEGENDARY_IDS.has(newSp), false);
+});
+

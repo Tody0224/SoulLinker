@@ -710,7 +710,7 @@ export class MgbaBridge {
 
         const loaded = this.module.loadGame(romPath);
         if (loaded === false || loaded === 0) {
-          throw new Error(`loadGame('${romPath}') retornou falso.`);
+          throw new Error('Arquivo incompatível.');
         }
 
         if (typeof this.module.resumeGame === 'function') {
@@ -734,13 +734,14 @@ export class MgbaBridge {
         this.stopMainLoopSafely();
         this.mode = 'IDLE';
         this.romLoaded = false;
-        throw new Error(`Falha ao iniciar a ROM no emulador mGBA: ${err?.message || err}`);
+        console.error('[GBA Load Error]', err);
+        throw new Error('Não foi possível abrir este arquivo .gba.');
       }
     }
 
     this.mode = 'IDLE';
     this.romLoaded = false;
-    throw new Error('O núcleo do emulador mGBA não está disponível neste navegador.');
+    throw new Error('Não foi possível iniciar o jogo neste navegador.');
   }
 
   isReady() {

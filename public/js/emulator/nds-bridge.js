@@ -672,7 +672,7 @@ export class NdsBridge {
   async _ensureWasmModule() {
     if (this.module) return this.module;
 
-    this.onStatusChange('Carregando núcleo Nintendo DS...');
+    this.onStatusChange('Preparando jogo...');
     const createCore = await ensureNdsCoreScriptLoaded();
 
     this.module = await new Promise((resolve, reject) => {
@@ -777,7 +777,7 @@ export class NdsBridge {
     const mod = await this._ensureWasmModule();
 
     this.stopLoop();
-    this.onStatusChange('Carregando cartucho na memória...');
+    this.onStatusChange('Abrindo jogo...');
 
     const sizeMb = Math.round(fileSize / (1024 * 1024));
     let romLen = fileSize;
@@ -799,7 +799,8 @@ export class NdsBridge {
         romLen = trimmedLen;
         if (trimmedLen < fileSize) {
           const trimMb = Math.round(trimmedLen / (1024 * 1024));
-          this.onStatusChange(`Otimizando ROM (${sizeMb} MB → ${trimMb} MB sem espaço vazio)...`);
+          this.onStatusChange(`Preparando arquivo (${trimMb} MB)...`);
+          void sizeMb;
         }
 
         romPtr = mod._prepareRomBuffer(romLen);
@@ -816,7 +817,7 @@ export class NdsBridge {
           mod.HEAPU8.set(chunk, romPtr + offset);
           if (romLen >= 64 * 1024 * 1024) {
             const pct = Math.min(100, Math.round((end / romLen) * 100));
-            this.onStatusChange(`Carregando cartucho na memória (${pct}%)...`);
+            this.onStatusChange(`Abrindo jogo (${pct}%)...`);
           }
         }
       }
@@ -838,7 +839,7 @@ export class NdsBridge {
       });
       if (err instanceof RangeError || /memory|enlarge|alloc|abort|oom/i.test(msg)) {
         throw new Error(
-          `Seu navegador não conseguiu alocar memória para esta ROM (${romMb} MB úteis, heap ${heapMb} MB). Recarregue a página e feche outras abas.`
+          `Não foi possível abrir este jogo (${romMb} MB). Feche outras abas e tente novamente.`
         );
       }
       throw err;
@@ -857,7 +858,7 @@ export class NdsBridge {
 
     const ok = mod._loadROM(romLen);
     if (ok !== 1) {
-      throw new Error('Não foi possível iniciar esta ROM no emulador Nintendo DS.');
+      throw new Error('Não foi possível abrir este arquivo .nds.');
     }
 
     this.mode = 'WASM';

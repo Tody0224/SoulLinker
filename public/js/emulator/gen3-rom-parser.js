@@ -625,6 +625,22 @@ export function findTrainersOffset(rom, profile) {
     }
   }
 
+  // Fallback estrutural seguro para ROM hacks / traduções com gTrainers reponteado:
+  // exige entrada 0 vazia (TRAINER_NONE) seguida de pelo menos 25 treinadores válidos.
+  const limit = rom.length - 40 * 26;
+  for (let off = 0x100000; off <= limit; off += 4) {
+    if (rom[off] !== 0 || rom[off + 0x20] !== 0) continue;
+    if (readU32(rom, off + 0x24) !== 0) continue;
+    if (rom[off + 40] > 3) continue;
+    const nextSize = rom[off + 40 + 0x20];
+    if (nextSize === 0 || nextSize > 6) continue;
+    const nextPtr = readU32(rom, off + 40 + 0x24);
+    if (nextPtr < 0x08000000 || nextPtr >= 0x0a000000) continue;
+    if (validateTrainerTableAt(rom, off, 25, { allowExpanded: true }) >= 25) {
+      return off;
+    }
+  }
+
   return -1;
 }
 

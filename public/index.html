@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Soulinker</title>
-  <meta name="description" content="Soulinker — Emulador GBA e Nintendo DS Co-op com sincronização Soul Link, rotas nativas e multiplayer em tempo real." />
+  <meta name="description" content="Soulinker — Jogue Pokémon GBA e Nintendo DS com amigos em tempo real." />
   <link rel="icon" type="image/png" href="/assets/soulinker-icon.png" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
@@ -56,10 +56,10 @@
     </div>
 
     <div class="topbar-right">
-      <span id="rom-status-pill" class="rom-meta-text">Sem cartucho</span>
+      <span id="rom-status-pill" class="rom-meta-text">Nenhum jogo</span>
       <span id="conn-status" class="conn-indicator conn-offline">
         <span class="conn-dot" aria-hidden="true"></span>
-        <span class="conn-label">Conectando...</span>
+        <span class="conn-label"></span>
       </span>
       <button id="open-lobby-btn" class="btn-primary" type="button">Sala</button>
       <button id="toggle-right-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
@@ -78,11 +78,11 @@
         <div class="panel-header-top">
           <h3>Rotas &amp; Encontros</h3>
           <div class="panel-header-actions">
-            <span id="rom-source-caption" class="source-caption">Aguardando ROM</span>
+            <span id="rom-source-caption" class="source-caption hidden"></span>
             <button id="close-left-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar rotas">✕</button>
           </div>
         </div>
-        <span id="route-stats-summary" class="sub-caption">Carregue uma ROM para iniciar o monitoramento</span>
+        <span id="route-stats-summary" class="sub-caption">Escolha um jogo para acompanhar suas rotas</span>
       </div>
 
       <div id="routes-panel-controls" class="route-controls hidden">
@@ -113,7 +113,7 @@
 
           <div class="gba-lens">
             <div class="gba-lens-top">
-              <div class="gba-power-group" title="Indicador de energia do cartucho">
+              <div class="gba-power-group" title="Energia">
                 <span id="power-led" class="gba-power-led" aria-hidden="true"></span>
                 <span class="gba-power-text">POWER</span>
               </div>
@@ -130,7 +130,7 @@
                 <div class="rom-card">
                   <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
                   <h2>Carregar ROM de Pokémon (.gba)</h2>
-                  <p>Selecione sua ROM local para extrair automaticamente as espécies, taxas por rota e sprites direto do cartucho, com presença Co-op em tempo real.</p>
+                  <p>Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.</p>
                   <input id="rom-file-input" type="file" accept=".gba" hidden />
                   <input id="sav-file-input" type="file" accept=".sav" hidden />
                   <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
@@ -198,7 +198,7 @@
                 <span class="nds-mic-dot"></span>
                 <span class="nds-hinge-label">MIC</span>
               </span>
-              <span class="nds-power-group" title="Indicador de energia do Nintendo DS">
+              <span class="nds-power-group" title="Energia">
                 <span id="nds-power-led" class="gba-power-led"></span>
                 <span class="gba-power-text">POWER</span>
               </span>
@@ -240,7 +240,7 @@
             <div class="rom-card">
               <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
               <h2>Carregar ROM de Pokémon (.nds)</h2>
-              <p>Selecione sua ROM local de Nintendo DS (Black, White, Black 2 ou White 2) para jogar com duas telas, toque Stylus na tela inferior e rotas Soul Link de Unova.</p>
+              <p>Escolha seu arquivo .nds (Black, White, Black 2 ou White 2) para jogar com duas telas e toque.</p>
               <input id="nds-rom-file-input" type="file" accept=".nds" hidden />
               <input id="nds-sav-file-input" type="file" accept=".sav,.dsv" hidden />
               <p id="nds-randomizer-note" class="rom-randomizer-note hidden"></p>
@@ -292,18 +292,18 @@
             Pad: On
           </button>
 
-          <div id="ff-control-group" class="ff-control-group" title="Acelerar emulação (Fast Forward)">
-            <button id="ff-toggle-btn" class="btn-xs btn-ff" type="button" title="Ativar ou desativar Fast Forward">FF: 1x</button>
-            <select id="ff-speed-select" class="ff-select" aria-label="Velocidade do Fast Forward" title="Velocidade do Fast Forward">
+          <div id="ff-control-group" class="ff-control-group" title="Acelerar jogo">
+            <button id="ff-toggle-btn" class="btn-xs btn-ff" type="button" title="Ativar ou desativar velocidade acelerada">FF: 1x</button>
+            <select id="ff-speed-select" class="ff-select" aria-label="Velocidade" title="Velocidade">
               <option value="2">2x</option>
               <option value="3" selected>3x</option>
               <option value="4">4x</option>
             </select>
           </div>
 
-          <div id="shader-control-group" class="shader-control-group" title="Upscale / suavização WebGL (sem alterar resolução)">
-            <span class="shader-control-label">Shader</span>
-            <select id="shader-select" class="ff-select shader-select" aria-label="Selecionar shader de upscale" title="Selecionar shader (Bilinear Afiada, xBR, HQx, LCD Grid)">
+          <div id="shader-control-group" class="shader-control-group" title="Filtro visual da imagem">
+            <span class="shader-control-label">Filtro</span>
+            <select id="shader-select" class="ff-select shader-select" aria-label="Selecionar filtro de imagem" title="Filtro de imagem">
               <option value="raw">Pixel 1x</option>
               <option value="sharp2x" selected>Bilinear Afiada</option>
               <option value="sharp3x">xBR</option>
@@ -317,7 +317,7 @@
             class="toolbar-btn is-active"
             type="button"
             aria-pressed="true"
-            title="Correção de cor GBA/DS (reduz o brilho lavado e melhora a saturação original)"
+            title="Deixa as cores mais vivas e naturais"
           >
             Cor: GBA
           </button>
@@ -326,7 +326,7 @@
             Layout: Vertical
           </button>
 
-          <button id="nds-pause-btn" class="btn-xs hidden" type="button" title="Pausar ou retomar emulação Nintendo DS">
+          <button id="nds-pause-btn" class="btn-xs hidden" type="button" title="Pausar ou continuar o jogo">
             Pausar
           </button>
 
@@ -342,7 +342,7 @@
             Parceiro: Visível
           </button>
 
-          <div class="volume-control-group" title="Volume do emulador">
+          <div class="volume-control-group" title="Volume">
             <button id="volume-mute-btn" class="volume-mute-btn" type="button" aria-label="Silenciar ou ativar som" title="Silenciar / Ativar som">
               <svg id="volume-icon-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
@@ -355,7 +355,7 @@
                 <line x1="17" y1="9" x2="23" y2="15"></line>
               </svg>
             </button>
-            <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" step="1" value="60" aria-label="Volume do emulador" />
+            <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" step="1" value="60" aria-label="Volume" />
             <span id="volume-value" class="volume-value mono">60%</span>
           </div>
         </div>
@@ -439,7 +439,7 @@
           </label>
 
           <label id="lobby-cartridge-field" class="full-span">
-            Cartucho Base
+            Jogo
             <select id="input-game-version">
               <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
               <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
@@ -529,13 +529,13 @@
               <span><strong>Sem lendários</strong></span>
             </label>
             <label class="rand-seed-field full-span">
-              <span>Semente (Seed fixa da sala)</span>
-              <input id="rand-cfg-seed" type="text" placeholder="Gerada automaticamente ao criar a sala" maxlength="24" autocomplete="off" />
+              <span>Seed (opcional)</span>
+              <input id="rand-cfg-seed" type="text" placeholder="Gerada automaticamente se deixar vazio" maxlength="24" autocomplete="off" />
             </label>
           </div>
         </details>
 
-        <p class="lobby-inline-note">Um código fixo será gerado automaticamente após a criação da sala.</p>
+        <p class="lobby-inline-note">Um código será gerado ao criar a sala.</p>
 
         <div class="modal-footer">
           <button type="submit" class="btn-primary full-width">Criar Sala e Iniciar</button>
@@ -552,7 +552,7 @@
           <label class="full-span">
             Código da Sala
             <input id="input-room-id" class="code-entry-input" type="text" value="" placeholder="Ex.: EMR-5VV2-LHFC" maxlength="32" autocomplete="off" required />
-            <span id="room-code-hint" class="field-hint">O console (GBA ou DS), o cartucho e as regras são carregados automaticamente da sala.</span>
+            <span id="room-code-hint" class="field-hint">O jogo e as regras vêm da sala.</span>
           </label>
           <label class="full-span">
             Senha da Sala (se houver)
@@ -569,10 +569,10 @@
       <form id="edit-room-form" class="lobby-view hidden" data-lobby-view="edit">
         <div class="room-identity-grid">
           <div class="identity-item identity-code-item">
-            <span class="identity-label">Código Fixo</span>
+            <span class="identity-label">Código da Sala</span>
             <div class="identity-code-row">
               <strong id="edit-room-code" class="mono">—</strong>
-              <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código fixo da sala">Copiar</button>
+              <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar</button>
             </div>
           </div>
           <div class="identity-item">
@@ -580,7 +580,7 @@
             <strong id="edit-room-console">—</strong>
           </div>
           <div class="identity-item">
-            <span class="identity-label">Cartucho Base</span>
+            <span class="identity-label">Jogo</span>
             <strong id="edit-room-cartridge">—</strong>
           </div>
           <div class="identity-item">
@@ -588,7 +588,7 @@
             <strong id="edit-room-format">—</strong>
           </div>
           <div class="identity-item identity-randomizer-item">
-            <span class="identity-label">Randomizer (fixo na criação)</span>
+            <span class="identity-label">Randomizer</span>
             <strong id="edit-room-randomizer">—</strong>
           </div>
         </div>
@@ -666,7 +666,7 @@
       </div>
 
       <p class="muted">
-        Clique em qualquer botão abaixo e pressione a tecla desejada no teclado. As alterações são salvas automaticamente.
+        Clique em um botão e pressione a tecla desejada. As alterações são salvas automaticamente.
       </p>
 
       <div id="ff-mode-row" class="ff-mode-row">

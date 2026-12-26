@@ -184,8 +184,125 @@ function pickDistinctStarters(rng, pool, weakPool, powerScaled) {
 
 /**
  * Localiza e substitui os 3 iniciais (Bulbasaur=1, Charmander=4, Squirtle=7) nos scripts
- * do Laboratório do Prof. Carvalho em FireRed/LeafGreen (v1.0, v1.1 e traduções).
+ * do Laboratório do Prof. Carvalho em FireRed/LeafGreen (v1.0, v1.1, LeafGreen e traduções).
+ *
+ * Em FRLG oficial (`PalletTown_ProfessorOaksLab/scripts.inc`), as 3 Pokébolas gravam:
+ *   setvar PLAYER_STARTER_NUM, 0|1|2
+ *   setvar PLAYER_STARTER_SPECIES (VAR_TEMP_2), 1|7|4
+ *   setvar RIVAL_STARTER_SPECIES  (VAR_TEMP_3), 4|1|7
+ * Como VAR_TEMP_2 e VAR_TEMP_3 são reutilizadas em outros mapas, precisamos casar o
+ * triângulo exato dos 3 blocos próximos entre si (zero falsos positivos).
  */
+function findFrlgSetvarTriadTargets(patched, start, end) {
+  const EXPECTED_TRIADS = new Map([
+    ['0:1:4', { plr: 1, riv: 4 }],
+    ['1:7:1', { plr: 7, riv: 1 }],
+    ['2:4:7', { plr: 4, riv: 7 }]
+  ]);
+  const EXPECTED_PAIRS = new Map([
+    ['1:4', { plr: 1, riv: 4 }],
+    ['7:1', { plr: 7, riv: 1 }],
+    ['4:7', { plr: 4, riv: 7 }]
+  ]);
+
+  // 1) Procura a sequência de 15 bytes: setvar vNum,n; setvar vPlr,p; setvar vRiv,r
+  const triadHits = [];
+  for (let i = start; i + 15 <= end; i++) {
+    if (patched[i] !== 0x16 || patched[i + 2] !== 0x40) continue;
+    if (patched[i + 5] !== 0x16 || patched[i + 7] !== 0x40) continue;
+    if (patched[i + 10] !== 0x16 || patched[i + 12] !== 0x40) continue;
+
+    const vNum = patched[i + 1];
+    const vPlr = patched[i + 6];
+    const vRiv = patched[i + 11];
+    if (vPlr === vRiv || vNum === vPlr || vNum === vRiv) continue;
+
+    const nVal = readU16(patched, i + 3);
+    const pVal = readU16(patched, i + 8);
+    const rVal = readU16(patched, i + 13);
+    const key = `${nVal}:${pVal}:${rVal}`;
+    const expected = EXPECTED_TRIADS.get(key);
+    if (!expected) continue;
+
+    triadHits.push({
+      off: i,
+      groupKey: `${vNum}:${vPlr}:${vRiv}`,
+      key,
+      plrOff: i + 8,
+      plrSp: expected.plr,
+      rivOff: i + 13,
+      rivSp: expected.riv
+    });
+  }
+
+  for (let a = 0; a < triadHits.length; a++) {
+    const first = triadHits[a];
+    const cluster = new Map([[first.key, first]]);
+    for (let b = a + 1; b < triadHits.length; b++) {
+      const next = triadHits[b];
+      if (next.off - first.off > 0x800) break;
+      if (next.groupKey !== first.groupKey) continue;
+      if (!cluster.has(next.key)) cluster.set(next.key, next);
+    }
+    if (cluster.size === 3) {
+      const targets = [];
+      for (const hit of cluster.values()) {
+        targets.push({ off: hit.plrOff, sp: hit.plrSp });
+        targets.push({ off: hit.rivOff, sp: hit.rivSp });
+      }
+      return targets;
+    }
+  }
+
+  // 2) Fallback de 10 bytes: setvar vPlr,p; setvar vRiv,r (caso vNum esteja separado ou alterado)
+  const pairHits = [];
+  for (let i = start; i + 10 <= end; i++) {
+    if (patched[i] !== 0x16 || patched[i + 2] !== 0x40) continue;
+    if (patched[i + 5] !== 0x16 || patched[i + 7] !== 0x40) continue;
+
+    const vPlr = patched[i + 1];
+    const vRiv = patched[i + 6];
+    if (vPlr === vRiv) continue;
+
+    const pVal = readU16(patched, i + 3);
+    const rVal = readU16(patched, i + 8);
+    const key = `${pVal}:${rVal}`;
+    const expected = EXPECTED_PAIRS.get(key);
+    if (!expected) continue;
+
+    pairHits.push({
+      off: i,
+      groupKey: `${vPlr}:${vRiv}`,
+      key,
+      plrOff: i + 3,
+      plrSp: expected.plr,
+      rivOff: i + 8,
+      rivSp: expected.riv
+    });
+  }
+
+  for (let a = 0; a < pairHits.length; a++) {
+    const first = pairHits[a];
+    const cluster = new Map([[first.key, first]]);
+    for (let b = a + 1; b < pairHits.length; b++) {
+      const next = pairHits[b];
+      if (next.off - first.off > 0x800) break;
+      if (next.groupKey !== first.groupKey) continue;
+      if (!cluster.has(next.key)) cluster.set(next.key, next);
+    }
+    if (cluster.size === 3) {
+      const targets = [];
+      for (const hit of cluster.values()) {
+        targets.push({ off: hit.plrOff, sp: hit.plrSp });
+        targets.push({ off: hit.rivOff, sp: hit.rivSp });
+      }
+      return targets;
+    }
+  }
+
+  return null;
+}
+
 function patchFrlgStarters(patched, starters, scanStart = 0x168000, scanEnd = 0x16d000) {
   if (starters.length < 3) return 0;
   const starterMap = new Map([
@@ -199,46 +316,56 @@ function patchFrlgStarters(patched, starters, scanStart = 0x168000, scanEnd = 0x
 
   const patchTargets = [];
   const foundDirect = new Set();
-  const varValues = new Map(); // varLo -> Set of values assigned via setvar 0x40xx
-  const varOffsets = new Map(); // varLo -> Array<{ off, origSpecies }>
 
-  for (let i = start; i <= end; i++) {
-    const op = patched[i];
-    // showpokepic <species>, 10, 3  => 0x75 <spLo> <spHi> 0x0A 0x03
-    if (op === 0x75 && patched[i + 3] === 0x0a && patched[i + 4] === 0x03) {
-      const sp = readU16(patched, i + 1);
-      if (starterMap.has(sp)) {
-        patchTargets.push({ off: i + 1, sp });
-        foundDirect.add(sp);
-      }
+  // Estratégia principal (FRLG real): triângulo exato dos setvar das 3 Pokébolas
+  const triadTargets = findFrlgSetvarTriadTargets(patched, start, end);
+  if (triadTargets && triadTargets.length >= 6) {
+    for (const t of triadTargets) {
+      patchTargets.push(t);
+      foundDirect.add(t.sp);
     }
-    // givepokemon <species>, 5, 0, ... => 0x79 <spLo> <spHi> 0x05 0x00 0x00
-    if (op === 0x79 && patched[i + 3] === 0x05 && patched[i + 4] === 0x00 && patched[i + 5] === 0x00) {
-      const sp = readU16(patched, i + 1);
-      if (starterMap.has(sp)) {
-        patchTargets.push({ off: i + 1, sp });
-        foundDirect.add(sp);
-      }
-    }
-    // setvar 0x40xx, <value> => 0x16 <varLo> 0x40 <valLo> <valHi>
-    if (op === 0x16 && patched[i + 2] === 0x40) {
-      const varLo = patched[i + 1];
-      const val = readU16(patched, i + 3);
-      if (!varValues.has(varLo)) varValues.set(varLo, new Set());
-      varValues.get(varLo).add(val);
-      if (starterMap.has(val)) {
-        if (!varOffsets.has(varLo)) varOffsets.set(varLo, []);
-        varOffsets.get(varLo).push({ off: i + 3, sp: val });
-      }
-    }
-  }
+  } else {
+    // Fallback para scripts customizados / reescritos com opcodes literais
+    const varValues = new Map();
+    const varOffsets = new Map();
 
-  // Aceita variáveis temporárias que recebem EXATAMENTE {1, 4, 7} (ignora VAR_STARTER_MON que usa {0, 1, 2})
-  for (const [varLo, vals] of varValues.entries()) {
-    if (vals.has(1) && vals.has(4) && vals.has(7) && !vals.has(0) && !vals.has(2)) {
-      for (const item of varOffsets.get(varLo) || []) {
-        patchTargets.push(item);
-        foundDirect.add(item.sp);
+    for (let i = start; i <= end; i++) {
+      const op = patched[i];
+      // showpokepic <species>, 10, 3  => 0x75 <spLo> <spHi> 0x0A 0x03
+      if (op === 0x75 && patched[i + 3] === 0x0a && patched[i + 4] === 0x03) {
+        const sp = readU16(patched, i + 1);
+        if (starterMap.has(sp)) {
+          patchTargets.push({ off: i + 1, sp });
+          foundDirect.add(sp);
+        }
+      }
+      // givepokemon <species>, 5, 0, ... => 0x79 <spLo> <spHi> 0x05 0x00 0x00
+      if (op === 0x79 && patched[i + 3] === 0x05 && patched[i + 4] === 0x00 && patched[i + 5] === 0x00) {
+        const sp = readU16(patched, i + 1);
+        if (starterMap.has(sp)) {
+          patchTargets.push({ off: i + 1, sp });
+          foundDirect.add(sp);
+        }
+      }
+      // setvar 0x40xx, <value> => 0x16 <varLo> 0x40 <valLo> <valHi>
+      if (op === 0x16 && patched[i + 2] === 0x40) {
+        const varLo = patched[i + 1];
+        const val = readU16(patched, i + 3);
+        if (!varValues.has(varLo)) varValues.set(varLo, new Set());
+        varValues.get(varLo).add(val);
+        if (starterMap.has(val)) {
+          if (!varOffsets.has(varLo)) varOffsets.set(varLo, []);
+          varOffsets.get(varLo).push({ off: i + 3, sp: val });
+        }
+      }
+    }
+
+    for (const [varLo, vals] of varValues.entries()) {
+      if (vals.has(1) && vals.has(4) && vals.has(7) && !vals.has(0) && !vals.has(2)) {
+        for (const item of varOffsets.get(varLo) || []) {
+          patchTargets.push(item);
+          foundDirect.add(item.sp);
+        }
       }
     }
   }
@@ -493,7 +620,8 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
       } else {
         const count =
           patchFrlgStarters(patched, picked, 0x168000, 0x16d000) ||
-          patchFrlgStarters(patched, picked, 0x100000, Math.min(patched.length - 6, 0x240000));
+          patchFrlgStarters(patched, picked, 0x100000, Math.min(patched.length - 6, 0x800000)) ||
+          patchFrlgStarters(patched, picked, 0x100, patched.length - 6);
         if (count > 0) {
           startersPatched = count;
           starterIds = picked.map((p) => p.natId);
@@ -518,7 +646,7 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
     startersPatched,
     starterIds,
     gameName: header.gameName,
-    ...(!applied ? { reason: 'Tabelas de encontros, treinadores e iniciais não localizadas nesta ROM.' } : {})
+    ...(!applied ? { reason: 'versão da ROM incompatível' } : {})
   };
 }
 

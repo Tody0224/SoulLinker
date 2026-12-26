@@ -421,15 +421,18 @@ class SoulLinkApp {
       if (isNds) {
         statusPill.textContent = this.ndsRomLoaded
           ? (this.ndsBridge?.romHeader?.gameName || this.ndsBridge?.romName?.replace(/\.nds$/i, '') || 'Nintendo DS')
-          : 'Sem cartucho .nds';
+          : 'Nenhum jogo';
       } else if (!this.romLoaded) {
-        statusPill.textContent = 'Sem cartucho';
+        statusPill.textContent = 'Nenhum jogo';
       }
     }
 
     if (isNds) {
       const sourceCaption = document.getElementById('rom-source-caption');
-      if (sourceCaption) sourceCaption.textContent = 'Catálogo Unova · Gen 5';
+      if (sourceCaption) {
+        sourceCaption.textContent = '';
+        sourceCaption.classList.add('hidden');
+      }
     }
     this.applyShader(this.activeShaderId, { persist: false });
   }
@@ -919,7 +922,7 @@ class SoulLinkApp {
       shaderSelect.value = this.activeShaderId;
       shaderSelect.addEventListener('change', () => {
         const preset = this.applyShader(shaderSelect.value);
-        this.showToast(`Shader aplicado: ${preset.name}.`, 'info');
+        this.showToast(`Filtro aplicado: ${preset.name}.`, 'info');
         this.getActiveBridge()?.canvas?.focus();
       });
     }
@@ -932,8 +935,8 @@ class SoulLinkApp {
         const sys = this.activeConsole === 'nds' ? 'DS' : 'GBA';
         this.showToast(
           preset.colorCorrection
-            ? `Correção de cor ${sys} ativada.`
-            : 'Correção de cor desativada (cores originais).',
+            ? `Cores ${sys} ativadas.`
+            : 'Cores originais ativadas.',
           'info'
         );
         this.getActiveBridge()?.canvas?.focus();
@@ -1241,13 +1244,13 @@ class SoulLinkApp {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
       if (this.isNdsMode()) {
         if (!this.ndsBridge.isReady()) {
-          return this.showToast('Carregue primeiro uma ROM .nds para importar o save.', 'warning');
+          return this.showToast('Abra um jogo .nds primeiro.', 'warning');
         }
         ndsSavInput?.click();
         return;
       }
       if (this.bridge.mode !== 'WASM') {
-        return this.showToast('Carregue primeiro uma ROM .gba no emulador para importar o save.', 'warning');
+        return this.showToast('Abra um jogo .gba primeiro.', 'warning');
       }
       savInput.click();
     });
@@ -1257,7 +1260,7 @@ class SoulLinkApp {
       const ok = await this.bridge.importSaveFile(file);
       if (ok) this.monitor.resetTracking();
       this.showToast(
-        ok ? 'Save (.sav) carregado e console reiniciado.' : 'Não foi possível importar o arquivo .sav.',
+        ok ? 'Save carregado.' : 'Não foi possível carregar este save.',
         ok ? 'info' : 'danger'
       );
       e.target.value = '';
@@ -1269,7 +1272,7 @@ class SoulLinkApp {
         if (!file) return;
         const ok = await this.ndsBridge.importSaveFile(file);
         this.showToast(
-          ok ? 'Save Nintendo DS (.sav) carregado e cartucho reiniciado.' : 'Não foi possível importar o arquivo .sav.',
+          ok ? 'Save carregado.' : 'Não foi possível carregar este save.',
           ok ? 'info' : 'danger'
         );
         e.target.value = '';
@@ -1280,9 +1283,9 @@ class SoulLinkApp {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
       const ok = this.getActiveBridge().exportSaveFile();
       if (!ok) {
-        this.showToast('Nenhum arquivo .sav disponível no cartucho ainda.', 'warning');
+        this.showToast('Nenhum save disponível ainda.', 'warning');
       } else {
-        this.showToast('Save (.sav) exportado com sucesso.', 'info');
+        this.showToast('Save exportado.', 'info');
       }
     });
 
@@ -1410,11 +1413,16 @@ class SoulLinkApp {
     const sourceCaption = document.getElementById('rom-source-caption');
     if (statusPill) statusPill.textContent = romTitle;
     if (sourceCaption) {
-      sourceCaption.textContent = info.randomizerResult?.applied
-        ? `Randomizer (${info.randomizerResult.seed})`
-        : this.room?.randomizer?.enabled
-          ? `Unova · Seed ${this.room.randomizer.seed}`
-          : 'Catálogo Unova · Gen 5';
+      if (info.randomizerResult?.applied) {
+        sourceCaption.textContent = `Randomizer · ${info.randomizerResult.seed}`;
+        sourceCaption.classList.remove('hidden');
+      } else if (this.room?.randomizer?.enabled) {
+        sourceCaption.textContent = `Seed · ${this.room.randomizer.seed}`;
+        sourceCaption.classList.remove('hidden');
+      } else {
+        sourceCaption.textContent = '';
+        sourceCaption.classList.add('hidden');
+      }
     }
 
     if (info.randomizerResult?.applied) {
@@ -1422,16 +1430,16 @@ class SoulLinkApp {
       if (info.randomizerResult.routesPatched > 0) ndsParts.push(`${info.randomizerResult.routesPatched} rotas`);
       if (info.randomizerResult.trainersPatched > 0) ndsParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
       this.showToast(
-        `Randomizer NDS aplicado (Seed: ${info.randomizerResult.seed}) — ${ndsParts.join(' e ')} randomizados no cartucho!`,
+        `Randomizer ativo — ${ndsParts.join(' e ')} alterados.`,
         'info'
       );
     } else if (this.room?.randomizer?.enabled) {
       this.showToast(
-        `${romTitle} carregado com catálogo Randomizer de Unova (Seed: ${this.room.randomizer.seed}).`,
+        `${romTitle} pronto para jogar.`,
         'info'
       );
     } else {
-      this.showToast(`${romTitle} carregado no Nintendo DS — use o teclado e toque na tela inferior.`, 'info');
+      this.showToast(`${romTitle} pronto para jogar.`, 'info');
     }
     this.applyShader(this.activeShaderId, { persist: false });
     this.ndsBridge.canvas?.focus();
@@ -1477,52 +1485,57 @@ class SoulLinkApp {
 
         if (statusPill) statusPill.textContent = romTitle;
         if (sourceCaption) {
-          sourceCaption.textContent = summary.encountersFromRom
-            ? `${summary.routesDiscovered} rotas lidas da ROM`
-            : 'Catálogo offline';
-        }
-
-        if (summary.encountersFromRom) {
-          this.showToast(
-            `${romTitle} identificado — ${summary.routesDiscovered} rotas e sprites extraídos direto da ROM.`,
-            'info'
-          );
-        } else {
-          this.showToast(`${romTitle} carregado com catálogo offline.`, 'info');
+          sourceCaption.textContent = '';
+          sourceCaption.classList.add('hidden');
         }
       } catch {
         this.romCatalog = null;
         this.monitor.setRomCatalog(null);
         if (statusPill) statusPill.textContent = romTitle;
-        if (sourceCaption) sourceCaption.textContent = 'Catálogo offline';
+        if (sourceCaption) {
+          sourceCaption.textContent = '';
+          sourceCaption.classList.add('hidden');
+        }
       }
     } else {
       this.romCatalog = null;
       this.monitor.setRomCatalog(null);
       if (statusPill) statusPill.textContent = romTitle;
-      if (sourceCaption) sourceCaption.textContent = 'Catálogo offline';
+      if (sourceCaption) {
+        sourceCaption.textContent = '';
+        sourceCaption.classList.add('hidden');
+      }
     }
 
     if (info.randomizerResult?.applied) {
       if (sourceCaption) {
-        sourceCaption.textContent = `Randomizer (${info.randomizerResult.seed})`;
+        sourceCaption.textContent = `Randomizer · ${info.randomizerResult.seed}`;
+        sourceCaption.classList.remove('hidden');
       }
       const gbaParts = [];
       if (info.randomizerResult.routesPatched > 0) gbaParts.push(`${info.randomizerResult.routesPatched} rotas`);
       if (info.randomizerResult.trainersPatched > 0) gbaParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
       if (info.randomizerResult.startersPatched > 0) gbaParts.push('3 iniciais');
+      const missingParts = [];
+      if (this.room?.randomizer?.wildEncounters !== false && info.randomizerResult.routesPatched === 0) missingParts.push('selvagens');
+      if (this.room?.randomizer?.trainers !== false && info.randomizerResult.trainersPatched === 0) missingParts.push('treinadores');
+      if (this.room?.randomizer?.starters !== false && info.randomizerResult.startersPatched === 0) missingParts.push('iniciais');
+      const missingNote = missingParts.length ? ` (${missingParts.join(', ')} não encontrados nesta versão)` : '';
       this.showToast(
-        `Randomizer GBA aplicado (Seed: ${info.randomizerResult.seed}) — ${gbaParts.join(', ')} randomizados!`,
-        'info'
+        `Randomizer ativo — ${gbaParts.join(', ')} alterados${missingNote}.`,
+        missingParts.length ? 'warning' : 'info'
       );
     } else if (this.room?.randomizer?.enabled && info.randomizerResult && !info.randomizerResult.applied) {
       if (sourceCaption) {
-        sourceCaption.textContent = 'Randomizer não aplicado';
+        sourceCaption.textContent = '';
+        sourceCaption.classList.add('hidden');
       }
       this.showToast(
-        `Aviso: não foi possível randomizar esta ROM GBA (${info.randomizerResult.reason || 'tabela incompatível'}). O jogo foi carregado original.`,
+        `Aviso: não foi possível randomizar esta ROM GBA (${info.randomizerResult.reason || 'versão incompatível'}).`,
         'warning'
       );
+    } else {
+      this.showToast(`${romTitle} pronto para jogar.`, 'info');
     }
     this.applyShader(this.activeShaderId, { persist: false });
     this.bridge.canvas?.focus();
@@ -2698,12 +2711,12 @@ class SoulLinkApp {
             </div>
             <p class="muted">${
               rand.enabled
-                ? `Fixado na criação · ${[
+                ? `${[
                     rand.wildEncounters ? 'Selvagens' : null,
                     rand.trainers ? 'Treinadores' : null,
                     !this.isNdsMode() && rand.starters ? 'Iniciais' : null
-                  ].filter(Boolean).join(', ') || 'Personalizado'} · ${rand.powerScaled ? 'Força equilibrada' : 'Pool livre'} · ${rand.banLegendaries ? 'Sem lendários' : 'Lendários liberados'}.`
-                : 'Desativado na criação desta sala. Para ativar o Randomizer, crie uma nova sala.'
+                  ].filter(Boolean).join(', ') || 'Ativo'} · ${rand.powerScaled ? 'Força equilibrada' : 'Aleatório'} · ${rand.banLegendaries ? 'Sem lendários' : 'Com lendários'}.`
+                : 'Desativado nesta sala.'
             }</p>
           </div>
         </div>
