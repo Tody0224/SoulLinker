@@ -592,4 +592,35 @@ test('Co-op backend rooms remove team structures completely while competitive ro
   assert.ok(serializedVs.teamRoutes.B);
 });
 
+test('sweepIdleRooms evicts disconnected idle rooms while preserving active rooms and Gen3RomCatalog.dispose frees memory', () => {
+  const idleRoom = serverApi.getOrCreateRoom('unit-idle-gc', { format: 'coop2_story', gameVersion: 'emerald' });
+  idleRoom.lastActivityAt = Date.now() - 10 * 60 * 60 * 1000;
+
+  const activeRoom = serverApi.getOrCreateRoom('unit-active-gc', { format: 'coop2_story', gameVersion: 'emerald' });
+  activeRoom.lastActivityAt = Date.now() - 10 * 60 * 60 * 1000;
+  activeRoom.players.push({ id: 'live-p1', name: 'May', connected: true });
+
+  const evicted = serverApi.sweepIdleRooms(Date.now(), 60 * 60 * 1000);
+  assert.ok(evicted >= 1);
+  assert.equal(serverApi.rooms.has(idleRoom.id), false);
+  assert.equal(serverApi.rooms.has(activeRoom.id), true);
+
+  serverApi.rooms.delete(activeRoom.id);
+
+  const tinyRom = new Uint8Array(0x200);
+  const catalog = new Gen3RomCatalog(tinyRom);
+  catalog._maxSpriteCache = 3;
+  catalog.getSpriteDataUrl(1);
+  catalog.getSpriteDataUrl(4);
+  catalog.getSpriteDataUrl(7);
+  catalog.getSpriteDataUrl(25);
+  assert.equal(catalog._spriteCache.size, 3);
+  assert.equal(catalog._spriteCache.has(1), false);
+  assert.equal(catalog._spriteCache.has(25), true);
+
+  catalog.dispose();
+  assert.equal(catalog.rom, null);
+  assert.equal(catalog._spriteCache.size, 0);
+});
+
 

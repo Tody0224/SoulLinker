@@ -55,6 +55,8 @@ export class Gen3MemoryMonitor {
     this.pcScanCounter = 0;
     this.romCatalog = null;
     this._lastPoseCoords = null;
+    this._decBuf = new Uint8Array(48);
+    this._decView = new DataView(this._decBuf.buffer);
   }
 
   setGameVersion(version) {
@@ -99,12 +101,12 @@ export class Gen3MemoryMonitor {
     if (isBadEgg || !hasSpecies) return null;
 
     const storedChecksum = view.getUint16(0x1C, true);
-    const nicknameBytes = bytes.slice(0x08, 0x12);
+    const nicknameBytes = bytes.subarray(0x08, 0x12);
     const nickname = decodeGbaString(nicknameBytes);
 
     const key = (pid ^ otId) >>> 0;
-    const decrypted = new Uint8Array(48);
-    const decView = new DataView(decrypted.buffer);
+    const decrypted = this._decBuf;
+    const decView = this._decView;
 
     for (let i = 0; i < 48; i += 4) {
       const encWord = view.getUint32(0x20 + i, true);
@@ -232,9 +234,8 @@ export class Gen3MemoryMonitor {
     const header = this.bridge.readBytes(sb1Addr, 6);
     if (!header || header.length < 6) return null;
 
-    const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
-    let x = view.getInt16(0x00, true);
-    let y = view.getInt16(0x02, true);
+    let x = ((header[0x00] | (header[0x01] << 8)) << 16) >> 16;
+    let y = ((header[0x02] | (header[0x03] << 8)) << 16) >> 16;
     const mapGroup = header[0x04];
     const mapNum = header[0x05];
 
@@ -250,9 +251,8 @@ export class Gen3MemoryMonitor {
       if (obj && obj.length >= 0x19) {
         const active = (obj[0] & 0x01) !== 0;
         if (active) {
-          const objView = new DataView(obj.buffer, obj.byteOffset, obj.byteLength);
-          const curX = objView.getInt16(0x10, true) - 7;
-          const curY = objView.getInt16(0x12, true) - 7;
+          const curX = (((obj[0x10] | (obj[0x11] << 8)) << 16) >> 16) - 7;
+          const curY = (((obj[0x12] | (obj[0x13] << 8)) << 16) >> 16) - 7;
           if (curX >= 0 && curY >= 0 && curX <= 512 && curY <= 512) {
             x = curX;
             y = curY;

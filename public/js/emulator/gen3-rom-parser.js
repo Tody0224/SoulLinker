@@ -927,15 +927,11 @@ export function trimRgbaSpriteToSquare(decoded) {
   const padX = Math.floor((box - cw) / 2);
   const padY = Math.floor((box - ch) / 2);
 
+  const rowBytes = cw * 4;
   for (let y = 0; y < ch; y++) {
-    for (let x = 0; x < cw; x++) {
-      const srcIdx = ((minY + y) * width + (minX + x)) * 4;
-      const dstIdx = ((padY + y) * box + (padX + x)) * 4;
-      out[dstIdx] = pixels[srcIdx];
-      out[dstIdx + 1] = pixels[srcIdx + 1];
-      out[dstIdx + 2] = pixels[srcIdx + 2];
-      out[dstIdx + 3] = pixels[srcIdx + 3];
-    }
+    const srcStart = ((minY + y) * width + minX) * 4;
+    const dstStart = ((padY + y) * box + padX) * 4;
+    out.set(pixels.subarray(srcStart, srcStart + rowBytes), dstStart);
   }
 
   return { width: box, height: box, pixels: out };
@@ -981,6 +977,9 @@ export class Gen3RomCatalog {
     this.encountersFromRom = Object.keys(this.routesById).length > 0;
 
     this._spriteCache = new Map();
+    this._maxSpriteCache = 160;
+    this._scratchCanvas = null;
+    this._scratchCtx = null;
   }
 
   getSpeciesName(nationalId) {
@@ -1039,22 +1038,32 @@ export class Gen3RomCatalog {
   getSpriteDataUrl(nationalId) {
     if (!nationalId) return '';
     if (this._spriteCache.has(nationalId)) {
-      return this._spriteCache.get(nationalId);
+      const cached = this._spriteCache.get(nationalId);
+      // Promove item acessado recentemente no LRU
+      this._spriteCache.delete(nationalId);
+      this._spriteCache.set(nationalId, cached);
+      return cached;
     }
 
     let dataUrl = '';
     try {
-      const rawDecoded =
-        extractSpeciesFrontSpritePixels(this.rom, this.spriteTables, nationalId) ||
-        extractSpeciesIconPixels(this.rom, this.spriteTables, nationalId);
+      const rawDecoded = this.rom
+        ? extractSpeciesFrontSpritePixels(this.rom, this.spriteTables, nationalId) ||
+          extractSpeciesIconPixels(this.rom, this.spriteTables, nationalId)
+        : null;
       const decoded = trimRgbaSpriteToSquare(rawDecoded) || rawDecoded;
       if (decoded && typeof document !== 'undefined') {
-        const canvas = document.createElement('canvas');
-        canvas.width = decoded.width;
-        canvas.height = decoded.height;
-        const ctx = canvas.getContext('2d');
+        if (!this._scratchCanvas) {
+          this._scratchCanvas = document.createElement('canvas');
+          this._scratchCtx = this._scratchCanvas.getContext('2d');
+        }
+        const canvas = this._scratchCanvas;
+        if (canvas.width !== decoded.width || canvas.height !== decoded.height) {
+          canvas.width = decoded.width;
+          canvas.height = decoded.height;
+        }
         const imgData = new ImageData(decoded.pixels, decoded.width, decoded.height);
-        ctx.putImageData(imgData, 0, 0);
+        this._scratchCtx.putImageData(imgData, 0, 0);
         dataUrl = canvas.toDataURL('image/png');
       }
     } catch {
@@ -1065,8 +1074,23 @@ export class Gen3RomCatalog {
       dataUrl = buildFallbackSpriteSvg(nationalId, this.getSpeciesName(nationalId));
     }
 
+    if (this._spriteCache.size >= this._maxSpriteCache) {
+      const oldestKey = this._spriteCache.keys().next().value;
+      if (oldestKey !== undefined) this._spriteCache.delete(oldestKey);
+    }
     this._spriteCache.set(nationalId, dataUrl);
     return dataUrl;
+  }
+
+  dispose() {
+    this._spriteCache.clear();
+    if (this._scratchCanvas) {
+      this._scratchCanvas.width = 0;
+      this._scratchCanvas.height = 0;
+      this._scratchCanvas = null;
+      this._scratchCtx = null;
+    }
+    this.rom = null;
   }
 
   getSummary() {

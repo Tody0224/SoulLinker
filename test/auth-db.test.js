@@ -136,3 +136,39 @@ test('PostgreSQL repository issues parameterized queries for users, rooms, and h
   assert.ok(deleteCall);
   assert.deepEqual(deleteCall.params, ['soul-test']);
 });
+
+test('PostgreSQL repository coalesces concurrent init, indexes updated_at, bounds loadAllRooms, and prunes stale rooms', async () => {
+  const queries = [];
+  let ddlCount = 0;
+  const fakePool = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (sql.includes('CREATE TABLE IF NOT EXISTS users')) {
+        ddlCount++;
+        return { rows: [] };
+      }
+      if (sql.includes('DELETE FROM rooms WHERE updated_at < $1')) {
+        return { rowCount: 3, rows: [] };
+      }
+      return { rows: [] };
+    }
+  };
+
+  const repo = createRepository({
+    connectionString: 'postgresql://user:pass@ep-fake.neon.tech/neondb?sslmode=require',
+    pool: fakePool
+  });
+
+  await Promise.all([repo.init(), repo.init(), repo.init()]);
+  assert.equal(ddlCount, 1);
+  assert.ok(queries[0].sql.includes('rooms_updated_at_idx'));
+
+  await repo.loadAllRooms(50);
+  const loadCall = queries.find((q) => q.sql.includes('LIMIT $1'));
+  assert.ok(loadCall);
+  assert.deepEqual(loadCall.params, [50]);
+
+  const pruned = await repo.pruneInactiveRooms(7 * 24 * 60 * 60 * 1000);
+  assert.equal(pruned, 3);
+});
+

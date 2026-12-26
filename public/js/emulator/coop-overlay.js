@@ -148,6 +148,8 @@ export class CoopOverworldOverlay {
     this.gameVersion = 'emerald';
     this.enabled = true;
     this._rafId = null;
+    this._canvasDirty = false;
+    this._interpPose = { mapGroup: 0, mapNum: 0, x: 0, y: 0 };
   }
 
   setGameVersion(version) {
@@ -217,19 +219,28 @@ export class CoopOverworldOverlay {
   render() {
     if (!this.ctx || !this.canvas) return false;
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, GBA_SCREEN_W, GBA_SCREEN_H);
 
     if (!this.enabled || !this.localPose || this.localPose.inBattle || this.partners.size === 0) {
+      if (this._canvasDirty) {
+        ctx.clearRect(0, 0, GBA_SCREEN_W, GBA_SCREEN_H);
+        this._canvasDirty = false;
+      }
       return false;
     }
+
+    ctx.clearRect(0, 0, GBA_SCREEN_W, GBA_SCREEN_H);
+    this._canvasDirty = true;
 
     const now = Date.now();
     ctx.imageSmoothingEnabled = false;
     let stillInterpolating = false;
 
-    for (const partner of this.partners.values()) {
-      // Remove parceiros inativos há mais de 12 segundos
-      if (now - partner.updatedAt > 12000) continue;
+    for (const [partnerId, partner] of this.partners.entries()) {
+      // Remove parceiros inativos há mais de 15 segundos para evitar acúmulo em memória
+      if (now - partner.updatedAt > 15000) {
+        this.partners.delete(partnerId);
+        continue;
+      }
 
       // Interpolação suave em tiles para deslocamento fluido a 60fps
       partner.renderX += (partner.pose.x - partner.renderX) * 0.28;
@@ -245,8 +256,11 @@ export class CoopOverworldOverlay {
         stillInterpolating = true;
       }
 
-      const interpPose = { ...partner.pose, x: partner.renderX, y: partner.renderY };
-      const pos = computePartnerScreenPosition(this.localPose, interpPose);
+      this._interpPose.mapGroup = partner.pose.mapGroup;
+      this._interpPose.mapNum = partner.pose.mapNum;
+      this._interpPose.x = partner.renderX;
+      this._interpPose.y = partner.renderY;
+      const pos = computePartnerScreenPosition(this.localPose, this._interpPose);
       if (!pos.sameMap) continue;
 
       if (pos.visible) {

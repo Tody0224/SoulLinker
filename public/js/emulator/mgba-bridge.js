@@ -241,12 +241,10 @@ export class MgbaBridge {
     this.module = null;
     this.wasmMemory = null;
     this._heapU8 = null;
-    this.mode = 'IDLE'; // 'IDLE' | 'WASM' | 'SANDBOX'
+    this.mode = 'IDLE'; // 'IDLE' | 'WASM'
     this.romLoaded = false;
     this.romName = '';
     this.romHash = '';
-    this.virtualRam = new Uint8Array(0x04000000);
-    this.sandboxParty = [];
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
@@ -502,10 +500,6 @@ export class MgbaBridge {
           } catch {}
         }, 16);
       }
-    } else if (this.mode === 'SANDBOX') {
-      this.renderSandboxScreen(
-        speed > 1 ? `Fast Forward ATIVO (${speed}x) — Monitor de RAM & Soul Link` : 'Monitor de RAM & Soul Link Ativo'
-      );
     }
 
     this.onFastForwardChange(this.fastForwardSpeed);
@@ -711,7 +705,6 @@ export class MgbaBridge {
 
         this.mode = 'WASM';
         this.romLoaded = true;
-        this.hideSandboxOverlay();
         this.canvas.focus();
 
         if (this.fastForwardSpeed > 1) {
@@ -720,25 +713,16 @@ export class MgbaBridge {
 
         return { mode: 'WASM', romName: this.romName, romHash: this.romHash, romBytes: bytes };
       } catch (err) {
-        console.warn('[mGBA Bridge] Falha ao iniciar core WASM, usando fallback Sandbox:', err);
         this.stopMainLoopSafely();
+        this.mode = 'IDLE';
+        this.romLoaded = false;
+        throw new Error(`Falha ao iniciar a ROM no emulador mGBA: ${err?.message || err}`);
       }
     }
 
-    this.mode = 'SANDBOX';
-    this.romLoaded = true;
-    this.renderSandboxScreen();
-    return { mode: 'SANDBOX', romName: this.romName, romHash: this.romHash, romBytes: bytes };
-  }
-
-  activateSandboxDemo(romLabel = 'Pokemon_Emerald.gba') {
-    this.stopMainLoopSafely();
-    this.romName = romLabel;
-    this.romHash = 'demo-emerald-sha1-9f84c2a1b7e0';
-    this.mode = 'SANDBOX';
-    this.romLoaded = true;
-    this.renderSandboxScreen();
-    return { mode: 'SANDBOX', romName: this.romName, romHash: this.romHash };
+    this.mode = 'IDLE';
+    this.romLoaded = false;
+    throw new Error('O núcleo do emulador mGBA não está disponível neste navegador.');
   }
 
   isReady() {
@@ -1020,10 +1004,8 @@ export class MgbaBridge {
         // Zero-copy view: evita milhares de alocações/GC por segundo durante a emulação
         return heap.subarray(ptr, ptr + length);
       }
-      return null;
     }
-    const offset = gbaAddress & 0x00FFFFFF;
-    return this.virtualRam.subarray(offset, offset + length);
+    return null;
   }
 
   writeBytes(gbaAddress, data) {
@@ -1032,50 +1014,7 @@ export class MgbaBridge {
       const ptr = this.resolveWasmPointer(gbaAddress);
       if (ptr > 0 && ptr + data.length <= heap.length) {
         heap.set(data, ptr);
-        return;
       }
     }
-    const offset = gbaAddress & 0x00FFFFFF;
-    this.virtualRam.set(data, offset);
-  }
-
-  renderSandboxScreen(statusLine = 'Monitor de RAM & Soul Link Ativo') {
-    const wrapper = this.canvas?.parentElement;
-    if (!wrapper) return;
-
-    let overlay = document.getElementById('sandbox-screen-overlay');
-    if (!overlay) {
-      overlay = document.createElement('div');
-      overlay.id = 'sandbox-screen-overlay';
-      overlay.className = 'sandbox-screen-overlay';
-      wrapper.appendChild(overlay);
-    }
-
-    const ffTag = this.fastForwardSpeed > 1 ? ` • FF ${this.fastForwardSpeed}x` : '';
-
-    overlay.innerHTML = `
-      <div class="sandbox-frame">
-        <div class="sandbox-title">EMERALD SOUL LINK ENGINE</div>
-        <div class="sandbox-rom">ROM: ${this._escapeHtml(this.romName || 'Nenhuma ROM')}</div>
-        <div class="sandbox-mode">MODO: ${this._escapeHtml(this.mode)}${this._escapeHtml(ffTag)}</div>
-        <div class="sandbox-status">${this._escapeHtml(statusLine)}</div>
-      </div>
-    `;
-    overlay.classList.remove('hidden');
-  }
-
-  hideSandboxOverlay() {
-    const overlay = document.getElementById('sandbox-screen-overlay');
-    if (overlay) {
-      overlay.classList.add('hidden');
-    }
-  }
-
-  _escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
   }
 }

@@ -123,10 +123,28 @@ class SoulLinkApp {
     this.updateVolumeUi(this.bridge.volume, this.bridge.muted);
     this.cachedBadges = 0;
     this.lastSoloPosePollAt = 0;
+    this._routeNameMapCache = new Map();
     this.socket.connect();
 
-    setInterval(() => this.pollRam(), 750);
-    setInterval(() => this.pollCoopPose(), 100);
+    this._pollRamTimer = setInterval(() => this.pollRam(), 750);
+    this._pollPoseTimer = setInterval(() => this.pollCoopPose(), 100);
+
+    window.addEventListener('pagehide', () => this.dispose());
+  }
+
+  dispose() {
+    if (this._pollRamTimer) {
+      clearInterval(this._pollRamTimer);
+      this._pollRamTimer = null;
+    }
+    if (this._pollPoseTimer) {
+      clearInterval(this._pollPoseTimer);
+      this._pollPoseTimer = null;
+    }
+    this.coopOverlay?.stop();
+    this.bridge?.stopMainLoopSafely();
+    this.romCatalog?.dispose();
+    this.partnerStates.clear();
   }
 
   isRoomCoop() {
@@ -191,11 +209,22 @@ class SoulLinkApp {
     return buildFallbackSpriteSvg(speciesId, label || getSpeciesName(speciesId));
   }
 
+  getRouteNameMap(gameVersion) {
+    const key = gameVersion || 'emerald';
+    if (!this._routeNameMapCache.has(key)) {
+      const map = new Map();
+      for (const r of getRoutesForGame(key)) {
+        map.set(r.id, r.name);
+      }
+      this._routeNameMapCache.set(key, map);
+    }
+    return this._routeNameMapCache.get(key);
+  }
+
   getRouteNameById(routeId) {
     if (routeId === null || routeId === undefined) return 'Mapa desconhecido';
-    const routes = getRoutesForGame(this.getActiveGameVersion());
-    const found = routes.find((r) => r.id === Number(routeId));
-    return found ? found.name : `Rota #${routeId}`;
+    const map = this.getRouteNameMap(this.getActiveGameVersion());
+    return map.get(Number(routeId)) || `Rota #${routeId}`;
   }
 
   bindUiEvents() {
@@ -442,9 +471,18 @@ class SoulLinkApp {
     romInput.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      this.monitor.resetTracking();
-      const info = await this.bridge.loadRomFile(file);
-      this.onRomReady(info);
+      try {
+        this.monitor.resetTracking();
+        const info = await this.bridge.loadRomFile(file);
+        this.onRomReady(info);
+      } catch (err) {
+        this.showToast(
+          err?.message || 'Não foi possível iniciar o emulador com esta ROM .gba.',
+          'danger'
+        );
+      } finally {
+        e.target.value = '';
+      }
     });
 
     const savInput = document.getElementById('sav-file-input');
@@ -464,13 +502,6 @@ class SoulLinkApp {
         ok ? 'Save (.sav) carregado e console reiniciado.' : 'Não foi possível importar o arquivo .sav.',
         ok ? 'info' : 'danger'
       );
-    });
-
-    document.getElementById('demo-rom-btn').addEventListener('click', () => {
-      const info = this.bridge.activateSandboxDemo(
-        this.room?.gameVersion === 'firered' ? 'Pokemon_FireRed.gba' : 'Pokemon_Emerald.gba'
-      );
-      this.onRomReady(info);
     });
 
     document.getElementById('export-sav-btn').addEventListener('click', () => {
@@ -603,6 +634,11 @@ class SoulLinkApp {
     const sourceCaption = document.getElementById('rom-source-caption');
     let romTitle = info.romName.replace(/\.gba$/i, '');
 
+    if (this.romCatalog) {
+      this.romCatalog.dispose();
+      this.romCatalog = null;
+    }
+
     if (info.romBytes && info.romBytes.length >= 192) {
       try {
         this.romCatalog = new Gen3RomCatalog(info.romBytes);
@@ -636,8 +672,8 @@ class SoulLinkApp {
     } else {
       this.romCatalog = null;
       this.monitor.setRomCatalog(null);
-      if (statusPill) statusPill.textContent = `${romTitle} (Sandbox)`;
-      if (sourceCaption) sourceCaption.textContent = 'Modo Sandbox';
+      if (statusPill) statusPill.textContent = romTitle;
+      if (sourceCaption) sourceCaption.textContent = 'Catálogo offline';
     }
 
     this.bridge.canvas?.focus();
@@ -683,7 +719,7 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (!this.room || !this.bridge.isReady()) return;
+    if (!this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
     // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose para evitar scans extras
     if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null) return;
 
@@ -767,8 +803,11 @@ class SoulLinkApp {
     let activeSameMap = null;
     let activeElsewhere = null;
 
-    for (const p of this.partnerStates.values()) {
-      if (now - p.updatedAt > 12000) continue;
+    for (const [id, p] of this.partnerStates.entries()) {
+      if (now - p.updatedAt > 15000) {
+        this.partnerStates.delete(id);
+        continue;
+      }
       const sameMap =
         this.localPose &&
         this.localPose.mapGroup === p.pose.mapGroup &&
@@ -795,23 +834,22 @@ class SoulLinkApp {
   }
 
   pollRam() {
-    if (!this.room || !this.bridge.isReady()) return;
+    if (!this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
     if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
       this.monitor.setGameVersion(this.bridge.detectedLayout.version);
       this.coopOverlay.setGameVersion(this.bridge.detectedLayout.version);
     }
-    const routes = getRoutesForGame(this.getActiveGameVersion());
+    const routeNameMap = this.getRouteNameMap(this.getActiveGameVersion());
 
     const state = this.monitor.tick(this.room.rules, {
       onViolation: (detail) => {
         this.socket.send({ type: 'RULE_VIOLATION', detail });
       },
       onNewCapture: (mon) => {
-        const routeObj = routes.find((r) => r.id === mon.routeId);
         this.socket.send({
           type: 'ROUTE_ENCOUNTER',
           routeId: mon.routeId,
-          routeName: routeObj?.name || `Rota #${mon.routeId}`,
+          routeName: routeNameMap.get(mon.routeId) || `Rota #${mon.routeId}`,
           status: 'CAPTURED',
           pokemon: mon
         });

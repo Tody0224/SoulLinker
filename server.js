@@ -2,10 +2,17 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { WebSocketServer } = require('ws');
+const { hashPassword, verifyPassword } = require('./auth');
+const { createRepository } = require('./db');
 
 const PORT = Number(process.env.PORT) || 3000;
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.resolve(__dirname, 'public');
+const ROOM_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2h sem jogadores conectados -> libera RAM
+const PERSIST_DEBOUNCE_MS = 1500;
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.wasm']);
+const IMMUTABLE_EXTS = new Set(['.wasm', '.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ico']);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -60,13 +67,64 @@ const DEFAULT_RULES = {
 };
 
 const rooms = new Map();
+const pendingPersistTimers = new Map();
+const dbRepo = process.env.DATABASE_URL ? createRepository() : null;
+let cachedWasmAvailable = null;
 
 function checkWasmCoreAvailable() {
+  if (cachedWasmAvailable !== null) return cachedWasmAvailable;
   const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'mgba');
-  return (
+  cachedWasmAvailable =
     fs.existsSync(path.join(vendorDir, 'mgba.js')) &&
-    fs.existsSync(path.join(vendorDir, 'mgba.wasm'))
-  );
+    fs.existsSync(path.join(vendorDir, 'mgba.wasm'));
+  return cachedWasmAvailable;
+}
+
+function scheduleRoomPersist(room) {
+  if (!dbRepo || !room) return;
+  const key = room.id;
+  if (pendingPersistTimers.has(key)) return;
+  const timer = setTimeout(() => {
+    pendingPersistTimers.delete(key);
+    const hostPlayer = room.players.find((p) => p.isHost) || room.players[0];
+    dbRepo
+      .upsertRoom({
+        id: room.displayName || room.id,
+        roomKey: room.id,
+        format: room.format,
+        gameVersion: room.gameVersion,
+        hostUserId: hostPlayer?.id || '',
+        hostName: hostPlayer?.name || 'Host',
+        passwordHash: room.passwordHash || null,
+        rules: room.rules,
+        players: room.players,
+        routes: room.routes || {},
+        teamRoutes: room.teamRoutes || {},
+        auditLog: room.auditLog
+      })
+      .catch((err) => {
+        console.warn('[DB] Erro ao persistir sala:', err?.message || err);
+      });
+  }, PERSIST_DEBOUNCE_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  pendingPersistTimers.set(key, timer);
+}
+
+function sweepIdleRooms(now = Date.now(), ttlMs = ROOM_IDLE_TTL_MS) {
+  let evicted = 0;
+  for (const [id, room] of rooms.entries()) {
+    const hasConnected = room.players.some((p) => p.connected);
+    if (!hasConnected && now - (room.lastActivityAt || 0) >= ttlMs) {
+      const pending = pendingPersistTimers.get(id);
+      if (pending) {
+        clearTimeout(pending);
+        pendingPersistTimers.delete(id);
+      }
+      rooms.delete(id);
+      evicted++;
+    }
+  }
+  return evicted;
 }
 
 function applyIsolationHeaders(res) {
@@ -109,10 +167,10 @@ const server = http.createServer((req, res) => {
   }
 
   const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-  const resolvedPath = path.normalize(path.join(PUBLIC_DIR, relativePath));
+  const resolvedPath = path.resolve(PUBLIC_DIR, relativePath);
 
-  // Bloqueia path traversal fora de /public
-  if (!resolvedPath.startsWith(PUBLIC_DIR)) {
+  // Bloqueia path traversal fora de /public com barreira explícita de separador
+  if (resolvedPath !== PUBLIC_DIR && !resolvedPath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return;
@@ -127,12 +185,23 @@ const server = http.createServer((req, res) => {
 
     const ext = path.extname(resolvedPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const useGzip = stats.size > 1024 && COMPRESSIBLE_EXTS.has(ext) && /\bgzip\b/i.test(acceptEncoding);
+    const cacheControl = IMMUTABLE_EXTS.has(ext) ? 'public, max-age=86400' : 'no-cache';
 
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': contentType,
-      'Content-Length': stats.size,
-      'Cache-Control': ext === '.wasm' ? 'public, max-age=3600' : 'no-cache'
-    });
+      'Cache-Control': cacheControl,
+      Vary: 'Accept-Encoding'
+    };
+
+    if (useGzip) {
+      headers['Content-Encoding'] = 'gzip';
+    } else {
+      headers['Content-Length'] = stats.size;
+    }
+
+    res.writeHead(200, headers);
 
     const stream = fs.createReadStream(resolvedPath);
     stream.on('error', () => {
@@ -141,7 +210,14 @@ const server = http.createServer((req, res) => {
       }
       res.end('Internal Server Error');
     });
-    stream.pipe(res);
+
+    if (useGzip) {
+      const gzip = zlib.createGzip({ level: 6 });
+      gzip.on('error', () => res.end());
+      stream.pipe(gzip).pipe(res);
+    } else {
+      stream.pipe(res);
+    }
   });
 });
 
@@ -152,8 +228,9 @@ function getOrCreateRoom(roomId, options = {}) {
   const cleanId = crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16);
   if (rooms.has(cleanId)) {
     const r = rooms.get(cleanId);
+    r.lastActivityAt = Date.now();
     if (options.password && !r.passwordHash) {
-      r.passwordHash = crypto.createHash('sha256').update(String(options.password)).digest('hex');
+      r.passwordHash = hashPassword(String(options.password));
     }
     return r;
   }
@@ -162,7 +239,7 @@ function getOrCreateRoom(roomId, options = {}) {
   const formatMeta = FORMAT_META[format];
   const isCoop = Boolean(formatMeta.isCoop);
   const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
-  const passwordHash = options.password ? crypto.createHash('sha256').update(String(options.password)).digest('hex') : null;
+  const passwordHash = options.password ? hashPassword(String(options.password)) : null;
 
   let teamRoutes = null;
   let routes = null;
@@ -187,7 +264,8 @@ function getOrCreateRoom(roomId, options = {}) {
     players: [],
     routes,
     teamRoutes,
-    auditLog: []
+    auditLog: [],
+    lastActivityAt: Date.now()
   };
 
   rooms.set(cleanId, room);
@@ -195,13 +273,14 @@ function getOrCreateRoom(roomId, options = {}) {
 }
 
 function addAudit(room, severity, message) {
+  room.lastActivityAt = Date.now();
   room.auditLog.unshift({
     timestamp: Date.now(),
     severity,
     message
   });
-  if (room.auditLog.length > 120) {
-    room.auditLog.length = 120;
+  if (room.auditLog.length > 100) {
+    room.auditLog.length = 100;
   }
 }
 
@@ -250,7 +329,8 @@ function sendJson(ws, payload) {
   }
 }
 
-function broadcastRoom(room, event = null) {
+function broadcastRoom(room, event = null, persist = true) {
+  room.lastActivityAt = Date.now();
   const snapshot = JSON.stringify({
     type: 'ROOM_STATE',
     room: serializeRoom(room),
@@ -261,6 +341,10 @@ function broadcastRoom(room, event = null) {
     if (p.ws && p.ws.readyState === 1) {
       p.ws.send(snapshot);
     }
+  }
+
+  if (persist) {
+    scheduleRoomPersist(room);
   }
 }
 
@@ -282,9 +366,34 @@ function pickAvailableTeam(room, requestedTeam) {
   return null;
 }
 
-const wss = new WebSocketServer({ server });
+const wss = new WebSocketServer({
+  server,
+  maxPayload: 256 * 1024 // Limite de 256KB por frame WebSocket contra picos de RAM
+});
+
+const heartbeatInterval = setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    client.ping();
+  }
+}, 30000);
+if (typeof heartbeatInterval.unref === 'function') heartbeatInterval.unref();
+
+const idleSweepInterval = setInterval(() => {
+  sweepIdleRooms();
+}, 10 * 60 * 1000);
+if (typeof idleSweepInterval.unref === 'function') idleSweepInterval.unref();
 
 wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
   let currentRoom = null;
   let currentPlayer = null;
 
@@ -308,8 +417,7 @@ wss.on('connection', (ws) => {
       const isExistingPlayer = room.players.some((p) => p.id === playerId);
 
       if (room.passwordHash && !isExistingPlayer) {
-        const passHash = crypto.createHash('sha256').update(String(msg.password || '')).digest('hex');
-        if (passHash !== room.passwordHash) {
+        if (!verifyPassword(String(msg.password || ''), room.passwordHash)) {
           sendJson(ws, { type: 'ERROR', message: 'Senha da sala incorreta ou protegida por senha.' });
           return;
         }
@@ -709,10 +817,63 @@ wss.on('connection', (ws) => {
   });
 });
 
+async function hydrateRoomsFromDb() {
+  if (!dbRepo) return;
+  try {
+    const stored = await dbRepo.loadAllRooms(200);
+    for (const r of stored) {
+      const format = FORMAT_META[r.format] ? r.format : 'coop2_story';
+      const formatMeta = FORMAT_META[format];
+      const isCoop = Boolean(formatMeta.isCoop);
+      const cleanId = r.roomKey || crypto.createHash('sha256').update(String(r.id)).digest('hex').slice(0, 16);
+      if (rooms.has(cleanId)) continue;
+      rooms.set(cleanId, {
+        id: cleanId,
+        displayName: r.id,
+        format,
+        formatMeta,
+        isCoop,
+        gameVersion: r.gameVersion === 'firered' ? 'firered' : 'emerald',
+        passwordHash: r.passwordHash || null,
+        rules: { ...DEFAULT_RULES, ...(r.rules || {}) },
+        players: (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null })),
+        routes: isCoop ? (r.routes || {}) : null,
+        teamRoutes: isCoop ? null : (r.teamRoutes || {}),
+        auditLog: Array.isArray(r.auditLog) ? r.auditLog.slice(0, 100) : [],
+        lastActivityAt: r.updatedAt || Date.now()
+      });
+    }
+    if (stored.length > 0) {
+      console.info(`[DB] ${stored.length} sala(s) restaurada(s) do PostgreSQL.`);
+    }
+  } catch (err) {
+    console.warn('[DB] Não foi possível hidratar salas na inicialização:', err?.message || err);
+  }
+}
+
+async function shutdownGracefully() {
+  clearInterval(heartbeatInterval);
+  clearInterval(idleSweepInterval);
+  for (const timer of pendingPersistTimers.values()) {
+    clearTimeout(timer);
+  }
+  pendingPersistTimers.clear();
+  try {
+    wss.close();
+    server.close();
+    if (dbRepo) await dbRepo.close();
+  } catch {}
+  process.exit(0);
+}
+
 if (require.main === module) {
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Soulinker] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
+  hydrateRoomsFromDb().finally(() => {
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`[Soulinker] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
+    });
   });
+  process.once('SIGTERM', shutdownGracefully);
+  process.once('SIGINT', shutdownGracefully);
 }
 
 module.exports = {
@@ -725,5 +886,6 @@ module.exports = {
   isSameGroup,
   getOrCreateRoom,
   serializeRoom,
-  pickAvailableTeam
+  pickAvailableTeam,
+  sweepIdleRooms
 };
