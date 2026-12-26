@@ -24,6 +24,10 @@ export class SoulLinkSocketClient {
         const msg = JSON.parse(event.data);
         if (msg.type === 'ROOM_STATE' && this.handlers.onRoomState) {
           this.handlers.onRoomState(msg.room, msg.event);
+        } else if (msg.type === 'PARTNER_POS' && this.handlers.onPartnerPos) {
+          this.handlers.onPartnerPos(msg);
+        } else if (msg.type === 'PARTNER_LEFT' && this.handlers.onPartnerLeft) {
+          this.handlers.onPartnerLeft(msg);
         } else if (msg.type === 'ENFORCE_NICKNAME' && this.handlers.onEnforceNickname) {
           this.handlers.onEnforceNickname(msg);
         } else if (msg.type === 'MANDATORY_RELEASE' && this.handlers.onMandatoryRelease) {
