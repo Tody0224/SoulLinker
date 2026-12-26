@@ -3198,18 +3198,19 @@ select option {
   .screen-wrapper {
     container-type: normal;
     flex: 0 1 auto;
-    padding: 4px 8px;
+    padding: 2px 2px;
     width: 100%;
     align-items: center;
     justify-content: center;
   }
 
-  /* Carcaça GBA compacta e nítida para celular */
+  /* Carcaça GBA ocupando toda a largura útil no celular retrato (proporção 3:2 fixa) */
   .gba-shell {
     grid-template-columns: 1fr;
-    max-width: 100%;
-    border-radius: 16px;
-    padding: 6px;
+    width: 100%;
+    max-width: min(100vw, 560px, calc((100dvh - 250px) * 1.52));
+    border-radius: 12px;
+    padding: 3px;
   }
 
   .gba-shell-grip {
@@ -3217,73 +3218,96 @@ select option {
   }
 
   .gba-lens {
-    border-radius: 12px;
-    padding: 6px 8px 5px;
-    gap: 4px;
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .gba-lens-footer {
+    display: none;
   }
 
   .gba-wordmark {
     font-size: 9px;
   }
 
-  /* Carcaça Nintendo DS compacta no celular retrato */
+  .gba-viewport {
+    border-width: 1px;
+    border-radius: 5px;
+  }
+
+  /* Carcaça Nintendo DS maximizada no celular retrato (duas telas 4:3 sem esticar) */
   .nds-shell {
-    width: min(350px, 94vw, calc((56dvh - 34px) * 0.666));
+    width: min(99vw, 480px, calc((100dvh - 268px) * 0.6667));
+  }
+
+  body.touch-pad-hidden .nds-shell {
+    width: min(99vw, 560px, calc((100dvh - 54px) * 0.6667));
+  }
+
+  body.touch-pad-hidden .gba-shell {
+    max-width: min(99vw, calc((100dvh - 54px) * 1.52));
   }
 
   .nds-lid-top,
   .nds-base-bottom {
     grid-template-columns: 1fr;
-    padding: 5px;
+    padding: 2px;
   }
 
   .nds-lid-top {
-    border-radius: 16px 16px 10px 10px;
+    border-radius: 12px 12px 6px 6px;
   }
 
   .nds-base-bottom {
-    border-radius: 10px 10px 16px 16px;
+    border-radius: 6px 6px 12px 12px;
   }
 
   .nds-speaker-col,
   .nds-grip,
-  .nds-touch-footer {
+  .nds-touch-footer,
+  .nds-lens-footer {
     display: none;
   }
 
   .nds-lens {
-    border-radius: 9px;
-    padding: 4px;
-    gap: 3px;
+    border-radius: 6px;
+    padding: 2px;
+    gap: 0;
+  }
+
+  .nds-viewport {
+    border-width: 1px;
+    border-radius: 4px;
   }
 
   .nds-hinge {
-    height: 13px;
-    grid-template-columns: 24px 1fr 24px;
+    height: 8px;
+    grid-template-columns: 18px 1fr 18px;
   }
 
   .nds-hinge-label {
-    font-size: 7.5px;
+    font-size: 6.5px;
   }
 
   .nds-wordmark {
-    font-size: 8.5px;
+    font-size: 8px;
   }
 
   .nds-shell[data-layout="side-by-side"] {
-    width: min(98vw, 680px);
-    grid-template-columns: 1fr 12px 1fr;
+    width: min(99vw, 720px, calc((100dvh - 248px) * 2.68));
+    grid-template-columns: 1fr 6px 1fr;
   }
 
   .nds-shell[data-layout="side-by-side"] .nds-lid-top,
   .nds-shell[data-layout="side-by-side"] .nds-base-bottom {
     grid-template-columns: 1fr;
-    padding: 4px;
+    padding: 2px;
   }
 
   .nds-shell[data-layout="side-by-side"] .nds-hinge {
-    width: 12px;
-    margin: 10px -1px;
+    width: 6px;
+    margin: 6px -1px;
   }
 
   .rom-overlay {
@@ -3325,8 +3349,8 @@ select option {
     width: 100%;
     max-width: 480px;
     margin: 0 auto;
-    padding: 8px 16px 6px;
-    gap: 8px;
+    padding: 4px 14px 4px;
+    gap: 4px;
     touch-action: none;
   }
 
@@ -3594,20 +3618,22 @@ select option {
     container-type: normal;
     flex: 1;
     height: 100dvh;
-    padding: 4px 12px;
+    width: 100vw;
+    padding: 2px 4px;
   }
 
   .gba-shell {
     width: auto;
-    height: calc(100dvh - 10px);
-    max-width: calc((100dvh - 10px) * 1.54);
-    padding: 4px;
-    border-radius: 12px;
+    height: calc(100dvh - 4px);
+    max-width: min(98vw, calc((100dvh - 4px) * 1.52));
+    padding: 2px;
+    border-radius: 8px;
   }
 
   .gba-lens {
     height: 100%;
-    padding: 4px 6px;
+    padding: 2px;
+    border-radius: 6px;
   }
 
   .gba-lens-top,
@@ -3618,18 +3644,61 @@ select option {
   .gba-viewport {
     height: 100%;
     width: auto;
+    border-width: 1px;
   }
 
+  /* Na horizontal do celular, coloca as duas telas do DS lado a lado ocupando toda a largura útil */
+  .nds-shell,
+  .nds-shell[data-layout="vertical"],
   .nds-shell[data-layout="side-by-side"] {
-    width: min(78vw, calc((100dvh - 12px) * 2.68));
+    width: min(99vw, calc((100dvh - 8px) * 2.68));
+    display: grid;
+    grid-template-columns: 1fr 6px 1fr;
+    align-items: stretch;
+    gap: 0;
   }
 
-  .nds-shell[data-layout="vertical"] {
-    width: min(44vw, calc((100dvh - 20px) * 0.66));
+  .nds-shell .nds-lid-top,
+  .nds-shell .nds-base-bottom {
+    grid-template-columns: 1fr;
+    padding: 2px;
   }
 
-  .nds-lens-footer {
+  .nds-shell .nds-lid-top {
+    border-radius: 10px 4px 4px 10px;
+  }
+
+  .nds-shell .nds-base-bottom {
+    border-radius: 4px 10px 10px 4px;
+  }
+
+  .nds-shell .nds-hinge {
+    width: 6px;
+    height: auto;
+    margin: 6px -1px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 16px 1fr 16px;
+  }
+
+  .nds-shell .nds-hinge-center {
+    flex-direction: column;
+    justify-content: center;
+    padding: 4px 0;
+  }
+
+  .nds-shell .nds-power-group .gba-power-text,
+  .nds-shell .nds-hinge-label,
+  .nds-shell .nds-lens-footer {
     display: none;
+  }
+
+  .nds-lens {
+    padding: 2px;
+  }
+
+  .nds-viewport {
+    border-width: 1px;
+    border-radius: 4px;
   }
 
   /* Controle virtual flutuante translúcido nas bordas (estilo MyBoy paisagem) */

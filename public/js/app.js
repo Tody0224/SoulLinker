@@ -398,6 +398,8 @@ class SoulLinkApp {
     this.touchGamepad?.releaseAll();
 
     document.getElementById('ff-control-group')?.classList.remove('hidden');
+    document.getElementById('shader-control-group')?.classList.toggle('hidden', isNds);
+    document.getElementById('color-correction-btn')?.classList.toggle('hidden', isNds);
     document.getElementById('toggle-coop-overlay-btn')?.classList.toggle('hidden', isNds);
     document.getElementById('nds-layout-btn')?.classList.toggle('hidden', !isNds);
     document.getElementById('nds-pause-btn')?.classList.toggle('hidden', !isNds);

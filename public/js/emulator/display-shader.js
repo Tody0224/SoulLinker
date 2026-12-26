@@ -580,17 +580,19 @@ class ShaderPipelineManager {
     this.passes.ndsTop.invalidateRect();
     this.passes.ndsBottom.invalidateRect();
 
+    // Nintendo DS roda 100% nativo em 2D (sem shader WebGL e sem correção de cor) para máximo FPS
+    if (this.activeConsole === 'nds') {
+      this.stop();
+      this.passes.ndsTop.dispose();
+      this.passes.ndsBottom.dispose();
+      this.passes.gba.hide();
+      return;
+    }
+
     const needsShader = this.mode !== 0 || this.colorStrength > 0.001;
     if (!needsShader) {
       this.stop();
       this.hideAll();
-      return;
-    }
-
-    // No Nintendo DS o loop do emulador já chama notifyDisplayShaderFrame() a cada frame real
-    if (this.activeConsole === 'nds') {
-      this.stop();
-      this.renderFrame();
       return;
     }
 
@@ -610,20 +612,19 @@ class ShaderPipelineManager {
   renderFrame() {
     if (this.activeConsole === 'nds') {
       this.passes.gba.hide();
-      this.passes.ndsTop.render(this.mode, this.colorStrength);
-      this.passes.ndsBottom.render(this.mode, this.colorStrength);
-    } else {
       this.passes.ndsTop.hide();
       this.passes.ndsBottom.hide();
-      this.passes.gba.render(this.mode, this.colorStrength);
+      return;
     }
+    this.passes.ndsTop.hide();
+    this.passes.ndsBottom.hide();
+    this.passes.gba.render(this.mode, this.colorStrength);
   }
 
   notifyFrame() {
+    if (this.activeConsole === 'nds') return;
     if (this.mode === 0 && this.colorStrength <= 0.001) return;
-    if (this.activeConsole === 'nds') {
-      this.renderFrame();
-    }
+    this.renderFrame();
   }
 
   start() {
@@ -690,30 +691,50 @@ export function applyDisplayShader(shaderId, { persist = true, colorCorrection =
   const activeConsole =
     consoleMode || (document.body?.dataset?.console === 'nds' ? 'nds' : 'gba');
 
+  // No Nintendo DS não há shaders nem correção de cor — renderização 2D nativa pura para máximo FPS
+  if (activeConsole === 'nds') {
+    document.body?.setAttribute('data-shader', 'raw');
+    document.body?.setAttribute('data-color-correction', 'off');
+    const ndsShell = document.getElementById('nds-shell');
+    if (ndsShell) ndsShell.dataset.shader = 'raw';
+    for (const vp of document.querySelectorAll('.nds-viewport')) {
+      vp.dataset.shader = 'raw';
+      vp.classList.remove('shader-grid-on');
+    }
+    for (const cv of document.querySelectorAll('#nds-screen-top, #nds-screen-bottom')) {
+      cv.style.filter = 'none';
+      cv.style.imageRendering = 'pixelated';
+    }
+    getPipeline().update({
+      mode: 0,
+      colorCorrection: false,
+      consoleMode: 'nds'
+    });
+    return { ...preset, colorCorrection: ccEnabled };
+  }
+
   document.body?.setAttribute('data-shader', preset.id);
   document.body?.setAttribute('data-color-correction', ccEnabled ? 'on' : 'off');
   const gbaShell = document.getElementById('gba-shell');
-  const ndsShell = document.getElementById('nds-shell');
   if (gbaShell) gbaShell.dataset.shader = preset.id;
-  if (ndsShell) ndsShell.dataset.shader = preset.id;
 
-  const viewports = document.querySelectorAll('.gba-viewport, .nds-viewport');
+  const viewports = document.querySelectorAll('.gba-viewport');
   for (const vp of viewports) {
     vp.dataset.shader = preset.id;
     vp.classList.toggle('shader-grid-on', preset.grid);
   }
 
   // Fallback CSS/SVG limpo (sem blur!) enquanto o overlay WebGL não está ativo ou em modo sem WebGL
-  const canvases = document.querySelectorAll('#gba-screen, #nds-screen-top, #nds-screen-bottom');
-  for (const cv of canvases) {
-    cv.style.filter = 'none';
-    cv.style.imageRendering = preset.smooth ? 'auto' : 'pixelated';
+  const gbaCanvas = document.getElementById('gba-screen');
+  if (gbaCanvas) {
+    gbaCanvas.style.filter = 'none';
+    gbaCanvas.style.imageRendering = preset.smooth ? 'auto' : 'pixelated';
   }
 
   getPipeline().update({
     mode: preset.mode,
     colorCorrection: ccEnabled,
-    consoleMode: activeConsole
+    consoleMode: 'gba'
   });
 
   const select = document.getElementById('shader-select');
@@ -723,10 +744,9 @@ export function applyDisplayShader(shaderId, { persist = true, colorCorrection =
 
   const ccBtn = document.getElementById('color-correction-btn');
   if (ccBtn) {
-    const labelConsole = activeConsole === 'nds' ? 'DS' : 'GBA';
     ccBtn.classList.toggle('is-active', ccEnabled);
     ccBtn.setAttribute('aria-pressed', String(ccEnabled));
-    ccBtn.textContent = ccEnabled ? `Cor: ${labelConsole}` : 'Cor: Original';
+    ccBtn.textContent = ccEnabled ? 'Cor: GBA' : 'Cor: Original';
   }
 
   return { ...preset, colorCorrection: ccEnabled };

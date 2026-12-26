@@ -10,7 +10,6 @@
  */
 
 import { formatKeyLabel } from './mgba-bridge.js';
-import { notifyDisplayShaderFrame } from './display-shader.js';
 
 export const NDS_SCREEN_WIDTH = 256;
 export const NDS_SCREEN_HEIGHT = 192;
@@ -887,11 +886,11 @@ export class NdsBridge {
     this.fastForwardSpeed = num;
     if (num > 1) {
       this.preferredFastForwardSpeed = num;
-      this.workletNode?.port.postMessage('clear');
     } else {
       this._lastFrameTime = performance.now();
       this._frameAccumulator = 0;
     }
+    this._applyGainVolume();
     this.onFastForwardChange(this.fastForwardSpeed);
     return this.fastForwardSpeed;
   }
@@ -950,14 +949,25 @@ export class NdsBridge {
         if (this.bottomCtx && this._bottomImageData) {
           this.bottomCtx.putImageData(this._bottomImageData, 0, 0);
         }
-        notifyDisplayShaderFrame();
 
-        // Em 1x envia áudio normal; em FF pula o buffer para evitar chiado e poupar CPU
-        if (ff === 1) {
-          const samples = this.module._fillAudioBuffer(4096);
-          if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
+        // Mantém áudio ativo tanto em 1x quanto em Fast-Forward (reamostra por ff para manter sincronia)
+        const samples = this.module._fillAudioBuffer(4096);
+        if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
+          if (ff === 1) {
             const chunk = this._audioInt16View.slice(0, samples * 2);
             this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+          } else {
+            const outFrames = Math.floor(samples / ff);
+            if (outFrames > 0) {
+              const chunk = new Int16Array(outFrames * 2);
+              const src = this._audioInt16View;
+              for (let i = 0; i < outFrames; i++) {
+                const sIdx = i * ff * 2;
+                chunk[i * 2] = src[sIdx];
+                chunk[i * 2 + 1] = src[sIdx + 1];
+              }
+              this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+            }
           }
         }
 
