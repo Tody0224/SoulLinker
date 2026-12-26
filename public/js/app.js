@@ -9,7 +9,7 @@ import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
 import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen5MemoryMonitor } from './emulator/gen5-memory.js';
-import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
+import { Gen3RomCatalog, buildFallbackSpriteSvg, isQuetzalRom } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { TouchGamepadController } from './emulator/touch-gamepad.js';
 import { applyDisplayShader } from './emulator/display-shader.js';
@@ -19,10 +19,6 @@ import {
   randomizeGbaRom,
   randomizeNdsRom
 } from './emulator/rom-randomizer.js';
-import {
-  patchGbaDoubleBattles,
-  patchNdsDoubleBattles
-} from './emulator/double-battle-patcher.js';
 import {
   buildCoopMergedParty,
   bytesToHex,
@@ -121,6 +117,8 @@ class SoulLinkApp {
     this._coopGuestTopImg = new Image();
     this._coopGuestBottomImg = new Image();
     this._coopGuestGbaCtx = null;
+    this._gbaCanvasReplacedForStream = false;
+    this._lastLinkCableActive = false;
     this.partnerRawParty = null;
     this._lastRawPartySig = '';
     this._lastStoryProgressSig = '';
@@ -135,6 +133,9 @@ class SoulLinkApp {
     this._coopBattleImg = new Image();
     this._coopBattleCtx = null;
     this._coopBattleSeq = 0;
+    this._reapplyingRandomizer = false;
+    this._editFormDirty = false;
+    this._editSaveTimer = null;
 
     // Fallback offline silencioso caso algum sprite /api/sprite/:id não possa ser carregado
     document.addEventListener(
@@ -265,6 +266,7 @@ class SoulLinkApp {
       onCoopBattleFrame: (msg) => this.handleCoopBattleFrame(msg),
       onCoopBattleRemoteInput: (msg) => this.handleCoopBattleRemoteInput(msg),
       onCoopBattleSyncBack: (msg) => this.handleCoopBattleSyncBack(msg),
+      onCoopLinkRemoteInput: (msg) => this.handleCoopLinkRemoteInput(msg),
       onError: (msg, code) => {
         if (code === 'BAD_PASSWORD' && this.pendingEnterRoomCode) {
           const codeToFill = this.pendingEnterRoomCode;
@@ -280,6 +282,15 @@ class SoulLinkApp {
         this.pendingEnterRoomCode = '';
         if (this.pendingLobbySubmit || code === 'ROOM_NOT_FOUND' || code === 'BAD_PASSWORD' || code === 'ROOM_CODE_REQUIRED' || code === 'NOT_HOST') {
           this.pendingLobbySubmit = false;
+          if (this._editSaveTimer) {
+            clearTimeout(this._editSaveTimer);
+            this._editSaveTimer = null;
+          }
+          const saveBtn = document.getElementById('edit-save-btn');
+          if (saveBtn) {
+            saveBtn.disabled = !this.getMe()?.isHost;
+            saveBtn.textContent = 'Salvar Alterações';
+          }
           if (code === 'ROOM_NOT_FOUND') {
             this.requestMyRooms();
           }
@@ -628,6 +639,27 @@ class SoulLinkApp {
     return this.isSharedSaveStoryCoop() && Boolean(this.getMe()) && !this.getMe()?.isHost;
   }
 
+  isGbaLinkHost() {
+    return Boolean(
+      this.room &&
+        !this.isNdsMode() &&
+        this.isRoomCoop() &&
+        this.getMe()?.isHost &&
+        this.bridge?.linkCableActive
+    );
+  }
+
+  isGbaLinkGuest() {
+    return Boolean(
+      this.room &&
+        !this.isNdsMode() &&
+        this.isRoomCoop() &&
+        this.getMe() &&
+        !this.getMe()?.isHost &&
+        this.room.storyCoop?.linkCable?.active
+    );
+  }
+
   canLocalControlStoryCoop() {
     if (!this.isSharedSaveStoryCoop()) return true;
     const sc = this.room?.storyCoop;
@@ -703,7 +735,8 @@ class SoulLinkApp {
     });
 
     if (next === 'edit' && hasRoom) {
-      this.populateEditRoomForm();
+      this._editFormDirty = false;
+      this.populateEditRoomForm({ force: true });
     } else if (next === 'my-rooms') {
       this.renderMyRoomsList();
       this.requestMyRooms();
@@ -939,7 +972,7 @@ class SoulLinkApp {
     });
   }
 
-  populateEditRoomForm() {
+  populateEditRoomForm({ force = false } = {}) {
     if (!this.room) return;
     const room = this.room;
     const me = this.getMe();
@@ -957,26 +990,6 @@ class SoulLinkApp {
     setText('edit-room-console', consoleLabel);
     setText('edit-room-cartridge', gameLabel);
     setText('edit-room-format', room.formatMeta?.label || room.format);
-    setText('edit-password-status', room.hasPassword ? 'Protegida por senha' : 'Sala aberta');
-
-    const pwInput = document.getElementById('edit-room-password');
-    const removePw = document.getElementById('edit-remove-password');
-    if (pwInput) {
-      pwInput.value = '';
-      pwInput.disabled = !isHost;
-    }
-    if (removePw) {
-      removePw.checked = false;
-      removePw.disabled = !isHost || !room.hasPassword;
-    }
-
-    for (const r of RULE_LABELS) {
-      const el = document.getElementById(`edit-rule-cfg-${r.key}`);
-      if (el) {
-        el.checked = Boolean(room.rules?.[r.key]);
-        el.disabled = !isHost;
-      }
-    }
 
     const rand = normalizeRandomizerConfig(room.randomizer);
     const randParts = [];
@@ -988,28 +1001,66 @@ class SoulLinkApp {
       : 'Desativado';
     setText('edit-room-randomizer', randSummary);
 
-    const setRandChk = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.checked = Boolean(val);
-        el.disabled = !isHost;
-      }
-    };
-    setRandChk('edit-rand-cfg-enabled', rand.enabled);
-    setRandChk('edit-rand-cfg-wildEncounters', rand.wildEncounters);
-    setRandChk('edit-rand-cfg-trainers', rand.trainers);
-    setRandChk('edit-rand-cfg-starters', rand.starters);
-    setRandChk('edit-rand-cfg-powerScaled', rand.powerScaled);
-    setRandChk('edit-rand-cfg-banLegendaries', rand.banLegendaries);
-    const editSeedEl = document.getElementById('edit-rand-cfg-seed');
-    if (editSeedEl) {
-      editSeedEl.value = rand.seed || '';
-      editSeedEl.disabled = !isHost;
-    }
-
     document.getElementById('edit-readonly-note')?.classList.toggle('hidden', isHost);
     const saveBtn = document.getElementById('edit-save-btn');
-    if (saveBtn) saveBtn.disabled = !isHost;
+    if (saveBtn && !this.pendingLobbySubmit) {
+      saveBtn.disabled = !isHost;
+      saveBtn.textContent = 'Salvar Alterações';
+    }
+
+    const skipInputs = !force && this._editFormDirty;
+    const pwInput = document.getElementById('edit-room-password');
+    const removePw = document.getElementById('edit-remove-password');
+    const removePwLabel = removePw?.closest('.edit-remove-pw');
+
+    if (!skipInputs) {
+      setText('edit-password-status', room.hasPassword ? 'Protegida por senha' : 'Sala aberta');
+      if (pwInput) {
+        pwInput.value = '';
+        pwInput.disabled = !isHost;
+      }
+      if (removePw) {
+        removePw.checked = false;
+        removePw.disabled = !isHost || !room.hasPassword;
+      }
+      if (removePwLabel) {
+        removePwLabel.classList.toggle('is-disabled', !isHost || !room.hasPassword);
+        removePwLabel.title = !room.hasPassword ? 'Esta sala não possui senha configurada.' : '';
+      }
+      for (const r of RULE_LABELS) {
+        const el = document.getElementById(`edit-rule-cfg-${r.key}`);
+        if (el) {
+          el.checked = Boolean(room.rules?.[r.key]);
+          el.disabled = !isHost;
+        }
+      }
+      const setRandChk = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.checked = Boolean(val);
+          el.disabled = !isHost;
+        }
+      };
+      setRandChk('edit-rand-cfg-enabled', rand.enabled);
+      setRandChk('edit-rand-cfg-wildEncounters', rand.wildEncounters);
+      setRandChk('edit-rand-cfg-trainers', rand.trainers);
+      setRandChk('edit-rand-cfg-starters', rand.starters);
+      setRandChk('edit-rand-cfg-powerScaled', rand.powerScaled);
+      setRandChk('edit-rand-cfg-banLegendaries', rand.banLegendaries);
+      const editSeedEl = document.getElementById('edit-rand-cfg-seed');
+      if (editSeedEl) {
+        editSeedEl.value = rand.seed || '';
+        editSeedEl.disabled = !isHost;
+      }
+    } else {
+      if (removePw) {
+        removePw.disabled = !isHost || !room.hasPassword;
+        if (!room.hasPassword) removePw.checked = false;
+      }
+      if (removePwLabel) {
+        removePwLabel.classList.toggle('is-disabled', !isHost || !room.hasPassword);
+      }
+    }
   }
 
   updateRoutePanelVisibility(show, expandSidebar = false) {
@@ -1217,12 +1268,27 @@ class SoulLinkApp {
     syncPlayerNameInputs('input-player-name', 'create-player-name');
 
     document.getElementById('edit-remove-password')?.addEventListener('change', (e) => {
+      this._editFormDirty = true;
       const pwInput = document.getElementById('edit-room-password');
+      const statusEl = document.getElementById('edit-password-status');
+      const checked = Boolean(e.target.checked);
       if (pwInput) {
-        pwInput.disabled = e.target.checked || !this.getMe()?.isHost;
-        if (e.target.checked) pwInput.value = '';
+        pwInput.disabled = checked || !this.getMe()?.isHost;
+        if (checked) pwInput.value = '';
+      }
+      if (statusEl && this.room) {
+        statusEl.textContent = checked
+          ? 'Será removida ao salvar'
+          : (this.room.hasPassword ? 'Protegida por senha' : 'Sala aberta');
       }
     });
+
+    const editFormEl = document.getElementById('edit-room-form');
+    if (editFormEl) {
+      const markEditDirty = () => { this._editFormDirty = true; };
+      editFormEl.addEventListener('input', markEditDirty);
+      editFormEl.addEventListener('change', markEditDirty);
+    }
 
     const closeLobbyBtn = document.getElementById('close-lobby-btn');
     if (closeLobbyBtn) closeLobbyBtn.classList.add('hidden');
@@ -1539,9 +1605,16 @@ class SoulLinkApp {
     // 3. EDITAR SALA (console/código/cartucho fixos; host edita senha, regras e randomizer)
     document.getElementById('edit-room-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      if (!this.room) return;
+      if (!this.room) {
+        this.setLobbyError('Nenhuma sala ativa para editar.');
+        return;
+      }
       if (!this.getMe()?.isHost) {
         this.setLobbyError('Apenas o host pode alterar as configurações da sala.');
+        return;
+      }
+      if (!this.socket?.connected) {
+        this.setLobbyError('Sem conexão com o servidor. Aguarde reconectar e tente novamente.');
         return;
       }
       this.setLobbyError('');
@@ -1565,6 +1638,23 @@ class SoulLinkApp {
       const removePassword = Boolean(document.getElementById('edit-remove-password')?.checked);
       const newPassword = removePassword ? '' : (document.getElementById('edit-room-password')?.value || '').trim();
 
+      const saveBtn = document.getElementById('edit-save-btn');
+      if (saveBtn) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Salvando...';
+      }
+      if (this._editSaveTimer) clearTimeout(this._editSaveTimer);
+      this._editSaveTimer = setTimeout(() => {
+        if (this.pendingLobbySubmit) {
+          this.pendingLobbySubmit = false;
+          if (saveBtn) {
+            saveBtn.disabled = !this.getMe()?.isHost;
+            saveBtn.textContent = 'Salvar Alterações';
+          }
+          this.setLobbyError('Não foi possível confirmar as alterações. Tente novamente.');
+        }
+      }, 4500);
+
       this.pendingLobbySubmit = true;
       this.socket.send({
         type: 'UPDATE_ROOM',
@@ -1584,34 +1674,30 @@ class SoulLinkApp {
         this.monitor.resetTracking();
         let overrideBytes = null;
         let randResult = null;
-        let doubleBattleResult = null;
         const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
         const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
-        const wantsDouble = this.isStoryCoopRoom();
 
-        if (wantsRand || wantsDouble) {
+        if (wantsRand) {
           let workBytes = new Uint8Array(await file.arrayBuffer());
-          if (wantsRand) {
+          if (!isQuetzalRom(workBytes, file.name)) {
             randResult = randomizeGbaRom(workBytes, randCfg);
             if (randResult.applied) {
               workBytes = randResult.romBytes;
+              overrideBytes = workBytes;
             } else {
               console.warn('[GBA Randomizer] Não aplicado:', randResult.reason || 'motivo desconhecido');
             }
-          }
-          if (wantsDouble) {
-            doubleBattleResult = patchGbaDoubleBattles(workBytes, {
-              inPlace: true,
-              expandSingleTrainers: true
-            });
-          }
-          if (randResult?.applied || doubleBattleResult?.applied) {
-            overrideBytes = workBytes;
+          } else {
+            randResult = {
+              applied: false,
+              isQuetzal: true,
+              gameName: 'Pokémon Quetzal',
+              reason: 'Pokémon Quetzal já possui Randomizer interno próprio.'
+            };
           }
         }
         const info = await this.bridge.loadRomFile(file, overrideBytes);
         info.randomizerResult = randResult;
-        info.doubleBattleResult = doubleBattleResult;
         this.onRomReady(info);
       } catch (err) {
         this.showToast(
@@ -1634,26 +1720,17 @@ class SoulLinkApp {
         try {
           this.gen5Monitor.resetTracking();
           let randResult = null;
-          let doubleBattleResult = null;
           const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
           const shouldRandomize = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers));
-          const wantsDouble = this.isStoryCoopRoom();
           const info = await this.ndsBridge.loadRomFile(file, null, null, {
-            onRomBufferReady: (shouldRandomize || wantsDouble)
+            onRomBufferReady: shouldRandomize
               ? (romView) => {
-                  if (shouldRandomize) {
-                    randResult = randomizeNdsRom(romView, randCfg, { inPlace: true });
-                    if (randResult) randResult.romBytes = null;
-                  }
-                  if (wantsDouble) {
-                    doubleBattleResult = patchNdsDoubleBattles(romView, { inPlace: true });
-                    if (doubleBattleResult) doubleBattleResult.romBytes = null;
-                  }
+                  randResult = randomizeNdsRom(romView, randCfg, { inPlace: true });
+                  if (randResult) randResult.romBytes = null;
                 }
               : undefined
           });
           info.randomizerResult = randResult;
-          info.doubleBattleResult = doubleBattleResult;
           this.onNdsRomReady(info);
         } catch (err) {
           this.updateNdsLoadingStatus('');
@@ -1773,19 +1850,6 @@ class SoulLinkApp {
         this.renderRightPanel();
       });
     });
-
-    document.getElementById('coop-arm-battle-btn')?.addEventListener('click', () => {
-      this.toggleGbaCoopBattleSquad();
-    });
-
-    window.addEventListener('keydown', (e) => {
-      if (e.code !== 'F2' || e.repeat) return;
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (!this.isGbaDualStoryCoop() || !this.romLoaded) return;
-      e.preventDefault();
-      this.toggleGbaCoopBattleSquad();
-    });
   }
 
   updateFastForwardUi(speed) {
@@ -1904,30 +1968,12 @@ class SoulLinkApp {
     this.gen5Monitor.setGameVersion(detectedVer);
     this.gen5Monitor.resetTracking();
 
-    const dbTotal = info.doubleBattleResult?.applied
-      ? (info.doubleBattleResult.trainersConverted || 0) + (info.doubleBattleResult.alreadyDouble || 0)
-      : 0;
-
-    if (dbTotal > 0) {
-      this.socket.send({
-        type: 'COOP_BATTLE_STATE',
-        doubleBattlesPatched: dbTotal,
-        doubleBattleActive: false
-      });
-    }
-
     if (info.randomizerResult?.applied) {
       const ndsParts = [];
       if (info.randomizerResult.routesPatched > 0) ndsParts.push(`${info.randomizerResult.routesPatched} rotas`);
       if (info.randomizerResult.trainersPatched > 0) ndsParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
-      const dbNote = dbTotal > 0 ? ` · ${dbTotal} batalhas em dupla` : '';
       this.showToast(
-        `Randomizer ativo — ${ndsParts.join(' e ')} alterados${dbNote}.`,
-        'info'
-      );
-    } else if (dbTotal > 0) {
-      this.showToast(
-        `${romTitle} pronto — História Co-op com ${dbTotal} batalhas em dupla e save único.`,
+        `Randomizer ativo — ${ndsParts.join(' e ')} alterados.`,
         'info'
       );
     } else {
@@ -1973,7 +2019,9 @@ class SoulLinkApp {
         this.monitor.setRomCatalog(this.romCatalog);
         const summary = this.romCatalog.getSummary();
         romTitle = summary.gameName || romTitle;
+        this.bridge.preferredGameVersion = summary.gameVersion;
         this.monitor.setGameVersion(summary.gameVersion);
+        this.monitor.appliedInitialSetDefault = false;
         this.coopOverlay.setGameVersion(summary.gameVersion);
 
         if (statusPill) statusPill.textContent = romTitle;
@@ -2000,22 +2048,7 @@ class SoulLinkApp {
       }
     }
 
-    const dbTotal = info.doubleBattleResult?.applied
-      ? (info.doubleBattleResult.totalDoubleReady ||
-          ((info.doubleBattleResult.trainersConverted || 0) + (info.doubleBattleResult.alreadyDouble || 0)))
-      : 0;
-    const dbExpanded = info.doubleBattleResult?.applied
-      ? (info.doubleBattleResult.singleExpanded || 0)
-      : 0;
-    if (dbTotal > 0) {
-      this.socket.send({
-        type: 'COOP_BATTLE_STATE',
-        doubleBattlesPatched: dbTotal,
-        doubleBattlesExpanded: dbExpanded,
-        doubleBattleActive: false
-      });
-    }
-
+    const isQuetzal = Boolean(this.romCatalog?.header?.isQuetzal || info.randomizerResult?.isQuetzal);
     if (info.randomizerResult?.applied) {
       if (sourceCaption) {
         sourceCaption.textContent = `Randomizer · ${info.randomizerResult.seed}`;
@@ -2030,10 +2063,18 @@ class SoulLinkApp {
       if (this.room?.randomizer?.trainers !== false && info.randomizerResult.trainersPatched === 0) missingParts.push('treinadores');
       if (this.room?.randomizer?.starters !== false && info.randomizerResult.startersPatched === 0) missingParts.push('iniciais');
       const missingNote = missingParts.length ? ` (${missingParts.join(', ')} não encontrados nesta versão)` : '';
-      const dbNote = dbTotal > 0 ? ` · ${dbTotal} batalhas em dupla` : '';
       this.showToast(
-        `Randomizer ativo — ${gbaParts.join(', ')} alterados${dbNote}${missingNote}.`,
+        `Randomizer ativo — ${gbaParts.join(', ')} alterados${missingNote}.`,
         missingParts.length ? 'warning' : 'info'
+      );
+    } else if (isQuetzal) {
+      if (sourceCaption) {
+        sourceCaption.textContent = 'Cabo Link · 2P';
+        sourceCaption.classList.remove('hidden');
+      }
+      this.showToast(
+        'Pokémon Quetzal detectado — use o painel Cabo Link para jogar em 2 jogadores.',
+        'info'
       );
     } else if (this.room?.randomizer?.enabled && info.randomizerResult && !info.randomizerResult.applied) {
       if (sourceCaption) {
@@ -2043,12 +2084,6 @@ class SoulLinkApp {
       this.showToast(
         `Aviso: não foi possível randomizar esta ROM GBA (${info.randomizerResult.reason || 'versão incompatível'}).`,
         'warning'
-      );
-    } else if (dbTotal > 0) {
-      const expNote = dbExpanded > 0 ? ` (${dbExpanded} expandidos para 2v2)` : '';
-      this.showToast(
-        `${romTitle} pronto — História Co-op com ${dbTotal} batalhas em dupla${expNote} e 2 personagens.`,
-        'info'
       );
     } else {
       this.showToast(`${romTitle} pronto para jogar.`, 'info');
@@ -2098,7 +2133,15 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (this.isNdsMode() || !this.romLoaded || !this.room || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || this.isGbaLinkGuest() || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (!this._coopBattleActiveAsPartner) {
+      // Aplica Text Speed = FAST e Battle Style = SET já nos primeiros frames do Novo Jogo/Intro
+      if (this.bridge.cachedIwramBase !== null || !this.monitor.appliedInitialSetDefault) {
+        this.monitor.enforceFastText();
+        this.monitor.enforceSetMode(null, { enforceContinuous: false });
+      }
+    }
+    if (!this.room) return;
     // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose para evitar scans extras
     if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null) return;
 
@@ -2206,17 +2249,21 @@ class SoulLinkApp {
     if (ndsHud) ndsHud.classList.add('hidden');
     if (!gbaHud) return;
 
-    if (this.isGbaDualStoryCoop() && this.room) {
-      if (this._coopBattleActiveAsLeader || this._coopBattleActiveAsPartner) {
-        gbaHud.textContent = 'Batalha em Dupla 2v2 · Ao Vivo';
-        gbaHud.classList.remove('hidden');
-        return;
-      }
-      if (this._coopSquadArmed) {
-        gbaHud.textContent = 'Dupla Armada · Entre em Batalha';
-        gbaHud.classList.remove('hidden');
-        return;
-      }
+    if (this.isGbaLinkGuest()) {
+      const scLink = this.room?.storyCoop?.linkCable || {};
+      const hostName = this.room?.players?.find((p) => p.isHost)?.name || 'Host';
+      const viewPlayer = scLink.activePlayer === 2 ? 2 : 1;
+      gbaHud.textContent = this._coopGuestStreaming
+        ? `Cabo Link · Jogando P2 (Tela P${viewPlayer})`
+        : `Cabo Link · Aguardando tela de ${hostName}...`;
+      gbaHud.classList.remove('hidden');
+      return;
+    }
+
+    if (this.bridge.linkCableActive) {
+      gbaHud.textContent = `Cabo Link · P${this.bridge.linkActivePlayer || 1}`;
+      gbaHud.classList.remove('hidden');
+      return;
     }
 
     const now = Date.now();
@@ -2289,14 +2336,28 @@ class SoulLinkApp {
       ndsBtn?.classList.remove('hidden');
     }
 
+    if (this.isGbaLinkGuest()) {
+      if (gbaTitle) gbaTitle.textContent = 'Cabo Link · Jogador 2';
+      if (gbaDesc) {
+        gbaDesc.textContent = `Conectado na sessão de ${hostName}. Aguardando transmissão da tela do Cabo Link...`;
+      }
+      gbaBtn?.classList.add('hidden');
+      if (this._coopGuestStreaming) {
+        gbaOverlay?.classList.add('hidden');
+      } else if (!this.isNdsMode()) {
+        gbaOverlay?.classList.remove('hidden');
+      }
+      return;
+    }
+
     if (gbaTitle) {
       gbaTitle.textContent = this.isGbaDualStoryCoop()
-        ? 'História Co-op · 2 Personagens (.gba)'
+        ? 'Co-op GBA · Pokémon Quetzal (.gba)'
         : 'Carregar ROM de Pokémon (.gba)';
     }
     if (gbaDesc) {
       gbaDesc.textContent = this.isGbaDualStoryCoop()
-        ? 'Cada jogador carrega sua ROM .gba com seu próprio personagem e time. Os treinadores são convertidos para 2v2 e o progresso da história sincroniza entre os dois.'
+        ? 'Carregue sua ROM Pokémon Quetzal (.gba) para jogar em 2 jogadores via Cabo Link, ou outra ROM .gba para acompanhar as rotas com sua dupla.'
         : 'Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.';
     }
     gbaBtn?.classList.remove('hidden');
@@ -2316,7 +2377,9 @@ class SoulLinkApp {
       clearInterval(this._coopStreamTimer);
       this._coopStreamTimer = null;
     }
-    if (notify && this.socket?.connected && this.isStoryCoopHost()) {
+    const canNotifyStop =
+      this.isStoryCoopHost() || (this.isRoomCoop() && !this.isNdsMode() && Boolean(this.getMe()?.isHost));
+    if (notify && this.socket?.connected && canNotifyStop) {
       this.socket.send({ type: 'COOP_STREAM_STOP' });
     }
   }
@@ -2345,7 +2408,7 @@ class SoulLinkApp {
   }
 
   _captureAndSendStoryCoopFrame() {
-    if (!this.isStoryCoopHost() || !this.room || document.hidden || !this.socket?.connected) return;
+    if (!(this.isStoryCoopHost() || this.isGbaLinkHost()) || !this.room || document.hidden || !this.socket?.connected) return;
     const hasConnectedGuest = (this.room.players || []).some((p) => !p.isHost && p.connected);
     if (!hasConnectedGuest) return;
     if (this.socket.getBufferedAmount() > 96 * 1024) return;
@@ -2380,7 +2443,7 @@ class SoulLinkApp {
   }
 
   handleCoopFrame(msg) {
-    if (!this.isStoryCoopGuest() || !msg?.frame) return;
+    if (!(this.isStoryCoopGuest() || this.isGbaLinkGuest()) || !msg?.frame) return;
     const wasStreaming = this._coopGuestStreaming;
     this._coopGuestStreaming = true;
 
@@ -2418,10 +2481,17 @@ class SoulLinkApp {
       this.renderRouteMonitor();
       this.updateCoopHudStatus();
     }
-    const gbaCanvas = document.getElementById('gba-screen') || this.bridge.canvas;
+    let gbaCanvas = document.getElementById('gba-screen') || this.bridge.canvas;
     if (gbaCanvas) {
       if (!this._coopGuestGbaCtx || this._coopGuestGbaCtx.canvas !== gbaCanvas) {
-        this._coopGuestGbaCtx = gbaCanvas.getContext('2d');
+        let ctx = gbaCanvas.getContext('2d');
+        if (!ctx) {
+          this.bridge.stopMainLoopSafely();
+          gbaCanvas = this.bridge.getCleanCanvas();
+          this._gbaCanvasReplacedForStream = true;
+          ctx = gbaCanvas?.getContext('2d') || null;
+        }
+        this._coopGuestGbaCtx = ctx;
       }
       const ctx = this._coopGuestGbaCtx;
       if (ctx) {
@@ -2436,8 +2506,20 @@ class SoulLinkApp {
 
   handleCoopStreamEnded() {
     this._coopGuestStreaming = false;
+    this._coopGuestGbaCtx = null;
+    if (this.romLoaded && !this.isNdsMode()) {
+      if (this._gbaCanvasReplacedForStream && this.bridge?._lastRomFile) {
+        this._gbaCanvasReplacedForStream = false;
+        this.bridge.loadRomFile(this.bridge._lastRomFile, this.bridge._lastRomBytes).catch(() => {});
+      } else if (this.bridge?.isPaused) {
+        this.bridge.resume();
+      }
+    } else {
+      this._gbaCanvasReplacedForStream = false;
+    }
     this._updateStoryCoopRomOverlays();
     this.updateCoopHudStatus();
+    this.renderRightPanel();
   }
 
   handleCoopRemoteInput(msg) {
@@ -2474,6 +2556,8 @@ class SoulLinkApp {
     for (const btn of Array.from(this._coopRemoteHeldButtons)) {
       if (this.isNdsMode()) {
         this.ndsBridge.releaseButton(btn, { bypassOverride: true });
+      } else if (this.bridge?.linkCableActive) {
+        this.bridge.sendRemoteButtonToPlayer(2, btn, 'up');
       } else {
         this.bridge.releaseGbaButton(btn);
       }
@@ -2487,8 +2571,26 @@ class SoulLinkApp {
   syncStoryCoopMode() {
     const isGuest = this.isStoryCoopGuest();
     const isHost = this.isStoryCoopHost();
+    const isGbaLinkGuest = this.isGbaLinkGuest();
+    const isGbaLinkHost = this.isGbaLinkHost();
 
-    if (isGuest) {
+    if (isGbaLinkGuest) {
+      this._stopStoryCoopStream({ notify: false });
+      if (this.romLoaded && this.bridge.isReady() && !this.bridge.isPaused) {
+        this.bridge.pause();
+      }
+      this.bridge.onInputOverride = (btn, state) => {
+        if (!this.socket?.connected) return;
+        this.socket.send({ type: 'COOP_LINK_INPUT', button: btn, state });
+      };
+      this.ndsBridge.onInputOverride = null;
+      this.ndsBridge.onTouchOverride = null;
+    } else if (isGbaLinkHost) {
+      this.bridge.onInputOverride = null;
+      this.ndsBridge.onInputOverride = null;
+      this.ndsBridge.onTouchOverride = null;
+      this._startStoryCoopStream();
+    } else if (isGuest) {
       this._stopStoryCoopStream({ notify: false });
       const sendGuestButton = (btn, state) => {
         if (!this.socket?.connected) return;
@@ -2518,10 +2620,21 @@ class SoulLinkApp {
     } else {
       this._stopStoryCoopStream({ notify: false });
       this._coopGuestStreaming = false;
+      this._coopGuestGbaCtx = null;
       this.ndsBridge.onInputOverride = null;
       this.ndsBridge.onTouchOverride = null;
       if (!this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
         this.bridge.onInputOverride = null;
+      }
+      if (this.romLoaded && !this.isNdsMode()) {
+        if (this._gbaCanvasReplacedForStream && this.bridge?._lastRomFile) {
+          this._gbaCanvasReplacedForStream = false;
+          this.bridge.loadRomFile(this.bridge._lastRomFile, this.bridge._lastRomBytes).catch(() => {});
+        } else if (this.bridge?.isPaused) {
+          this.bridge.resume();
+        }
+      } else {
+        this._gbaCanvasReplacedForStream = false;
       }
     }
 
@@ -2873,7 +2986,7 @@ class SoulLinkApp {
     if (notify && this.socket?.connected) {
       this.socket.send({ type: 'COOP_BATTLE_END', partnerUpdates: [] });
     }
-    if (!this.isSharedSaveStoryCoop() && this.bridge) {
+    if (!this.isSharedSaveStoryCoop() && !this.isGbaLinkGuest() && this.bridge) {
       this.bridge.onInputOverride = null;
     }
     this.syncGbaDualCoopUi();
@@ -3087,7 +3200,14 @@ class SoulLinkApp {
   }
 
   pollRam() {
-    if (!this.room || document.hidden) return;
+    if (document.hidden) return;
+    if (!this.room) {
+      if (!this.isNdsMode() && this.romLoaded && this.bridge.isReady()) {
+        this.monitor.enforceFastText();
+        this.monitor.enforceSetMode(null, { enforceContinuous: true });
+      }
+      return;
+    }
     if (this.isStoryCoopGuest()) return;
 
     if (this.isNdsMode()) {
@@ -3164,7 +3284,7 @@ class SoulLinkApp {
       return;
     }
 
-    if (!this.romLoaded || !this.bridge.isReady()) return;
+    if (!this.romLoaded || !this.bridge.isReady() || this.isGbaLinkGuest()) return;
     if (this.isGbaDualStoryCoop() && this._coopBattleActiveAsPartner) return;
     if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
       this.monitor.setGameVersion(this.bridge.detectedLayout.version);
@@ -3228,16 +3348,7 @@ class SoulLinkApp {
         this.renderRouteMonitor();
       }
 
-      if (this.isGbaDualStoryCoop()) {
-        if (this._coopSquadArmed && !this._coopBattleActiveAsLeader && state.inBattle) {
-          this._startGbaCoopBattleAsLeader();
-        } else if (this._coopBattleActiveAsLeader && !state.inBattle) {
-          this._finishGbaCoopBattleAsLeader({ aborted: false });
-        } else if (!this._coopSquadArmed && !this._coopBattleActiveAsLeader && !state.inBattle) {
-          this._syncLocalRawPartyToServer();
-          this._syncLocalStoryProgressToServer();
-        }
-      } else if (this.isStoryCoopHost() && Boolean(state.isDoubleBattle) !== this._lastDoubleBattleActive) {
+      if (this.isStoryCoopHost() && Boolean(state.isDoubleBattle) !== this._lastDoubleBattleActive) {
         this._lastDoubleBattleActive = Boolean(state.isDoubleBattle);
         this.socket.send({
           type: 'COOP_BATTLE_STATE',
@@ -3280,6 +3391,8 @@ class SoulLinkApp {
       this.lastPartySignature = '';
       this.lastPoseSignature = '';
       this._coopGuestStreaming = false;
+      this._coopGuestGbaCtx = null;
+      this._lastLinkCableActive = false;
       this._lastDoubleBattleActive = false;
       this.partnerStates.clear();
       this.coopOverlay.clearPartners();
@@ -3326,6 +3439,16 @@ class SoulLinkApp {
     if (this.pendingLobbySubmit) {
       this.pendingLobbySubmit = false;
       this.pendingEnterRoomCode = '';
+      this._editFormDirty = false;
+      if (this._editSaveTimer) {
+        clearTimeout(this._editSaveTimer);
+        this._editSaveTimer = null;
+      }
+      const saveBtn = document.getElementById('edit-save-btn');
+      if (saveBtn) {
+        saveBtn.disabled = !me?.isHost;
+        saveBtn.textContent = 'Salvar Alterações';
+      }
       this.setLobbyError('');
       document.getElementById('lobby-modal')?.classList.add('hidden');
       if (evt?.kind === 'ROOM_UPDATED') {
@@ -3340,7 +3463,7 @@ class SoulLinkApp {
       editTabBtn.title = '';
     }
     if (this.lobbyMode === 'edit' && !document.getElementById('lobby-modal')?.classList.contains('hidden')) {
-      this.populateEditRoomForm();
+      this.populateEditRoomForm({ force: evt?.kind === 'ROOM_UPDATED' });
     } else if (this.lobbyMode === 'my-rooms') {
       this.renderMyRoomsList();
     }
@@ -3371,7 +3494,24 @@ class SoulLinkApp {
     if (randChanged) {
       this._gen5RandRoutesCache = { key: '', routes: null };
       if ((evt?.kind === 'RANDOMIZER_UPDATED' || evt?.kind === 'ROOM_UPDATED') && (this.romLoaded || this.ndsRomLoaded)) {
-        this.showToast('Randomizer atualizado. Recarregue a ROM para aplicar a nova configuração.', 'info');
+        this.reapplyRandomizerToLoadedRom();
+      }
+    }
+
+    if (evt?.kind === 'RUN_RECORDS_RESET') {
+      this.currentRouteId = null;
+      this.cachedBadges = 0;
+      this.lastPartySignature = '';
+      this.localPose = null;
+      this.lastPoseSignature = '';
+      this._lastRawPartySig = '';
+      this._lastStoryProgressSig = '';
+      if (evt.clearGroup) {
+        this.monitor.resetTracking();
+        this.gen5Monitor.resetTracking();
+      }
+      if (evt.playerId && evt.playerId !== this.playerId) {
+        this.showToast(`${evt.playerName || 'Parceiro'} apagou o save e limpou os registros da sala.`, 'info');
       }
     }
 
@@ -3382,6 +3522,27 @@ class SoulLinkApp {
         `${evt.playerName} perdeu a batalha!${evt.resetSave ? ' Save resetado automaticamente.' : ''}`,
         'danger'
       );
+    }
+
+    if (this.isGbaLinkHost()) {
+      const targetPlayer = room.storyCoop?.linkCable?.activePlayer;
+      if ((targetPlayer === 1 || targetPlayer === 2) && targetPlayer !== this.bridge.linkActivePlayer) {
+        if (this.bridge.setLinkActivePlayer(targetPlayer)) {
+          this.monitor.resetTracking();
+        }
+      }
+    }
+
+    const prevLinkActive = Boolean(this._lastLinkCableActive);
+    const nextLinkActive = Boolean(room.storyCoop?.linkCable?.active);
+    this._lastLinkCableActive = nextLinkActive;
+    if (evt?.kind === 'LINK_CABLE_UPDATED' && me && !me.isHost && !this.isNdsMode()) {
+      if (!prevLinkActive && nextLinkActive) {
+        this.showToast('Cabo Link iniciado pelo Host! Use seus controles para comandar o Jogador 2 (P2).', 'info');
+      } else if (prevLinkActive && !nextLinkActive) {
+        this.handleCoopStreamEnded();
+        this.showToast('Cabo Link encerrado pelo Host.', 'info');
+      }
     }
 
     this.syncStoryCoopMode();
@@ -3408,67 +3569,254 @@ class SoulLinkApp {
     this.getActiveBridge()?.canvas?.focus();
   }
 
+  handleCoopLinkRemoteInput(msg) {
+    if (!this.bridge.linkCableActive || !msg?.button) return;
+    const btn = msg.button;
+    const state = msg.state === 'down' ? 'down' : 'up';
+    if (state === 'down') {
+      this._coopRemoteHeldButtons.add(btn);
+    } else {
+      this._coopRemoteHeldButtons.delete(btn);
+    }
+    this.bridge.sendRemoteButtonToPlayer(2, btn, state);
+  }
+
+  toggleLinkCableSession() {
+    if (this.isNdsMode()) return;
+    if (this.room && !this.getMe()?.isHost) return;
+    if (!this.romLoaded || !this.bridge.isReady()) {
+      this.showToast('Carregue sua ROM .gba primeiro.', 'warning');
+      return;
+    }
+    if (this.bridge.linkCableActive) {
+      this.handleCoopReleaseAll();
+      this._stopStoryCoopStream({ notify: true });
+      this.bridge.stopLinkCableSession({ reloadSinglePlayer: true });
+      this.monitor.resetTracking();
+      this.socket?.send({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
+      this.showToast('Cabo Link encerrado.', 'info');
+    } else {
+      if (!this.bridge.isLinkCableSupported()) {
+        this.showToast('Cabo Link indisponível nesta sessão do navegador.', 'warning');
+        return;
+      }
+      const res = this.bridge.startLinkCableSession();
+      if (!res?.started) {
+        this.showToast('Não foi possível iniciar o Cabo Link nesta ROM.', 'danger');
+        return;
+      }
+      this.monitor.resetTracking();
+      this.socket?.send({
+        type: 'COOP_LINK_STATE',
+        active: true,
+        activePlayer: res.activePlayer || 1,
+        romTitle: this.romCatalog?.header?.gameName || this.bridge.romName || ''
+      });
+      this.showToast('Cabo Link iniciado! Abra Start → Multiplayer nos dois controles.', 'info');
+    }
+    this.syncStoryCoopMode();
+    this.renderRightPanel();
+  }
+
+  switchLinkActivePlayer(playerNum) {
+    const target = playerNum === 2 ? 2 : 1;
+    if (this.isGbaLinkGuest()) {
+      if (this.socket?.connected) {
+        this.socket.send({ type: 'COOP_LINK_STATE', activePlayer: target });
+      }
+      return;
+    }
+    if (!this.bridge.linkCableActive) return;
+    if (this.bridge.setLinkActivePlayer(target)) {
+      this.monitor.resetTracking();
+      this.socket?.send({ type: 'COOP_LINK_STATE', active: true, activePlayer: target });
+      this.updateCoopHudStatus();
+      this.renderRightPanel();
+    }
+  }
+
+  async reapplyRandomizerToLoadedRom() {
+    if (this._reapplyingRandomizer) return;
+    this._reapplyingRandomizer = true;
+    try {
+      const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
+      const sourceCaption = document.getElementById('rom-source-caption');
+
+      if (this.isNdsMode()) {
+        if (!this.ndsRomLoaded || !this.ndsBridge._lastRomFile) return;
+        const shouldRandomize = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers));
+        let randResult = null;
+        await this.ndsBridge.reloadWithCurrentRom({
+          onRomBufferReady: shouldRandomize
+            ? (romView) => {
+                randResult = randomizeNdsRom(romView, randCfg, { inPlace: true });
+                if (randResult) randResult.romBytes = null;
+              }
+            : undefined
+        });
+        this._gen5RandRoutesCache = { key: '', routes: null };
+        this.gen5Monitor.resetTracking();
+        if (randResult?.applied) {
+          if (sourceCaption) {
+            sourceCaption.textContent = `Randomizer · ${randResult.seed}`;
+            sourceCaption.classList.remove('hidden');
+          }
+          this.showToast(`Randomizer reaplicado automaticamente (Seed ${randResult.seed}).`, 'info');
+        } else if (!randCfg.enabled) {
+          if (sourceCaption) {
+            sourceCaption.textContent = '';
+            sourceCaption.classList.add('hidden');
+          }
+          this.showToast('Randomizer desativado — ROM original restaurada mantendo seu save.', 'info');
+        }
+        this.renderRouteMonitor();
+        return;
+      }
+
+      if (!this.romLoaded || !this.bridge._lastRomFile) return;
+      const cleanBytes = this.bridge.getCleanRomBytes();
+      if (!cleanBytes) return;
+      if (isQuetzalRom(cleanBytes, this.bridge.romName || '')) {
+        this.showToast('Pokémon Quetzal usa o próprio Randomizer interno.', 'info');
+        return;
+      }
+
+      if (typeof this.bridge.module?.FSSync === 'function') {
+        try { await this.bridge.module.FSSync(); } catch {}
+      }
+
+      const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
+      let overrideBytes = null;
+      let randResult = null;
+      if (wantsRand) {
+        const workBytes = new Uint8Array(cleanBytes);
+        randResult = randomizeGbaRom(workBytes, randCfg);
+        if (randResult?.applied) {
+          overrideBytes = randResult.romBytes;
+        }
+      }
+
+      const info = await this.bridge.loadRomFile(this.bridge._lastRomFile, overrideBytes);
+      if (info.romBytes && info.romBytes.length >= 192) {
+        try {
+          if (this.romCatalog) this.romCatalog.dispose();
+          this.romCatalog = new Gen3RomCatalog(info.romBytes);
+          if (randResult?.starterIds?.length === 3) {
+            this.romCatalog.setStarterOverrides(randResult.starterIds);
+          }
+          this.monitor.setRomCatalog(this.romCatalog);
+          const summary = this.romCatalog.getSummary();
+          this.bridge.preferredGameVersion = summary.gameVersion;
+          this.monitor.setGameVersion(summary.gameVersion);
+          this.monitor.appliedInitialSetDefault = false;
+        } catch {}
+      }
+      this.monitor.resetTracking();
+      if (randResult?.applied) {
+        if (sourceCaption) {
+          sourceCaption.textContent = `Randomizer · ${randResult.seed}`;
+          sourceCaption.classList.remove('hidden');
+        }
+        this.showToast(`Randomizer reaplicado automaticamente (Seed ${randResult.seed}).`, 'info');
+      } else if (!randCfg.enabled) {
+        if (sourceCaption) {
+          sourceCaption.textContent = '';
+          sourceCaption.classList.add('hidden');
+        }
+        this.showToast('Randomizer desativado — ROM original restaurada mantendo seu save.', 'info');
+      } else if (randResult && !randResult.applied) {
+        this.showToast(`Não foi possível aplicar o Randomizer nesta ROM (${randResult.reason || 'incompatível'}).`, 'warning');
+      }
+      this.renderRouteMonitor();
+    } catch (err) {
+      this.showToast(err?.message || 'Não foi possível reaplicar o Randomizer.', 'danger');
+    } finally {
+      this._reapplyingRandomizer = false;
+    }
+  }
+
+  _resetLocalRunState() {
+    this.currentRouteId = null;
+    this.cachedBadges = 0;
+    this.lastPartySignature = '';
+    this.localPose = null;
+    this.lastPoseSignature = '';
+    this._lastRawPartySig = '';
+    this._lastStoryProgressSig = '';
+    this.monitor.resetTracking();
+    this.gen5Monitor.resetTracking();
+    if (this.room && this.socket?.connected) {
+      this.socket.send({
+        type: 'RESET_RUN_RECORDS',
+        clearGroup: true,
+        reason: 'save_erased'
+      });
+    }
+    this.renderRouteMonitor();
+    this.renderRightPanel();
+  }
+
   async eraseCurrentRomSave({ reason = 'manual' } = {}) {
     try {
       if (this.isNdsMode()) {
-        this.gen5Monitor.resetTracking();
-        this.lastPartySignature = '';
         const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
         const shouldRandomize = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers));
-        const wantsDouble = this.isStoryCoopRoom();
         const res = await this.ndsBridge.eraseSaveData({
           reloadRom: Boolean(this.ndsBridge._lastRomFile),
-          loadOptions: (shouldRandomize || wantsDouble)
+          loadOptions: shouldRandomize
             ? {
                 onRomBufferReady: (romView) => {
-                  if (shouldRandomize) randomizeNdsRom(romView, randCfg, { inPlace: true });
-                  if (wantsDouble) patchNdsDoubleBattles(romView, { inPlace: true });
+                  randomizeNdsRom(romView, randCfg, { inPlace: true });
                 }
               }
             : {}
         });
+        this._resetLocalRunState();
         const msg =
           reason === 'defeat'
             ? 'Derrota em batalha! Save apagado e jogo reiniciado automaticamente.'
             : res.reloaded
-              ? 'Save da ROM apagado e jogo reiniciado do zero.'
-              : 'Dados de save do Nintendo DS apagados.';
+              ? 'Save da ROM apagado, registros da sala limpos e jogo reiniciado do zero.'
+              : 'Dados de save e registros da sala apagados.';
         this.showToast(msg, reason === 'defeat' ? 'danger' : 'info');
         return true;
       }
 
+      if (this.bridge.linkCableActive) {
+        this.bridge.stopLinkCableSession({ reloadSinglePlayer: false });
+        this.socket?.send({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
+      }
       this._cleanupGbaCoopBattleLocal({ restoreParty: false, notify: true });
-      this.monitor.resetTracking();
-      this.lastPartySignature = '';
-      this._lastRawPartySig = '';
-      this._lastStoryProgressSig = '';
+
       let nextRomBytes = null;
       if (this.bridge._lastRomFile) {
         const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
         const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
-        const wantsDouble = this.isStoryCoopRoom();
-        let workBytes = new Uint8Array(await this.bridge._lastRomFile.arrayBuffer());
-        if (wantsRand) {
-          const randRes = randomizeGbaRom(workBytes, randCfg);
-          if (randRes.applied) workBytes = randRes.romBytes;
+        const cleanBytes = this.bridge.getCleanRomBytes();
+        const baseBytes = cleanBytes
+          ? new Uint8Array(cleanBytes)
+          : new Uint8Array(await this.bridge._lastRomFile.arrayBuffer());
+        if (wantsRand && !isQuetzalRom(baseBytes, this.bridge.romName || '')) {
+          const randRes = randomizeGbaRom(baseBytes, randCfg);
+          if (randRes.applied) {
+            nextRomBytes = randRes.romBytes;
+          }
+        } else {
+          nextRomBytes = baseBytes;
         }
-        if (wantsDouble) {
-          patchGbaDoubleBattles(workBytes, { inPlace: true, expandSingleTrainers: true });
-        }
-        nextRomBytes = workBytes;
       }
 
       const res = await this.bridge.eraseSaveData({
         reloadRom: Boolean(this.bridge._lastRomFile),
         romBytesOverride: nextRomBytes
       });
-      this.monitor.resetTracking();
+      this._resetLocalRunState();
       const msg =
         reason === 'defeat'
           ? 'Derrota em batalha! Save apagado e jogo reiniciado automaticamente.'
           : res.reloaded
-            ? 'Save da ROM apagado e jogo reiniciado do zero.'
-            : 'Dados de save do GBA apagados.';
+            ? 'Save da ROM apagado, registros da sala limpos e jogo reiniciado do zero.'
+            : 'Dados de save e registros da sala apagados.';
       this.showToast(msg, reason === 'defeat' ? 'danger' : 'info');
       return true;
     } catch (err) {
@@ -3991,123 +4339,66 @@ class SoulLinkApp {
       };
 
       const renderStoryCoopPanel = () => {
-        if (!this.isStoryCoopRoom()) return '';
+        if (!this.isRoomCoop()) return '';
         const sc = this.room.storyCoop || {};
 
-        if (this.isGbaDualStoryCoop()) {
-          const ab = sc.activeBattle;
-          const prog = sc.progressSync || {};
-          const battleMode = sc.battleControlMode === 'shared' ? 'shared' : 'auto';
-          const hasPartnerTeam = Boolean(this.partnerRawParty?.slots?.length);
-          const inDualBattle = Boolean(ab || this._coopBattleActiveAsLeader || this._coopBattleActiveAsPartner);
-          const isArmed = this._coopSquadArmed || Boolean(sc.squadArmedBy);
+        if (!this.isNdsMode()) {
+          const isHost = Boolean(me?.isHost || !this.room);
+          const isQuetzal = Boolean(this.romCatalog?.header?.isQuetzal);
+          const scLink = sc.linkCable || {};
+          const linkActive = Boolean(this.bridge.linkCableActive || scLink.active);
+          if (!isQuetzal && !linkActive && !this.isStoryCoopRoom()) return '';
 
-          const statusTag = inDualBattle
-            ? '2v2 Ao Vivo'
-            : isArmed
-              ? 'Dupla Armada'
-              : '2 Personagens';
-
-          const dbCount = sc.doubleBattlesPatched || 0;
-          const dbExpanded = sc.doubleBattlesExpanded || 0;
-          const dbLabel = dbCount > 0
-            ? `${dbCount} lutas 2v2${dbExpanded > 0 ? ` (+${dbExpanded})` : ''}`
-            : 'Patch 2v2 automático';
-
-          const defeatedCount = prog.defeatedTrainersCount || 0;
-          const sharedBadges = prog.badgeCount || 0;
-
-          const previewLeader = this._coopBattleSummary?.leaderMons || ab?.leaderMons || [];
-          const previewPartner = this._coopBattleSummary?.partnerMons || ab?.partnerMons || [];
-          const squadPreviewHtml =
-            (previewLeader.length || previewPartner.length)
-              ? `
-                <div class="story-coop-squad-preview">
-                  <div class="story-coop-squad-side">
-                    <span class="party-slot-tag slot-p1">Esq</span>
-                    <span>${escapeHtml(previewLeader.map((m) => `${m.nickname || m.speciesName} Lv.${m.level}`).join(', ') || '—')}</span>
-                  </div>
-                  <div class="story-coop-squad-side">
-                    <span class="party-slot-tag slot-p2">Dir</span>
-                    <span>${escapeHtml(previewPartner.map((m) => `${m.nickname || m.speciesName} Lv.${m.level}`).join(', ') || '—')}</span>
-                  </div>
-                </div>
-              `
-              : '';
-
-          let armBtnLabel = 'Armar Batalha em Dupla (F2)';
-          let armBtnClass = '';
-          let armBtnDisabled = !this.romLoaded || !hasPartnerTeam;
-          if (this._coopBattleActiveAsLeader) {
-            armBtnLabel = 'Encerrar Batalha 2v2';
-            armBtnClass = 'in-battle';
-            armBtnDisabled = false;
-          } else if (this._coopBattleActiveAsPartner) {
-            armBtnLabel = `Lutando 2v2 com ${ab?.leaderName || 'Parceiro'}...`;
-            armBtnClass = 'in-battle';
-            armBtnDisabled = true;
-          } else if (this._coopSquadArmed) {
-            armBtnLabel = 'Desarmar Dupla (F2)';
-            armBtnClass = 'is-armed';
-            armBtnDisabled = false;
-          } else if (!this.romLoaded) {
-            armBtnLabel = 'Carregue sua ROM .gba';
-            armBtnDisabled = true;
-          } else if (!hasPartnerTeam) {
-            armBtnLabel = 'Aguardando equipe do parceiro...';
-            armBtnDisabled = true;
-          }
-
-          const manualTurnRow = inDualBattle && battleMode === 'auto'
-            ? `
-              <div class="story-coop-turn-row">
-                <span class="story-coop-controller-text">Turno manual:</span>
-                <div style="display:flex; gap:4px;">
-                  <button type="button" class="btn-xs" data-coop-force-turn="0">Esq (Líder)</button>
-                  <button type="button" class="btn-xs" data-coop-force-turn="1">Dir (Parceiro)</button>
-                </div>
-              </div>
-            `
-            : '';
+          const activePlayer = (this.bridge.linkCableActive ? this.bridge.linkActivePlayer : scLink.activePlayer) === 2 ? 2 : 1;
+          const toggleLabel = linkActive ? 'Encerrar Cabo Link' : 'Iniciar Cabo Link (2P)';
+          const statusLabel = linkActive
+            ? (isHost ? `Ativo · Tela P${activePlayer}` : 'Conectado · P2')
+            : (isQuetzal ? 'Quetzal detectado' : (isHost ? 'Aguardando ROM' : 'Aguardando Host'));
 
           return `
-            <section class="story-coop-card" data-testid="story-coop-panel">
+            <section class="story-coop-card" data-testid="link-cable-panel">
               <div class="story-coop-head">
-                <span class="story-coop-title">História Co-op 2v2</span>
-                <span class="story-coop-live-tag ${inDualBattle || isArmed ? '' : 'is-waiting'}">${escapeHtml(statusTag)}</span>
+                <span class="story-coop-title">Cabo Link · Quetzal</span>
+                <span class="story-coop-live-tag ${linkActive ? '' : 'is-waiting'}">${escapeHtml(statusLabel)}</span>
               </div>
-              <div class="story-coop-meta-row">
-                <span>Modo ROM</span>
-                <span class="story-coop-double-badge ${inDualBattle ? 'is-active' : ''}">${escapeHtml(dbLabel)}</span>
-              </div>
-              <div class="story-coop-meta-row">
-                <span>Progresso</span>
-                <span class="mono" style="font-size:11px; color:var(--text-main);">${defeatedCount} trein. · ${sharedBadges}/8 insíg.</span>
-              </div>
-              <button
-                type="button"
-                class="story-coop-arm-btn ${armBtnClass}"
-                data-coop-arm-toggle="1"
-                ${armBtnDisabled ? 'disabled' : ''}
-              >${escapeHtml(armBtnLabel)}</button>
-              ${squadPreviewHtml}
-              <div class="story-coop-mode-group">
-                <button
-                  type="button"
-                  class="story-coop-mode-btn ${battleMode === 'auto' ? 'active' : ''}"
-                  data-coop-battle-mode="auto"
-                >Auto-Turno</button>
-                <button
-                  type="button"
-                  class="story-coop-mode-btn ${battleMode === 'shared' ? 'active' : ''}"
-                  data-coop-battle-mode="shared"
-                >Controle Livre</button>
-              </div>
-              ${manualTurnRow}
-              <p class="story-coop-hint">Cada jogador anda com seu próprio personagem e time. Aperte <strong>F2</strong> antes de um Treinador ou Ginásio para lutar 2v2 juntos e receber EXP e progresso nos dois saves.</p>
+              ${
+                isHost
+                  ? `<button
+                      type="button"
+                      class="story-coop-arm-btn ${linkActive ? 'in-battle' : ''}"
+                      data-link-cable-toggle="1"
+                      ${!this.romLoaded ? 'disabled' : ''}
+                    >${escapeHtml(toggleLabel)}</button>`
+                  : `<p class="story-coop-hint">${
+                      linkActive
+                        ? 'Você está conectado como <strong>Jogador 2 (P2)</strong>. Seus botões controlam o segundo personagem ao vivo!'
+                        : 'Aguardando o Host carregar a ROM Pokémon Quetzal e iniciar o Cabo Link.'
+                    }</p>`
+              }
+              ${
+                linkActive
+                  ? `
+                    <div class="story-coop-mode-group">
+                      <button
+                        type="button"
+                        class="story-coop-mode-btn ${activePlayer === 1 ? 'active' : ''}"
+                        data-link-player="1"
+                      >Tela P1</button>
+                      <button
+                        type="button"
+                        class="story-coop-mode-btn ${activePlayer === 2 ? 'active' : ''}"
+                        data-link-player="2"
+                      >Tela P2</button>
+                    </div>
+                  `
+                  : ''
+              }
+              <p class="story-coop-hint">No jogo, abra <strong>Start → Multiplayer</strong> para jogar no mesmo mapa com personagens e saves separados.</p>
             </section>
           `;
         }
+
+        if (!this.isStoryCoopRoom()) return '';
 
         const host = this.room.players?.find((p) => p.isHost);
         const guest = this.room.players?.find((p) => !p.isHost);
@@ -4234,31 +4525,15 @@ class SoulLinkApp {
             emptyMsg: 'Aguardando jogadores na sala.'
           });
 
-        container.querySelectorAll('[data-coop-arm-toggle]').forEach((btn) => {
+        container.querySelectorAll('[data-link-cable-toggle]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            this.toggleGbaCoopBattleSquad();
+            this.toggleLinkCableSession();
           });
         });
 
-        container.querySelectorAll('[data-coop-battle-mode]').forEach((btn) => {
+        container.querySelectorAll('[data-link-player]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            this.socket.send({
-              type: 'COOP_BATTLE_CONTROL_MODE',
-              battleControlMode: btn.dataset.coopBattleMode
-            });
-          });
-        });
-
-        container.querySelectorAll('[data-coop-force-turn]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const slot = Number(btn.dataset.coopForceTurn);
-            this._coopBattleTurnSlot = slot;
-            this._applyGbaBattleInputGating();
-            this._updateGbaBattleTurnBanner();
-            this.socket.send({
-              type: 'COOP_BATTLE_CONTROL_MODE',
-              forceTurnSlot: slot
-            });
+            this.switchLinkActivePlayer(Number(btn.dataset.linkPlayer));
           });
         });
 
@@ -4364,7 +4639,7 @@ class SoulLinkApp {
               <input id="live-rand-seed-input" type="text" value="${escapeHtml(rand.seed || '')}" placeholder="Seed (auto se vazio)" maxlength="24" autocomplete="off" ${isHost ? '' : 'disabled'} aria-label="Seed do Randomizer" />
               ${isHost ? '<button type="button" id="live-rand-seed-btn" class="btn-xs">Aplicar</button>' : ''}
             </div>
-            <p class="randomizer-live-note">Recarregue a ROM após alterar para aplicar a nova configuração.</p>
+            <p class="randomizer-live-note">Ao alterar, o Randomizer é reaplicado automaticamente mantendo seu save.</p>
           </div>
         </div>
       `;

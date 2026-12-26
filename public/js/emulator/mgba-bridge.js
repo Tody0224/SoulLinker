@@ -180,10 +180,81 @@ export function scanEwramInHeap(heap, preferredVersion = null, { deep = true } =
   return null;
 }
 
+function isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage) {
+  if (!heap || ewramBase < 0 || ewramBase + 0x40000 > heap.length) return false;
+  const sb1Local = ewramBase + (sb1 & 0x03ffff);
+  const sb2Local = ewramBase + (sb2 & 0x03ffff);
+  const storageLocal = ewramBase + (storage & 0x03ffff);
+  if (sb1Local + 0x10 > heap.length || sb2Local + 0x20 > heap.length || storageLocal + 4 > heap.length) {
+    return false;
+  }
+
+  const gender = heap[sb2Local + 0x08];
+  const mins = heap[sb2Local + 0x10];
+  const secs = heap[sb2Local + 0x11];
+  const frames = heap[sb2Local + 0x12];
+  const btnMode = heap[sb2Local + 0x13];
+  const opt14 = heap[sb2Local + 0x14];
+  const opt15 = heap[sb2Local + 0x15];
+  const currentBox = readU32LE(heap, storageLocal);
+  const posX = heap[sb1Local] | (heap[sb1Local + 1] << 8);
+  const posY = heap[sb1Local + 2] | (heap[sb1Local + 3] << 8);
+
+  if (
+    gender > 1 ||
+    mins > 59 ||
+    secs > 59 ||
+    frames > 59 ||
+    btnMode > 2 ||
+    (opt14 & 0x07) > 2 ||
+    (opt14 >>> 3) > 19 ||
+    (opt15 & 0xf0) !== 0 ||
+    currentBox > 13 ||
+    posX >= 512 ||
+    posY >= 512
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function isValidSaveBlockPtrTriple(sb1, sb2, storage) {
+  const isPtr = (p) => p >= 0x02000000 && p <= 0x0203f800 && (p & 3) === 0;
+  if (!isPtr(sb1) || !isPtr(sb2) || !isPtr(storage)) return false;
+  if (sb1 === sb2 || sb1 === storage || sb2 === storage) return false;
+  if (Math.abs(sb1 - sb2) < 0x0e00 || Math.abs(sb1 - storage) < 0x0e00 || Math.abs(sb2 - storage) < 0x0e00) {
+    return false;
+  }
+  return true;
+}
+
+function romHeaderMatchesAt(heap, romPtr, romBytes) {
+  if (!romBytes || romBytes.length < 0xb0 || romPtr < 0 || romPtr + 0xb0 > heap.length) return false;
+  for (let k = 0xa0; k < 0xb0; k++) {
+    if (heap[romPtr + k] !== romBytes[k]) return false;
+  }
+  for (let k = 0x04; k < 0x14; k++) {
+    if (heap[romPtr + k] !== romBytes[k]) return false;
+  }
+  return true;
+}
+
+function hasLiveSaveBlockSignal(heap, ewramBase, sb2, layout) {
+  const sb2Local = ewramBase + (sb2 & 0x03ffff);
+  if (heap[sb2Local + 0x14] !== 0) return true; // SetDefaultOptions() grava 0x01 (MID) ou 0x02 (FAST)
+  if (heap[sb2Local] !== 0 && heap[sb2Local] !== 0xff) return true; // playerName preenchido
+  if (readU32LE(heap, sb2Local + 0x0a) !== 0) return true; // trainerId preenchido
+  if (layout && heap[ewramBase + layout.countOff] >= 1 && heap[ewramBase + layout.countOff] <= 6) {
+    if (isValidGen3PokemonAt(heap, ewramBase + layout.partyOff)) return true;
+  }
+  return false;
+}
+
 /**
- * Localiza a base da IWRAM (32 KB) no heap WebAssembly validando o trio consecutivo
- * de ponteiros (gSaveBlock1Ptr, gSaveBlock2Ptr, gPokemonStoragePtr) e conferindo
- * os dados apontados dentro da EWRAM ja localizada.
+ * Localiza a base da IWRAM (32 KB) no heap WebAssembly a partir de uma EWRAM já conhecida,
+ * checando primeiro o ponteiro direto `struct GBAMemory` do mGBA (`wram, iwram`), depois regiões
+ * adjacentes e por fim páginas alinhadas e varredura rápida em Uint32Array.
  */
 export function scanIwramInHeap(heap, ewramBase, layout, { deep = true } = {}) {
   if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
@@ -192,47 +263,184 @@ export function scanIwramInHeap(heap, ewramBase, layout, { deep = true } = {}) {
   const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
   const partyOtId = readU32LE(heap, ewramBase + partyOff + 0x04);
 
-  const isEwramPtr = (p) => p >= 0x02000000 && p <= 0x0203f800 && (p & 0x3) === 0;
-  const strides = deep ? [65536, 4096, 16, 8] : [65536, 4096];
+  const checkIwramBase = (base) => {
+    if (base < 0 || base > maxBase || base === ewramBase) return 0;
+    const sb1 = readU32LE(heap, base + sb1PtrOff);
+    const sb2 = readU32LE(heap, base + sb2PtrOff);
+    const storage = readU32LE(heap, base + storagePtrOff);
+    if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) return 0;
+    if (!isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage)) return 0;
+    const sb2Local = ewramBase + (sb2 & 0x03ffff);
+    const trainerId = readU32LE(heap, sb2Local + 0x0a);
+    if (partyOtId !== 0 && trainerId === partyOtId) return 2; // match exato
+    return 1; // match estrutural válido
+  };
 
   let fallbackCandidate = null;
 
-  for (const stride of strides) {
+  // 1) Checa regiões imediatamente adjacentes à EWRAM (alocação consecutiva do mGBA)
+  for (const adj of [ewramBase + 0x40000, ewramBase - 0x8000]) {
+    const score = checkIwramBase(adj);
+    if (score === 2) return adj;
+    if (score === 1 && fallbackCandidate === null) fallbackCandidate = adj;
+  }
+
+  // 2) Páginas alinhadas 64KB / 4KB (< 0.2ms mesmo em heap de 256MB)
+  for (const stride of [65536, 4096]) {
     for (let base = 0; base <= maxBase; base += stride) {
       if (stride === 4096 && (base & 0xffff) === 0) continue;
-      if (stride === 16 && (base & 0xfff) === 0) continue;
-      if (stride === 8 && (base & 0xf) === 0) continue;
+      const score = checkIwramBase(base);
+      if (score === 2) return base;
+      if (score === 1 && fallbackCandidate === null) fallbackCandidate = base;
+    }
+    if (fallbackCandidate !== null) return fallbackCandidate;
+  }
 
-      const sb1 = readU32LE(heap, base + sb1PtrOff);
-      if (!isEwramPtr(sb1)) continue;
-
-      const sb2 = readU32LE(heap, base + sb2PtrOff);
-      if (!isEwramPtr(sb2) || sb2 === sb1) continue;
-
-      const storage = readU32LE(heap, base + storagePtrOff);
-      if (!isEwramPtr(storage) || storage === sb1 || storage === sb2) continue;
-
-      const sb2Local = ewramBase + (sb2 & 0x03ffff);
-      const storageLocal = ewramBase + (storage & 0x03ffff);
-      if (sb2Local + 0x20 > heap.length || storageLocal + 4 > heap.length) continue;
-
-      const gender = heap[sb2Local + 0x08];
-      const currentBox = readU32LE(heap, storageLocal);
-      if (gender > 1 || currentBox > 13) continue;
-
-      const trainerId = readU32LE(heap, sb2Local + 0x0a);
-      if (partyOtId !== 0 && trainerId === partyOtId) {
-        return base;
-      }
-
-      if (fallbackCandidate === null) {
-        fallbackCandidate = base;
+  // 3) Checa `struct GBAMemory` no heap WASM (uint32_t* wram seguido de uint32_t* iwram)
+  if ((heap.byteOffset & 3) === 0 && (ewramBase & 3) === 0) {
+    const u32 = new Uint32Array(heap.buffer, heap.byteOffset, heap.byteLength >>> 2);
+    const limit = u32.length - 1;
+    for (let i = 0; i < limit; i++) {
+      if (u32[i] === ewramBase) {
+        const cand = u32[i + 1];
+        if ((cand & 3) === 0) {
+          const score = checkIwramBase(cand);
+          if (score === 2) return cand;
+          if (score === 1 && fallbackCandidate === null) fallbackCandidate = cand;
+        }
       }
     }
     if (fallbackCandidate !== null) return fallbackCandidate;
   }
 
+  // 4) Varredura profunda opcional para offsets arbitrários
+  if (deep) {
+    for (const stride of [16, 8]) {
+      for (let base = 0; base <= maxBase; base += stride) {
+        if (stride === 16 && (base & 0xfff) === 0) continue;
+        if (stride === 8 && (base & 0xf) === 0) continue;
+        const score = checkIwramBase(base);
+        if (score === 2) return base;
+        if (score === 1 && fallbackCandidate === null) fallbackCandidate = base;
+      }
+      if (fallbackCandidate !== null) return fallbackCandidate;
+    }
+  }
+
   return fallbackCandidate;
+}
+
+/**
+ * Localiza simultaneamente IWRAM + EWRAM mesmo com 0 Pokémon na equipe (tela título,
+ * Novo Jogo, introdução do Prof. Birch/Oak e menu Options antes de escolher o inicial).
+ * Usa a assinatura única do trio consecutivo (gSaveBlock1Ptr, gSaveBlock2Ptr, gPokemonStoragePtr)
+ * em IWRAM e resolve a EWRAM via `struct GBAMemory` do mGBA ou páginas válidas de SaveBlock2.
+ */
+export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes = null, { deep = false } = {}) {
+  if (!heap || heap.length < 0x48000 || (heap.byteOffset & 3) !== 0) return null;
+
+  const layouts = preferredVersion
+    ? [
+        ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version === preferredVersion),
+        ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version !== preferredVersion)
+      ]
+    : GEN3_EWRAM_LAYOUTS;
+
+  const u32 = new Uint32Array(heap.buffer, heap.byteOffset, heap.byteLength >>> 2);
+  const maxIwramBase = heap.length - 0x8000;
+  const maxEwramBase = heap.length - 0x40000;
+
+  const resolveEwramForIwram = (iwramBase, sb1, sb2, storage, layout) => {
+    // 1) Tenta ponteiro direto em `struct GBAMemory` (`[wram, iwram, rom]`)
+    const limit = u32.length - 2;
+    for (let i = 1; i < limit; i++) {
+      if (u32[i] !== iwramBase) continue;
+      const wramCand = u32[i - 1];
+      if (wramCand > 0 && wramCand <= maxEwramBase && wramCand !== iwramBase && (wramCand & 3) === 0) {
+        const romCand = u32[i + 1];
+        const exactRomMatch = romHeaderMatchesAt(heap, romCand, romBytes);
+        if (isValidGen3SaveBlockDataAt(heap, wramCand, sb1, sb2, storage)) {
+          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, sb2, layout)) {
+            return wramCand;
+          }
+        }
+      }
+    }
+
+    // 2) Tenta regiões adjacentes típicas do mGBA
+    for (const adj of [iwramBase - 0x40000, iwramBase + 0x8000]) {
+      if (
+        adj >= 0 &&
+        adj <= maxEwramBase &&
+        isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage) &&
+        hasLiveSaveBlockSignal(heap, adj, sb2, layout)
+      ) {
+        return adj;
+      }
+    }
+
+    // 3) Varre páginas 64KB / 4KB procurando a EWRAM correspondente
+    for (const stride of [65536, 4096]) {
+      for (let eBase = 0; eBase <= maxEwramBase; eBase += stride) {
+        if (stride === 4096 && (eBase & 0xffff) === 0) continue;
+        if (eBase === iwramBase) continue;
+        if (
+          isValidGen3SaveBlockDataAt(heap, eBase, sb1, sb2, storage) &&
+          hasLiveSaveBlockSignal(heap, eBase, sb2, layout) &&
+          !romHeaderMatchesAt(heap, eBase, romBytes)
+        ) {
+          return eBase;
+        }
+      }
+    }
+    return null;
+  };
+
+  // Fase 1: Páginas alinhadas 64KB / 4KB (< 0.2ms)
+  for (const stride of [65536, 4096]) {
+    for (const layout of layouts) {
+      const ptrWordOff = layout.sb1PtrOff >>> 2;
+      for (let base = 0; base <= maxIwramBase; base += stride) {
+        if (stride === 4096 && (base & 0xffff) === 0) continue;
+        const idx = (base >>> 2) + ptrWordOff;
+        const sb1 = u32[idx];
+        if (sb1 < 0x02000000 || sb1 > 0x0203f800 || (sb1 & 3) !== 0) continue;
+        const sb2 = u32[idx + 1];
+        const storage = u32[idx + 2];
+        if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+
+        const ewramBase = resolveEwramForIwram(base, sb1, sb2, storage, layout);
+        if (ewramBase !== null) {
+          return { ewramBase, iwramBase: base, layout };
+        }
+      }
+    }
+  }
+
+  // Fase 2 (deep): Varredura rápida em Uint32Array para IWRAM não alinhada a 4KB
+  if (deep) {
+    const wordLimit = u32.length - 3;
+    for (let idx = 0; idx < wordLimit; idx++) {
+      const sb1 = u32[idx];
+      if (sb1 < 0x02020000 || sb1 > 0x0203e800 || (sb1 & 3) !== 0) continue;
+      const sb2 = u32[idx + 1];
+      if (sb2 < 0x02000000 || sb2 > 0x0203f800 || (sb2 & 3) !== 0 || sb2 === sb1) continue;
+      const storage = u32[idx + 2];
+      if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+
+      const bytePos = idx * 4;
+      for (const layout of layouts) {
+        const candIwram = bytePos - layout.sb1PtrOff;
+        if (candIwram < 0 || candIwram > maxIwramBase || (candIwram & 3) !== 0) continue;
+        const ewramBase = resolveEwramForIwram(candIwram, sb1, sb2, storage, layout);
+        if (ewramBase !== null) {
+          return { ewramBase, iwramBase: candIwram, layout };
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 export class MgbaBridge {
@@ -247,18 +455,23 @@ export class MgbaBridge {
     this.romHash = '';
     this._lastRomFile = null;
     this._lastRomBytes = null;
+    this._cleanRomBytes = null;
+    this.linkCableActive = false;
+    this.linkActivePlayer = 1;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
-    this.preferredGameVersion = null;
-    this.lastScanAt = 0;
+    this.preferredGameVersion = options.preferredGameVersion || null;
+    this.lastScanAt = -Infinity;
     this._ewramDeepCursor = 0;
     this._iwramDeepCursor = 0;
+
+    const storage = typeof localStorage !== 'undefined' ? localStorage : null;
 
     // Fast Forward state
     this.fastForwardSpeed = 1; // 1, 2, 3, 4
     this.preferredFastForwardSpeed = 3;
-    this.fastForwardMode = localStorage.getItem(STORAGE_FF_MODE_KEY) || 'toggle'; // 'toggle' | 'hold'
+    this.fastForwardMode = storage?.getItem(STORAGE_FF_MODE_KEY) || 'toggle'; // 'toggle' | 'hold'
     this._ffInterval = null;
     this._activePressedButtons = new Set();
     this.onFastForwardChange = options.onFastForwardChange || (() => {});
@@ -267,9 +480,9 @@ export class MgbaBridge {
     this.onInputOverride = options.onInputOverride || null;
 
     // Volume state (0.0 .. 1.0)
-    const savedVol = parseFloat(localStorage.getItem(STORAGE_VOLUME_KEY));
+    const savedVol = parseFloat(storage?.getItem(STORAGE_VOLUME_KEY));
     this.volume = Number.isFinite(savedVol) ? Math.max(0, Math.min(1, savedVol)) : 0.6;
-    this.muted = localStorage.getItem(STORAGE_MUTED_KEY) === '1';
+    this.muted = storage?.getItem(STORAGE_MUTED_KEY) === '1';
 
     // Controles customizados
     this.keymap = this.loadKeymap();
@@ -369,6 +582,7 @@ export class MgbaBridge {
   }
 
   _installGlobalKeyboardInterceptor() {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
     const isTypingTarget = (target) => {
       if (!target) return false;
       const tag = target.tagName;
@@ -457,6 +671,10 @@ export class MgbaBridge {
 
   pressGbaButton(gbaBtn) {
     if (this.mode === 'WASM' && this.module) {
+      if (this.linkCableActive && this.linkActivePlayer !== 1) {
+        this.sendRemoteButtonToPlayer(1, gbaBtn, 'down');
+        return;
+      }
       try {
         if (typeof this.module.buttonPress === 'function') {
           this.module.buttonPress(gbaBtn);
@@ -467,6 +685,10 @@ export class MgbaBridge {
 
   releaseGbaButton(gbaBtn) {
     if (this.mode === 'WASM' && this.module) {
+      if (this.linkCableActive && this.linkActivePlayer !== 1) {
+        this.sendRemoteButtonToPlayer(1, gbaBtn, 'up');
+        return;
+      }
       try {
         if (typeof this.module.buttonUnpress === 'function') {
           this.module.buttonUnpress(gbaBtn);
@@ -647,11 +869,15 @@ export class MgbaBridge {
   }
 
   async loadRomFile(file, romBytesOverride = null) {
-    const buffer = romBytesOverride ? null : await file.arrayBuffer();
-    const bytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : new Uint8Array(buffer);
+    const rawBuffer = await file.arrayBuffer();
+    const cleanBytes = new Uint8Array(rawBuffer);
+    const bytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : cleanBytes;
     this.romName = file.name;
     this._lastRomFile = file;
+    this._cleanRomBytes = cleanBytes;
     this._lastRomBytes = bytes;
+    this.linkCableActive = false;
+    this.linkActivePlayer = 1;
     this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
@@ -791,6 +1017,171 @@ export class MgbaBridge {
 
   isReady() {
     return this.romLoaded;
+  }
+
+  getCleanRomBytes() {
+    if (this._cleanRomBytes instanceof Uint8Array && this._cleanRomBytes.length > 0) {
+      return this._cleanRomBytes;
+    }
+    return this._lastRomBytes instanceof Uint8Array ? this._lastRomBytes : null;
+  }
+
+  isLinkCableSupported() {
+    return (
+      this.mode === 'WASM' &&
+      Boolean(this.module) &&
+      typeof this.module.linkLocalStartSession === 'function' &&
+      typeof this.module.linkLocalStopSession === 'function' &&
+      typeof this.module.linkLocalSetActivePlayer === 'function'
+    );
+  }
+
+  getLinkCableStatus() {
+    if (!this.isLinkCableSupported() || typeof this.module.linkLocalGetStatus !== 'function') {
+      return { running: Boolean(this.linkCableActive), activePlayer: this.linkActivePlayer || 1 };
+    }
+    try {
+      const status = this.module.linkLocalGetStatus();
+      return {
+        running: Boolean(status?.running),
+        activePlayer: status?.activePlayer === 2 ? 2 : 1
+      };
+    } catch {
+      return { running: Boolean(this.linkCableActive), activePlayer: this.linkActivePlayer || 1 };
+    }
+  }
+
+  startLinkCableSession({ romBytesOverride = null } = {}) {
+    if (!this.isLinkCableSupported() || !this.module.FS) {
+      return { started: false, reason: 'UNSUPPORTED' };
+    }
+    const romBytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : this._lastRomBytes;
+    if (!romBytes || romBytes.length < 0x100) {
+      return { started: false, reason: 'NO_ROM' };
+    }
+
+    try {
+      const fsApi = this.module.FS;
+      for (const dir of ['/roms', '/data', '/data/games', '/data/saves']) {
+        try {
+          if (typeof fsApi.mkdirTree === 'function') fsApi.mkdirTree(dir);
+          else fsApi.mkdir(dir);
+        } catch {}
+      }
+
+      const extMatch = (this.romName || '').match(/\.(gba|gbc|gb)$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
+      const p1RomPath = `/data/games/link_p1.${ext}`;
+      const p2RomPath = `/data/games/link_p2.${ext}`;
+      const p1SavePath = '/data/saves/link_p1.sav';
+      const p2SavePath = '/data/saves/link_p2.sav';
+
+      try { fsApi.unlink(p1RomPath); } catch {}
+      try { fsApi.unlink(p2RomPath); } catch {}
+      fsApi.writeFile(p1RomPath, romBytes);
+      fsApi.writeFile(p2RomPath, romBytes);
+
+      // Reaproveita o save atual no slot P1 se ainda não existir link_p1.sav
+      let hasP1Save = false;
+      try {
+        hasP1Save = Boolean(fsApi.stat(p1SavePath));
+      } catch {}
+      if (!hasP1Save) {
+        try {
+          const curSave = fsApi.readFile('/data/saves/active_rom.sav');
+          if (curSave && curSave.length > 0) {
+            fsApi.writeFile(p1SavePath, curSave);
+          }
+        } catch {}
+      }
+
+      const started = this.module.linkLocalStartSession({
+        player1: { romPath: p1RomPath, savePath: p1SavePath },
+        player2: { romPath: p2RomPath, savePath: p2SavePath }
+      });
+
+      if (!started) {
+        return { started: false, reason: 'ENGINE_REJECTED' };
+      }
+
+      this.linkCableActive = true;
+      this.linkActivePlayer = 1;
+      this.cachedEwramBase = null;
+      this.cachedIwramBase = null;
+      this.detectedLayout = null;
+      if (typeof this.module.setVolume === 'function') {
+        this.module.setVolume(this.getEffectiveVolume());
+      }
+      return { started: true, activePlayer: 1, p1SavePath, p2SavePath };
+    } catch (err) {
+      console.warn('[mGBA Link Cable] Erro ao iniciar sessão local:', err);
+      return { started: false, reason: err?.message || 'ERROR' };
+    }
+  }
+
+  setLinkActivePlayer(playerNum) {
+    const target = playerNum === 2 ? 2 : 1;
+    if (!this.linkCableActive || !this.isLinkCableSupported()) return false;
+    try {
+      this.module.linkLocalSetActivePlayer(target);
+      this.linkActivePlayer = target;
+      this.cachedEwramBase = null;
+      this.cachedIwramBase = null;
+      this.detectedLayout = null;
+      return true;
+    } catch (err) {
+      console.warn('[mGBA Link Cable] Erro ao alternar jogador:', err);
+      return false;
+    }
+  }
+
+  stopLinkCableSession({ reloadSinglePlayer = true } = {}) {
+    if (this.isLinkCableSupported()) {
+      try {
+        this.module.linkLocalStopSession();
+      } catch (err) {
+        console.warn('[mGBA Link Cable] Erro ao encerrar sessão:', err);
+      }
+    }
+    this.linkCableActive = false;
+    this.linkActivePlayer = 1;
+    this.cachedEwramBase = null;
+    this.cachedIwramBase = null;
+    this.detectedLayout = null;
+    if (reloadSinglePlayer && this._lastRomFile && this._lastRomBytes && this.module?.FS) {
+      try {
+        const extMatch = (this.romName || '').match(/\.(gba|gbc|gb)$/i);
+        const ext = extMatch ? extMatch[1].toLowerCase() : 'gba';
+        const romPath = `/data/games/active_rom.${ext}`;
+        this.module.loadGame(romPath);
+        if (typeof this.module.resumeGame === 'function') {
+          this.module.resumeGame();
+        }
+      } catch {}
+    }
+    return true;
+  }
+
+  sendRemoteButtonToPlayer(playerNum, gbaBtn, state) {
+    if (!gbaBtn || this.mode !== 'WASM' || !this.module) return false;
+    const target = playerNum === 2 ? 2 : 1;
+    const prev = this.linkActivePlayer || 1;
+    const needSwitch = this.linkCableActive && target !== prev && typeof this.module.linkLocalSetActivePlayer === 'function';
+    try {
+      if (needSwitch) this.module.linkLocalSetActivePlayer(target);
+      if (state === 'down' && typeof this.module.buttonPress === 'function') {
+        this.module.buttonPress(gbaBtn);
+      } else if (state === 'up' && typeof this.module.buttonUnpress === 'function') {
+        this.module.buttonUnpress(gbaBtn);
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (needSwitch) {
+        try { this.module.linkLocalSetActivePlayer(prev); } catch {}
+      }
+    }
   }
 
   async importSaveFile(file) {
@@ -956,16 +1347,33 @@ export class MgbaBridge {
   }
 
   /**
-   * Verifica se `cachedEwramBase` ainda aponta para a EWRAM real do mGBA.
+   * Verifica se `cachedEwramBase` ainda aponta para a EWRAM real do mGBA,
+   * aceitando tanto uma equipe ativa (1..6 Pokémon) quanto ponteiros SaveBlock válidos
+   * em IWRAM (permite manter a detecção ativa no Novo Jogo / introdução com 0 Pokémon).
    */
   isCachedEwramValid(heap) {
     if (this.cachedEwramBase === null || !this.detectedLayout) return false;
-    const { countOff, partyOff } = this.detectedLayout;
-    if (this.cachedEwramBase + partyOff + 100 > heap.length) return false;
+    const { countOff, partyOff, sb1PtrOff, sb2PtrOff, storagePtrOff } = this.detectedLayout;
+    if (this.cachedEwramBase + 0x40000 > heap.length) return false;
 
     const count = heap[this.cachedEwramBase + countOff];
-    if (count < 1 || count > 6) return false;
-    return isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff);
+    if (count >= 1 && count <= 6 && isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff)) {
+      return true;
+    }
+
+    if (this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length) {
+      const sb1 = readU32LE(heap, this.cachedIwramBase + sb1PtrOff);
+      const sb2 = readU32LE(heap, this.cachedIwramBase + sb2PtrOff);
+      const storage = readU32LE(heap, this.cachedIwramBase + storagePtrOff);
+      if (
+        isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
+        isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   /**
@@ -1019,48 +1427,41 @@ export class MgbaBridge {
     const maxBase = heap.length - 0x8000;
     const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
     const partyOtId = readU32LE(heap, ewramBase + partyOff + 0x04);
-    const isEwramPtr = (p) => p >= 0x02000000 && p <= 0x0203f800 && (p & 0x3) === 0;
 
     const t0 = performance.now();
     let base = this._iwramDeepCursor;
     if (base > maxBase) base = 0;
 
     let steps = 0;
+    let fallback = null;
     while (base <= maxBase) {
       if ((base & 0xfff) !== 0) {
         const sb1 = readU32LE(heap, base + sb1PtrOff);
-        if (isEwramPtr(sb1)) {
-          const sb2 = readU32LE(heap, base + sb2PtrOff);
-          if (isEwramPtr(sb2) && sb2 !== sb1) {
-            const storage = readU32LE(heap, base + storagePtrOff);
-            if (isEwramPtr(storage) && storage !== sb1 && storage !== sb2) {
-              const sb2Local = ewramBase + (sb2 & 0x03ffff);
-              const storageLocal = ewramBase + (storage & 0x03ffff);
-              if (sb2Local + 0x20 <= heap.length && storageLocal + 4 <= heap.length) {
-                const gender = heap[sb2Local + 0x08];
-                const currentBox = readU32LE(heap, storageLocal);
-                if (gender <= 1 && currentBox <= 13) {
-                  const trainerId = readU32LE(heap, sb2Local + 0x0a);
-                  if (partyOtId === 0 || trainerId === partyOtId) {
-                    this._iwramDeepCursor = 0;
-                    return base;
-                  }
-                }
-              }
-            }
+        const sb2 = readU32LE(heap, base + sb2PtrOff);
+        const storage = readU32LE(heap, base + storagePtrOff);
+        if (
+          isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
+          isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage)
+        ) {
+          const sb2Local = ewramBase + (sb2 & 0x03ffff);
+          const trainerId = readU32LE(heap, sb2Local + 0x0a);
+          if (partyOtId === 0 || trainerId === partyOtId) {
+            this._iwramDeepCursor = 0;
+            return base;
           }
+          if (fallback === null) fallback = base;
         }
       }
       base += 8;
       steps++;
       if ((steps & 4095) === 0 && performance.now() - t0 >= budgetMs) {
         this._iwramDeepCursor = base;
-        return null;
+        return fallback;
       }
     }
 
     this._iwramDeepCursor = 0;
-    return null;
+    return fallback;
   }
 
   scanHeapRegions() {
@@ -1072,7 +1473,7 @@ export class MgbaBridge {
     }
 
     const now = performance.now();
-    if (now - this.lastScanAt < 1200) return;
+    if (now - this.lastScanAt < 500) return;
     this.lastScanAt = now;
 
     if (!this.isCachedEwramValid(heap)) {
@@ -1080,16 +1481,31 @@ export class MgbaBridge {
       this.cachedIwramBase = null;
       this.detectedLayout = null;
 
-      // 1) Varredura alinhada 64KB/4KB (< 0.3ms)
+      // 1) Varredura rápida alinhada 64KB/4KB por equipe (1..6 Pokémon)
       let found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: false });
-      // 2) Se não estiver alinhada a 4KB, avança fatia de no máximo 2.5ms sem engasgar o emulador
-      if (!found) {
-        found = this._scanEwramChunkBudgeted(heap, 2.5);
-      }
       if (found) {
         this.cachedEwramBase = found.base;
         this.detectedLayout = found.layout;
         this._iwramDeepCursor = 0;
+      } else {
+        // 2) Detecção instantânea por SaveBlockPtrs (funciona no Novo Jogo / Intro com 0 Pokémon!)
+        const pair = scanSaveBlockPairInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
+          deep: true
+        });
+        if (pair) {
+          this.cachedEwramBase = pair.ewramBase;
+          this.cachedIwramBase = pair.iwramBase;
+          this.detectedLayout = pair.layout;
+          return;
+        }
+
+        // 3) Fallback incremental para EWRAM não alinhada com equipe ativa
+        found = this._scanEwramChunkBudgeted(heap, 2.5);
+        if (found) {
+          this.cachedEwramBase = found.base;
+          this.detectedLayout = found.layout;
+          this._iwramDeepCursor = 0;
+        }
       }
     }
 
@@ -1154,6 +1570,13 @@ export class MgbaBridge {
   }
 
   releaseSession() {
+    if (this.linkCableActive && this.isLinkCableSupported()) {
+      try {
+        this.module.linkLocalStopSession();
+      } catch {}
+    }
+    this.linkCableActive = false;
+    this.linkActivePlayer = 1;
     this.stopMainLoopSafely();
     this.mode = 'IDLE';
     this.module = null;

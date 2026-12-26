@@ -1051,6 +1051,14 @@ export class NdsBridge {
     };
   }
 
+  async reloadWithCurrentRom(options = {}) {
+    if (!this._lastRomFile) {
+      throw new Error('Nenhuma ROM .nds carregada para reaplicar o Randomizer.');
+    }
+    const existingSave = this.exportSaveBytes?.() || null;
+    return this.loadRomFile(this._lastRomFile, existingSave, null, options);
+  }
+
   _resetAudioPipeline({ drainCore = true } = {}) {
     // Drena amostras antigas presas no buffer interno de SPU do DeSmuME
     if (drainCore && this.isReady() && typeof this.module._fillAudioBuffer === 'function') {

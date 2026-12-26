@@ -123,8 +123,6 @@
             <div class="gba-viewport">
               <canvas id="gba-screen" width="240" height="160" tabindex="0" data-testid="gba-screen"></canvas>
               <canvas id="coop-overlay" width="240" height="160" data-testid="coop-overlay" aria-hidden="true"></canvas>
-              <canvas id="coop-battle-screen" width="240" height="160" class="coop-battle-screen hidden" data-testid="coop-battle-screen"></canvas>
-              <div id="coop-battle-turn-banner" class="coop-battle-turn-banner hidden" role="status" aria-live="polite"></div>
 
               <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward ativo">FF 3x</div>
 
@@ -324,10 +322,6 @@
 
           <button id="toggle-coop-overlay-btn" class="btn-xs btn-coop-toggle active" type="button" title="Exibir ou ocultar o parceiro sobre o mapa">
             Parceiro: Visível
-          </button>
-
-          <button id="coop-arm-battle-btn" class="btn-xs btn-coop-arm hidden" type="button" title="Juntar seu time com o do parceiro para a próxima Batalha em Dupla (F2)">
-            Batalha em Dupla
           </button>
 
           <div class="volume-control-group" title="Volume">
@@ -658,7 +652,7 @@
         <div class="edit-section-box">
           <div class="edit-section-head">
             <strong>Randomizer (GBA &amp; Nintendo DS)</strong>
-            <span id="edit-randomizer-hint" class="edit-status-caption">Recarregue a ROM após alterar</span>
+            <span id="edit-randomizer-hint" class="edit-status-caption">Reaplica automaticamente mantendo o save</span>
           </div>
           <div class="rules-grid randomizer-grid">
             <label class="chk-row">

@@ -68,6 +68,8 @@ export class SoulLinkSocketClient {
           this.handlers.onCoopBattleRemoteInput(msg);
         } else if (msg.type === 'COOP_BATTLE_SYNC_BACK' && this.handlers.onCoopBattleSyncBack) {
           this.handlers.onCoopBattleSyncBack(msg);
+        } else if (msg.type === 'COOP_LINK_REMOTE_INPUT' && this.handlers.onCoopLinkRemoteInput) {
+          this.handlers.onCoopLinkRemoteInput(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
             this.lastJoinPayload = null;

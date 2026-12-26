@@ -809,4 +809,106 @@ test('WebSocket Story Co-op (coop2_story): shared-save stream relay, remote inpu
   }
 });
 
+test('WebSocket GBA Quetzal Cabo Link relay and RESET_RUN_RECORDS clear routes, party, badges, and progressSync', async () => {
+  const host = await connectWs();
+  const guest = await connectWs();
+  try {
+    host.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'qz-host',
+      playerName: 'Ash',
+      roomName: 'Quetzal Sala',
+      console: 'gba',
+      format: 'coop2_story',
+      gameVersion: 'emerald',
+      rules: {}
+    });
+    const hostJoined = await host.nextMessage((m) => m.type === 'ROOM_STATE');
+    const code = hostJoined.room.roomCode;
 
+    guest.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'qz-guest',
+      playerName: 'Misty',
+      roomId: code
+    });
+    await guest.nextMessage((m) => m.type === 'ROOM_STATE');
+
+    // Host populates a captured route and party
+    host.sendJson({
+      type: 'ROUTE_ENCOUNTER',
+      routeId: 101,
+      routeName: 'Route 101',
+      status: 'CAPTURED',
+      pokemon: { pid: 1001, speciesId: 277, speciesName: 'Treecko', nickname: 'JELEIA', level: 5, hp: 19, maxHp: 19 }
+    });
+    host.sendJson({
+      type: 'RAM_SYNC',
+      badges: 2,
+      party: [{ pid: 1001, speciesId: 277, speciesName: 'Treecko', nickname: 'JELEIA', level: 5, hp: 19, maxHp: 19 }]
+    });
+    await host.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.routes?.['101'] && m.room.players.find((p) => p.id === 'qz-host')?.badges === 2);
+
+    // Host enables Cabo Link and guest sends remote P2 input -> Host receives COOP_LINK_REMOTE_INPUT
+    host.sendJson({ type: 'COOP_LINK_STATE', active: true, activePlayer: 1, romTitle: 'Pokémon Quetzal' });
+    const linkState = await guest.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'LINK_CABLE_UPDATED'
+    );
+    assert.equal(linkState.room.storyCoop.linkCable.active, true);
+    assert.equal(linkState.room.storyCoop.linkCable.romTitle, 'Pokémon Quetzal');
+
+    // Host streams GBA frame while Cabo Link is active -> Guest receives COOP_FRAME
+    host.sendJson({
+      type: 'COOP_STREAM_FRAME',
+      console: 'gba',
+      frame: 'data:image/jpeg;base64,QUETZALP1',
+      seq: 1
+    });
+    const gbaFrame = await guest.nextMessage((m) => m.type === 'COOP_FRAME');
+    assert.equal(gbaFrame.console, 'gba');
+    assert.equal(gbaFrame.frame, 'data:image/jpeg;base64,QUETZALP1');
+
+    // Guest can switch active viewport to Tela P2
+    guest.sendJson({ type: 'COOP_LINK_STATE', activePlayer: 2 });
+    const viewSwitched = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'LINK_CABLE_UPDATED' && m.room.storyCoop?.linkCable?.activePlayer === 2
+    );
+    assert.equal(viewSwitched.room.storyCoop.linkCable.activePlayer, 2);
+
+    guest.sendJson({ type: 'COOP_LINK_INPUT', button: 'A', state: 'down' });
+    const remoteBtn = await host.nextMessage((m) => m.type === 'COOP_LINK_REMOTE_INPUT');
+    assert.equal(remoteBtn.button, 'A');
+    assert.equal(remoteBtn.state, 'down');
+    assert.equal(remoteBtn.fromPlayerId, 'qz-guest');
+
+    // Host stops Cabo Link -> Guest receives COOP_STREAM_ENDED and Host receives COOP_RELEASE_ALL
+    host.sendJson({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
+    const releaseAll = await host.nextMessage((m) => m.type === 'COOP_RELEASE_ALL');
+    assert.equal(releaseAll.type, 'COOP_RELEASE_ALL');
+    const linkStopped = await guest.nextMessage((m) => m.type === 'COOP_STREAM_ENDED');
+    assert.equal(linkStopped.type, 'COOP_STREAM_ENDED');
+
+    // Re-enable Cabo Link and verify Guest disconnect releases held P2 keys on Host
+    host.sendJson({ type: 'COOP_LINK_STATE', active: true, activePlayer: 1 });
+    await guest.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.storyCoop?.linkCable?.active === true);
+    guest.close();
+    const guestDropRelease = await host.nextMessage((m) => m.type === 'COOP_RELEASE_ALL');
+    assert.equal(guestDropRelease.type, 'COOP_RELEASE_ALL');
+
+    // Host erases save -> RESET_RUN_RECORDS wipes routes, party, badges, and progressSync
+    host.sendJson({ type: 'RESET_RUN_RECORDS', clearGroup: true, reason: 'save_erased' });
+    const resetMsg = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'RUN_RECORDS_RESET'
+    );
+    assert.deepEqual(resetMsg.room.routes, {});
+    assert.equal(resetMsg.room.players.find((p) => p.id === 'qz-host')?.badges, 0);
+    assert.deepEqual(resetMsg.room.players.find((p) => p.id === 'qz-host')?.party, []);
+    assert.equal(resetMsg.room.storyCoop.progressSync.defeatedTrainersCount, 0);
+    assert.equal(resetMsg.room.storyCoop.progressSync.badgeCount, 0);
+  } finally {
+    host.close();
+    guest.close();
+  }
+});

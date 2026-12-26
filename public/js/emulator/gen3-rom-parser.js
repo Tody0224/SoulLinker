@@ -224,9 +224,68 @@ export function decodeGba4bppTiles(tileBytes, paletteRgba, widthTiles = 8, heigh
   return { width, height, pixels };
 }
 
-export function parseGbaRomHeader(rom) {
+function findAsciiToken(bytes, token, maxScanBytes = bytes?.length || 0) {
+  if (!bytes || !token) return false;
+  const tLen = token.length;
+  const limit = Math.min(bytes.length, maxScanBytes) - tLen;
+  if (limit < 0) return false;
+  const upper = token.toUpperCase();
+  const codes = new Uint8Array(tLen);
+  for (let i = 0; i < tLen; i++) codes[i] = upper.charCodeAt(i);
+  const first = codes[0];
+  for (let i = 0; i <= limit; i++) {
+    const b = bytes[i];
+    if (b !== first && b !== first + 32) continue;
+    let ok = true;
+    for (let j = 1; j < tLen; j++) {
+      const c = bytes[i + j];
+      const u = codes[j];
+      if (c !== u && c !== u + 32) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+/**
+ * Detecta ROMs do Pokémon Quetzal (hack baseada em Emerald com Multiplayer nativo por Cabo Link).
+ * Evita aplicar patches de Emerald vanilla que corrompem tabelas expandidas.
+ */
+export function isQuetzalRom(rom, fileName = '') {
+  if (/quetzal/i.test(String(fileName || ''))) return true;
+  if (!rom || rom.length < 0x100) return false;
+
+  // Título interno (0xA0..0xAB)
+  let headerTitle = '';
+  for (let i = 0xa0; i < 0xac; i++) {
+    const c = rom[i];
+    if (c >= 0x20 && c <= 0x7e) headerTitle += String.fromCharCode(c);
+  }
+  if (/quetzal/i.test(headerTitle)) return true;
+
+  // ROMs do Quetzal são expandidas (32 MB) com identificador no início ou na região de strings do jogo
+  if (rom.length >= 24 * 1024 * 1024) {
+    if (findAsciiToken(rom, 'QUETZAL', 0x400000)) return true;
+    if (findAsciiToken(rom, 'PKMN QUETZAL', rom.length)) return true;
+    if (findAsciiToken(rom, 'TENMA', 0x400000) && findAsciiToken(rom, 'MPLAYER', 0x800000)) return true;
+  }
+  return false;
+}
+
+export function parseGbaRomHeader(rom, fileName = '') {
   if (!rom || rom.length < 0xc0) {
-    return { title: 'ROM Desconhecida', gameCode: 'UNKN', revision: 0, gameVersion: 'emerald', gameName: 'ROM GBA' };
+    return {
+      title: 'ROM Desconhecida',
+      gameCode: 'UNKN',
+      revision: 0,
+      gameVersion: 'emerald',
+      gameName: 'ROM GBA',
+      isQuetzal: isQuetzalRom(rom, fileName),
+      isRomHack: false
+    };
   }
 
   let title = '';
@@ -242,19 +301,26 @@ export function parseGbaRomHeader(rom) {
   const revision = rom[0xbc];
   const profileKey = `${gameCode}_${revision}`;
   const profile = ROM_PROFILES[profileKey] || ROM_PROFILES[`${gameCode}_0`] || null;
+  const quetzal = isQuetzalRom(rom, fileName);
 
   let gameVersion = profile?.gameVersion || 'emerald';
   if (!profile && (gameCode.startsWith('BPR') || gameCode.startsWith('BPG'))) {
     gameVersion = 'firered';
   }
 
+  const gameName = quetzal
+    ? 'Pokémon Quetzal'
+    : (profile?.gameName || `${title.trim() || 'Pokémon'} (${gameCode || 'GBA'})`);
+
   return {
     title: title.trim() || 'Pokémon GBA',
     gameCode: gameCode || 'UNKN',
     revision,
     gameVersion,
-    gameName: profile?.gameName || `${title.trim() || 'Pokémon'} (${gameCode || 'GBA'})`,
-    profile
+    gameName,
+    profile: quetzal ? null : profile,
+    isQuetzal: quetzal,
+    isRomHack: quetzal || rom.length > 16 * 1024 * 1024
   };
 }
 

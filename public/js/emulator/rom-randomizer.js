@@ -10,6 +10,7 @@ import {
   findEmeraldStarterMonOffset,
   findTrainersOffset,
   findWildMonHeadersOffset,
+  isQuetzalRom,
   nationalToInternalSpeciesId,
   parseGbaRomHeader,
   romPtrToOffset
@@ -421,6 +422,24 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
       startersPatched: 0,
       starterIds: [],
       gameName: ''
+    };
+  }
+
+  if (isQuetzalRom(romBytes)) {
+    return {
+      romBytes,
+      applied: false,
+      console: 'gba',
+      seed: config.seed || '',
+      routesPatched: 0,
+      slotsPatched: 0,
+      trainersPatched: 0,
+      trainerMonsPatched: 0,
+      startersPatched: 0,
+      starterIds: [],
+      gameName: 'Pokémon Quetzal',
+      isQuetzal: true,
+      reason: 'Pokémon Quetzal já possui Randomizer interno próprio.'
     };
   }
 

@@ -18,7 +18,9 @@ export const GEN3_OFFSETS = {
   emerald: {
     partyCount: 0x020244E9,
     partyBase: 0x020244EC,        // 6 slots x 100 bytes
-    battleTypeFlags: 0x02022FEC,  // != 0 indica batalha ativa
+    battleTypeFlags: 0x02022FEC,  // retém flags da última batalha após terminar
+    battleOutcome: 0x0202433A,    // 0 = em andamento; != 0 = batalha encerrada (vitória/derrota/fuga/captura)
+    mainInBattle: 0x030026F9,     // gMain.inBattle (bit 0x02)
     objectEventsBase: 0x02037360, // gObjectEvents[0] (player sprite/facing/coords)
     saveBlock1Ptr: 0x03005D8C,
     saveBlock2Ptr: 0x03005D90,
@@ -36,7 +38,9 @@ export const GEN3_OFFSETS = {
   firered: {
     partyCount: 0x02024029,
     partyBase: 0x02024284,        // 6 slots x 100 bytes
-    battleTypeFlags: 0x02022B4C,  // != 0 indica batalha ativa
+    battleTypeFlags: 0x02022B4C,  // retém flags da última batalha após terminar
+    battleOutcome: 0x02023E8A,    // 0 = em andamento; != 0 = batalha encerrada
+    mainInBattle: 0x03003529,     // gMain.inBattle (bit 0x02)
     objectEventsBase: 0x02036E38, // gObjectEvents[0]
     saveBlock1Ptr: 0x03005008,
     saveBlock2Ptr: 0x0300500C,
@@ -94,7 +98,10 @@ export class Gen3MemoryMonitor {
     this.pcScanCounter = 0;
     this.romCatalog = null;
     this._lastPoseCoords = null;
+    this._lastAuditRouteId = null;
     this.injectedPartnerPids = new Set();
+    this.appliedInitialSetDefault = false;
+    this.isRomHack = false;
     this._decBuf = new Uint8Array(48);
     this._decView = new DataView(this._decBuf.buffer);
   }
@@ -106,6 +113,7 @@ export class Gen3MemoryMonitor {
 
   setRomCatalog(catalog) {
     this.romCatalog = catalog || null;
+    this.isRomHack = Boolean(catalog?.header?.isRomHack || catalog?.header?.isQuetzal);
   }
 
   setInjectedPartnerPids(pids = []) {
@@ -121,6 +129,8 @@ export class Gen3MemoryMonitor {
     this.pendingReleasePids.clear();
     this.injectedPartnerPids.clear();
     this._lastPoseCoords = null;
+    this._lastAuditRouteId = null;
+    this.appliedInitialSetDefault = false;
   }
 
   readU32(addr) {
@@ -337,7 +347,7 @@ export class Gen3MemoryMonitor {
       if (g <= 1) gender = g;
     }
 
-    const inBattle = this.readU32(this.offsets.battleTypeFlags) !== 0;
+    const inBattle = this.isInActiveBattle();
     const routeId = mapCoordsToRouteId(this.gameVersion, mapGroup, mapNum);
 
     return {
@@ -491,6 +501,18 @@ export class Gen3MemoryMonitor {
     const shift = startFlag & 7;
     const badgeMask = (bits >>> shift) & 0xff;
 
+    // Ignora SaveBlock1 não inicializada / preenchida com 0xFF na tela título
+    let allFF = true;
+    for (let i = 0; i < tRaw.length; i++) {
+      if (tRaw[i] !== 0xff) {
+        allFF = false;
+        break;
+      }
+    }
+    if (allFF || (badgeMask === 0xff && tRaw.every((b) => b === 0xff))) {
+      return null;
+    }
+
     return {
       trainerFlags: new Uint8Array(tRaw),
       badgeMask
@@ -550,7 +572,10 @@ export class Gen3MemoryMonitor {
 
   enforceFastText() {
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
-    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return false;
+    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
+
+    const battleOpt = this.readU8(sb2Addr + this.offsets.optionsBattleOffset);
+    if ((battleOpt & 0xF0) !== 0) return false;
 
     const textOptAddr = sb2Addr + this.offsets.optionsTextSpeedOffset;
     const currentOpt = this.readU8(textOptAddr);
@@ -566,21 +591,48 @@ export class Gen3MemoryMonitor {
     return false;
   }
 
-  enforceSetMode(onViolation) {
+  enforceSetMode(onViolation, { enforceContinuous = true } = {}) {
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
-    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return;
+    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
 
+    const textOpt = this.readU8(sb2Addr + this.offsets.optionsTextSpeedOffset);
     const optionsAddr = sb2Addr + this.offsets.optionsBattleOffset;
     const currentOpt = this.readU8(optionsAddr);
+    if ((textOpt & this.offsets.optionsTextSpeedMask) > this.offsets.optionsTextSpeedFast || (currentOpt & 0xF0) !== 0) {
+      return false;
+    }
+
     const mask = this.offsets.optionsBattleSetMask;
+    const rawPartyCount = this.readU8(this.offsets.partyCount);
+    const isPreStarterBoot = rawPartyCount === 0 || rawPartyCount > 6;
 
     if ((currentOpt & mask) === 0) {
-      const patched = currentOpt | mask;
-      this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
-      if (onViolation) {
-        onViolation('Tentou ativar modo SHIFT — revertido automaticamente para SET na RAM.');
+      if (isPreStarterBoot) {
+        const patched = currentOpt | mask;
+        this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
+        this.appliedInitialSetDefault = true;
+        return true;
       }
+      if (enforceContinuous) {
+        const patched = currentOpt | mask;
+        this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
+        this.appliedInitialSetDefault = true;
+        if (onViolation) {
+          onViolation('Tentou ativar modo SHIFT — revertido automaticamente para SET na RAM.');
+        }
+        return true;
+      }
+      if (!this.appliedInitialSetDefault) {
+        const patched = currentOpt | mask;
+        this.bridge.writeBytes(optionsAddr, new Uint8Array([patched]));
+        this.appliedInitialSetDefault = true;
+        return true;
+      }
+      return false;
     }
+
+    this.appliedInitialSetDefault = true;
+    return false;
   }
 
   injectSyncedNickname(routeId, pid, nickname) {
@@ -648,48 +700,121 @@ export class Gen3MemoryMonitor {
     return { released: false, reason: 'NOT_FOUND' };
   }
 
-  auditBattleItems(party, inBattle, onViolation) {
-    if (inBattle && this.lastBattleState) {
+  /**
+   * Determina se há uma batalha ATIVA neste exato instante.
+   * gBattleTypeFlags NÃO é zerado pelo jogo após o fim do combate — por isso também
+   * validamos gBattleOutcome === 0 e gMain.inBattle (quando a IWRAM real está localizada).
+   */
+  isInActiveBattle(rawBattleFlags = null) {
+    const battleFlags = rawBattleFlags !== null ? rawBattleFlags : this.readU32(this.offsets.battleTypeFlags);
+    if (battleFlags === 0) return false;
+
+    if (this.offsets.battleOutcome) {
+      const outcome = this.readU8(this.offsets.battleOutcome);
+      if (outcome !== 0) return false;
+    }
+
+    if (this.offsets.mainInBattle && !this.isRomHack && this.bridge?.cachedIwramBase !== null && this.bridge?.cachedIwramBase !== undefined) {
+      const mainFlags = this.readU8(this.offsets.mainInBattle);
+      if ((mainFlags & 0x02) === 0) return false;
+    }
+
+    return true;
+  }
+
+  auditBattleItems(party, inBattle, onViolation, { currentRouteId = null } = {}) {
+    // Nunca audita curas fora de batalha (Centro Pokémon, eventos de história, Poções no mapa)
+    if (!inBattle) {
+      this.lastBattleState = false;
+      this._lastAuditRouteId = currentRouteId;
+      this.lastPartyHpSnapshot = party.map((m) => ({
+        pid: m.pid,
+        hp: m.hp,
+        maxHp: m.maxHp || 0,
+        heldItem: m.heldItem || 0
+      }));
+      return;
+    }
+
+    // Troca de mapa (ex.: entrar no Centro Pokémon / teleporte) reinicia a referência de HP
+    const routeChanged =
+      currentRouteId !== null &&
+      this._lastAuditRouteId !== null &&
+      currentRouteId !== this._lastAuditRouteId;
+
+    if (this.lastBattleState && !routeChanged && this.lastPartyHpSnapshot.length > 0) {
+      let revivedCount = 0;
+      let fullHealedCount = 0;
       for (const mon of party) {
         const prev = this.lastPartyHpSnapshot.find((p) => p.pid === mon.pid);
-        if (prev && prev.hp > 0 && mon.hp > prev.hp && (mon.hp - prev.hp) >= 15) {
-          if (isAllowedHeldItemHeal(prev, mon)) {
-            continue;
-          }
-          if (onViolation) {
-            onViolation(
-              `Possível uso de item da mochila em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}). Held items são permitidos.`
-            );
+        if (!prev) continue;
+        if (prev.hp === 0 && mon.hp > 0) revivedCount++;
+        if (mon.maxHp > 0 && prev.hp < mon.maxHp && mon.hp === mon.maxHp && (mon.hp - prev.hp) >= 1) {
+          fullHealedCount++;
+        }
+      }
+
+      // Centro Pokémon / cura de história cura múltiplos Pokémon para HP cheio ou revive equipe inteira
+      const isCenterOrScriptedHeal = revivedCount >= 1 && fullHealedCount >= 1 || fullHealedCount >= 2;
+      if (!isCenterOrScriptedHeal) {
+        for (const mon of party) {
+          const prev = this.lastPartyHpSnapshot.find((p) => p.pid === mon.pid);
+          if (prev && prev.hp > 0 && mon.hp > prev.hp && (mon.hp - prev.hp) >= 15) {
+            if (isAllowedHeldItemHeal(prev, mon)) {
+              continue;
+            }
+            if (onViolation) {
+              onViolation(
+                `Possível uso de item da mochila em batalha em ${mon.nickname || mon.speciesName} (HP ${prev.hp} → ${mon.hp}). Held items são permitidos.`
+              );
+            }
           }
         }
       }
     }
-    this.lastBattleState = inBattle;
-    this.lastPartyHpSnapshot = party.map((m) => ({ pid: m.pid, hp: m.hp, heldItem: m.heldItem || 0 }));
+
+    this.lastBattleState = true;
+    this._lastAuditRouteId = currentRouteId;
+    this.lastPartyHpSnapshot = party.map((m) => ({
+      pid: m.pid,
+      hp: m.hp,
+      maxHp: m.maxHp || 0,
+      heldItem: m.heldItem || 0
+    }));
   }
 
-  tick(activeRules, callbacks) {
+  tick(activeRules = {}, callbacks = {}) {
     if (!this.bridge.isReady()) return null;
 
     this.enforceFastText();
-
-    if (activeRules.forceSetMode) {
-      this.enforceSetMode(callbacks.onViolation);
-    }
+    this.enforceSetMode(callbacks?.onViolation, {
+      enforceContinuous: activeRules?.forceSetMode !== false
+    });
 
     const battleFlags = this.readU32(this.offsets.battleTypeFlags);
-    const inBattle = battleFlags !== 0;
-    const isDoubleBattle = (battleFlags & 0x0001) !== 0;
+    const inBattle = this.isInActiveBattle(battleFlags);
+    const isDoubleBattle = inBattle && (battleFlags & 0x0001) !== 0;
     const party = this.readParty();
     const currentRouteId = this.readCurrentRouteId();
 
-    // Se a party está vazia (tela título / transição), apenas aguarda
+    // Se a party está vazia (tela título / transição), apenas aguarda e limpa snapshots de batalha
     if (party.length === 0) {
-      return { inBattle, isDoubleBattle, party: [], currentRouteId };
+      this.lastBattleState = false;
+      this.lastPartyHpSnapshot = [];
+      return { inBattle: false, isDoubleBattle: false, party: [], currentRouteId };
     }
 
     if (activeRules.noItemsInBattle) {
-      this.auditBattleItems(party, inBattle, callbacks.onViolation);
+      this.auditBattleItems(party, inBattle, callbacks.onViolation, { currentRouteId });
+    } else {
+      this.lastBattleState = inBattle;
+      this._lastAuditRouteId = currentRouteId;
+      this.lastPartyHpSnapshot = party.map((m) => ({
+        pid: m.pid,
+        hp: m.hp,
+        maxHp: m.maxHp || 0,
+        heldItem: m.heldItem || 0
+      }));
     }
 
     const hasLivingMon = party.some((m) => Number(m?.hp) > 0);

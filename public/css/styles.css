@@ -3014,11 +3014,13 @@ select option {
 .lobby-view .modal-footer {
   margin-top: auto;
   padding-top: 10px;
-  padding-bottom: 2px;
+  padding-bottom: 4px;
   flex-shrink: 0;
   position: sticky;
   bottom: 0;
-  background: var(--surface-card, #141328);
+  z-index: 2;
+  background: #141328;
+  border-top: 1px solid rgba(139, 132, 232, 0.16);
 }
 
 .lobby-inline-note {
@@ -3168,6 +3170,11 @@ select option {
 .edit-remove-pw {
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.edit-remove-pw.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .modal-footer {
