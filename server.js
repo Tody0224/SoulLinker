@@ -71,6 +71,8 @@ const DEFAULT_RANDOMIZER = {
   enabled: false,
   seed: '',
   wildEncounters: true,
+  trainers: true,
+  starters: true,
   powerScaled: true,
   banLegendaries: true
 };
@@ -115,6 +117,8 @@ function normalizeRandomizerConfig(raw, consoleType, gameVersion) {
     enabled,
     seed,
     wildEncounters: src.wildEncounters !== false,
+    trainers: src.trainers !== false,
+    starters: src.starters !== false,
     powerScaled: src.powerScaled !== false,
     banLegendaries: src.banLegendaries !== false
   };

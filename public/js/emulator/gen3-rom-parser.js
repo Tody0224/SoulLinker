@@ -39,7 +39,10 @@ const ROM_PROFILES = {
     paletteTableOffset: 0x00303678,
     iconTableOffset: 0x0057bca8,
     iconPalIndexOffset: 0x0057c318,
-    iconPalettesOffset: 0x0057c4b8
+    iconPalettesOffset: 0x0057c4b8,
+    trainersOffset: 0x00310030,
+    trainersCount: 855,
+    starterMonOffset: 0x005b1df8
   },
   BPRE_0: {
     gameVersion: 'firered',
@@ -51,7 +54,9 @@ const ROM_PROFILES = {
     paletteTableOffset: 0x0023730c,
     iconTableOffset: 0x003d37a0,
     iconPalIndexOffset: 0x003d3e80,
-    iconPalettesOffset: 0x003d3740
+    iconPalettesOffset: 0x003d3740,
+    trainersOffset: 0x0023eac8,
+    trainersCount: 743
   },
   BPRE_1: {
     gameVersion: 'firered',
@@ -63,7 +68,9 @@ const ROM_PROFILES = {
     paletteTableOffset: 0x0023737c,
     iconTableOffset: 0x003d3810,
     iconPalIndexOffset: 0x003d3ef0,
-    iconPalettesOffset: 0x003d37b0
+    iconPalettesOffset: 0x003d37b0,
+    trainersOffset: 0x0023eb38,
+    trainersCount: 743
   },
   BPGE_0: {
     gameVersion: 'firered',
@@ -75,7 +82,9 @@ const ROM_PROFILES = {
     paletteTableOffset: 0x002372e8,
     iconTableOffset: 0x003d35dc,
     iconPalIndexOffset: 0x003d3cbc,
-    iconPalettesOffset: 0x003d357c
+    iconPalettesOffset: 0x003d357c,
+    trainersOffset: 0x0023eaa4,
+    trainersCount: 743
   },
   BPGE_1: {
     gameVersion: 'firered',
@@ -87,7 +96,9 @@ const ROM_PROFILES = {
     paletteTableOffset: 0x00237358,
     iconTableOffset: 0x003d364c,
     iconPalIndexOffset: 0x003d3d2c,
-    iconPalettesOffset: 0x003d35ec
+    iconPalettesOffset: 0x003d35ec,
+    trainersOffset: 0x0023eb14,
+    trainersCount: 743
   }
 };
 
@@ -374,66 +385,98 @@ export function parseSpeciesNamesFromRom(rom, offset) {
   return { byInternal, byNational, extractedFromRom: true };
 }
 
-function validateWildInfoPtr(rom, ptr, slotCount) {
+function validateWildInfoPtr(rom, ptr, slotCount, { allowExpanded = false } = {}) {
   if (ptr === 0) return true;
   const infoOff = romPtrToOffset(ptr, rom.length);
   if (infoOff < 0 || infoOff + 8 > rom.length) return false;
 
   const rate = rom[infoOff];
-  if (rate === 0 || rate > 250) return false;
+  if (rate > 255) return false;
 
   const tablePtr = readU32(rom, infoOff + 4);
   const tableOff = romPtrToOffset(tablePtr, rom.length);
   if (tableOff < 0 || tableOff + slotCount * 4 > rom.length) return false;
+
+  const maxSpeciesId = allowExpanded ? 1200 : 411;
+  let validNonZero = 0;
 
   for (let i = 0; i < slotCount; i++) {
     const eOff = tableOff + i * 4;
     const minLv = rom[eOff];
     const maxLv = rom[eOff + 1];
     const species = readU16(rom, eOff + 2);
+    if (species === 0) continue; // Slot vazio (SPECIES_NONE)
     if (minLv < 1 || minLv > 100 || maxLv < minLv || maxLv > 100) return false;
-    if (species < 1 || species > 411) return false;
+    if (species < 1 || species > maxSpeciesId) return false;
+    validNonZero++;
   }
+  return validNonZero > 0;
+}
+
+const KNOWN_VANILLA_WILD_OFFSETS = [
+  0x00552d48, // Pokémon Emerald (BPEE v1.0)
+  0x003c9cb8, // Pokémon FireRed (BPRE v1.0)
+  0x003c9d28, // Pokémon FireRed (BPRE v1.1)
+  0x003c9af4, // Pokémon LeafGreen (BPGE v1.0)
+  0x003c9b64  // Pokémon LeafGreen (BPGE v1.1)
+];
+
+function isValidWildHeaderEntry(rom, entryOff, { allowExpanded = false } = {}) {
+  const mapGroup = rom[entryOff];
+  const mapNum = rom[entryOff + 1];
+  const maxGroup = allowExpanded ? 80 : 64;
+  const maxNum = allowExpanded ? 240 : 200;
+  if (mapGroup > maxGroup || mapNum > maxNum) return false;
+
+  const landPtr = readU32(rom, entryOff + 4);
+  const waterPtr = readU32(rom, entryOff + 8);
+  const rockPtr = readU32(rom, entryOff + 12);
+  const fishPtr = readU32(rom, entryOff + 16);
+
+  if (landPtr === 0 && waterPtr === 0 && rockPtr === 0 && fishPtr === 0) return false;
+  if (!validateWildInfoPtr(rom, landPtr, 12, { allowExpanded })) return false;
+  if (!validateWildInfoPtr(rom, waterPtr, 5, { allowExpanded })) return false;
+  if (!validateWildInfoPtr(rom, rockPtr, 5, { allowExpanded })) return false;
+  if (!validateWildInfoPtr(rom, fishPtr, 10, { allowExpanded })) return false;
   return true;
 }
 
-export function validateWildMonHeadersAt(rom, offset, minValidEntries = 2) {
+export function validateWildMonHeadersAt(rom, offset, minValidEntries = 2, { allowExpanded = false } = {}) {
   if (offset < 0 || offset + 20 > rom.length) return 0;
 
   let validCount = 0;
+  let skippedCount = 0;
+  let totalChecked = 0;
   let cursor = offset;
 
-  while (cursor + 20 <= rom.length && validCount < 250) {
+  while (cursor + 20 <= rom.length && totalChecked < 512) {
     const mapGroup = rom[cursor];
-    const mapNum = rom[cursor + 1];
-    if (mapGroup === 0xff && mapNum === 0xff) {
-      return validCount >= minValidEntries ? validCount : 0;
+    if (mapGroup === 0xff) {
+      break;
     }
-    if (mapGroup > 45 || mapNum > 140) return 0;
 
-    const landPtr = readU32(rom, cursor + 4);
-    const waterPtr = readU32(rom, cursor + 8);
-    const rockPtr = readU32(rom, cursor + 12);
-    const fishPtr = readU32(rom, cursor + 16);
+    totalChecked++;
+    if (isValidWildHeaderEntry(rom, cursor, { allowExpanded })) {
+      validCount++;
+    } else {
+      skippedCount++;
+      // Evita aceitar lixo aleatório, mas tolera linhas vazias ou mapas isolados customizados
+      if (validCount === 0 && skippedCount >= 2) return 0;
+      if (skippedCount > Math.max(4, Math.floor(validCount * 0.25))) return 0;
+    }
 
-    if (landPtr === 0 && waterPtr === 0 && rockPtr === 0 && fishPtr === 0) return 0;
-    if (!validateWildInfoPtr(rom, landPtr, 12)) return 0;
-    if (!validateWildInfoPtr(rom, waterPtr, 5)) return 0;
-    if (!validateWildInfoPtr(rom, rockPtr, 5)) return 0;
-    if (!validateWildInfoPtr(rom, fishPtr, 10)) return 0;
-
-    validCount++;
     cursor += 20;
   }
 
-  return validCount >= minValidEntries ? validCount : 0;
+  return validCount >= minValidEntries && validCount >= skippedCount ? validCount : 0;
 }
 
 /**
  * Localiza gWildMonHeaders na ROM:
  * 1) Ponteiro indireto nos literal pools (captura Randomizers que reponteiam a tabela!)
  * 2) Offset oficial da versão
- * 3) Varredura estrutural heurística para ROM hacks profundamente modificadas
+ * 3) Offsets vanilla conhecidos (cobre traduções PT-BR/EU com gameCode alterado)
+ * 4) Varredura estrutural heurística para ROM hacks profundamente modificadas
  */
 export function findWildMonHeadersOffset(rom, profile) {
   // 1) Ponteiros indiretos em código (prioridade para Randomizers!)
@@ -442,60 +485,176 @@ export function findWildMonHeadersOffset(rom, profile) {
       if (slot + 4 <= rom.length) {
         const ptr = readU32(rom, slot);
         const off = romPtrToOffset(ptr, rom.length);
-        if (off >= 0 && validateWildMonHeadersAt(rom, off, 2) > 0) {
+        if (off >= 0 && validateWildMonHeadersAt(rom, off, 2, { allowExpanded: true }) > 0) {
           return off;
         }
       }
     }
   }
 
-  // 2) Offset vanilla conhecido
+  // 2) Offset vanilla conhecido do perfil
   if (profile?.wildHeadersOffset !== undefined) {
-    if (validateWildMonHeadersAt(rom, profile.wildHeadersOffset, 2) > 0) {
+    if (validateWildMonHeadersAt(rom, profile.wildHeadersOffset, 2, { allowExpanded: true }) > 0) {
       return profile.wildHeadersOffset;
     }
   }
 
-  // 3) Varredura heurística por terminador FF FF 00 00 00 00 00 00 precedido de registros válidos de 20 bytes
-  for (let pos = 0x1000; pos + 20 <= rom.length; pos += 4) {
-    if (
-      rom[pos] === 0xff &&
-      rom[pos + 1] === 0xff &&
-      readU32(rom, pos + 4) === 0 &&
-      readU32(rom, pos + 8) === 0 &&
-      readU32(rom, pos + 12) === 0 &&
-      readU32(rom, pos + 16) === 0
-    ) {
-      // Volta de 20 em 20 bytes enquanto forem registros válidos
-      let start = pos;
-      let count = 0;
-      while (start >= 20 && count < 220) {
-        const prev = start - 20;
-        const mg = rom[prev];
-        const mn = rom[prev + 1];
-        if (mg > 45 || mn > 140) break;
-        const p1 = readU32(rom, prev + 4);
-        const p2 = readU32(rom, prev + 8);
-        const p3 = readU32(rom, prev + 12);
-        const p4 = readU32(rom, prev + 16);
-        if (p1 === 0 && p2 === 0 && p3 === 0 && p4 === 0) break;
-        if (
-          !validateWildInfoPtr(rom, p1, 12) ||
-          !validateWildInfoPtr(rom, p2, 5) ||
-          !validateWildInfoPtr(rom, p3, 5) ||
-          !validateWildInfoPtr(rom, p4, 10)
-        ) {
-          break;
-        }
-        start = prev;
-        count++;
-      }
-      if (count >= 2) {
-        return start;
-      }
+  // 3) Offsets vanilla conhecidos (para traduções PT-BR/ES/EU cujo cabeçalho mudou o gameCode)
+  for (const cand of KNOWN_VANILLA_WILD_OFFSETS) {
+    if (cand === profile?.wildHeadersOffset) continue;
+    if (cand + 20 <= rom.length && validateWildMonHeadersAt(rom, cand, 10, { allowExpanded: true }) >= 10) {
+      return cand;
     }
   }
 
+  // 4) Varredura heurística por terminador FF (mapGroup === 0xFF) precedido de registros válidos de 20 bytes
+  for (let pos = 0x1000; pos + 20 <= rom.length; pos += 4) {
+    if (rom[pos] !== 0xff) continue;
+    const pTerm1 = readU32(rom, pos + 4);
+    const pTerm2 = readU32(rom, pos + 8);
+    const pTerm3 = readU32(rom, pos + 12);
+    const pTerm4 = readU32(rom, pos + 16);
+    const fullZeroTerm = pTerm1 === 0 && pTerm2 === 0 && pTerm3 === 0 && pTerm4 === 0;
+    const partialZeroTerm = rom[pos + 1] === 0xff && pTerm1 === 0 && pTerm2 === 0;
+    if (!fullZeroTerm && !partialZeroTerm) continue;
+
+    // Volta de 20 em 20 bytes enquanto forem registros válidos
+    let start = pos;
+    let count = 0;
+    while (start >= 20 && count < 512) {
+      const prev = start - 20;
+      if (!isValidWildHeaderEntry(rom, prev, { allowExpanded: false })) {
+        break;
+      }
+      start = prev;
+      count++;
+    }
+
+    const minRequired = fullZeroTerm && rom[pos + 1] === 0xff ? 2 : 8;
+    if (count >= minRequired) {
+      return start;
+    }
+  }
+
+  return -1;
+}
+
+const KNOWN_VANILLA_TRAINER_OFFSETS = [
+  0x00310030, // Pokémon Emerald (BPEE v1.0)
+  0x0023eac8, // Pokémon FireRed (BPRE v1.0)
+  0x0023eb38, // Pokémon FireRed (BPRE v1.1)
+  0x0023eaa4, // Pokémon LeafGreen (BPGE v1.0)
+  0x0023eb14  // Pokémon LeafGreen (BPGE v1.1)
+];
+
+/**
+ * Valida uma entrada individual de `struct Trainer` (40 bytes = 0x28) da Gen 3.
+ */
+function isValidGen3TrainerEntry(rom, entryOff, { allowExpanded = false } = {}) {
+  if (entryOff < 0 || entryOff + 40 > rom.length) return false;
+  const partyFlags = rom[entryOff];
+  if (partyFlags > 3) return false;
+  const partySize = rom[entryOff + 0x20];
+  if (partySize === 0 || partySize > 6) return false;
+
+  const partyPtr = readU32(rom, entryOff + 0x24);
+  const partyOff = romPtrToOffset(partyPtr, rom.length);
+  const stride = (partyFlags & 1) ? 16 : 8;
+  if (partyOff < 0 || partyOff + partySize * stride > rom.length) return false;
+
+  const maxSpeciesId = allowExpanded ? 1200 : 411;
+  for (let i = 0; i < partySize; i++) {
+    const mOff = partyOff + i * stride;
+    const lvl = rom[mOff + 2];
+    const species = readU16(rom, mOff + 4);
+    if (lvl < 1 || lvl > 100) return false;
+    if (species < 1 || species > maxSpeciesId) return false;
+  }
+  return true;
+}
+
+/**
+ * Valida se `offset` aponta para o início de `gTrainers` (array de structs de 40 bytes).
+ */
+export function validateTrainerTableAt(rom, offset, minValidTrainers = 15, { allowExpanded = true } = {}) {
+  if (!rom || offset < 0 || offset + 40 * 2 > rom.length) return 0;
+
+  let validCount = 0;
+  let invalidStreak = 0;
+  for (let i = 0; i < 1000; i++) {
+    const entryOff = offset + i * 40;
+    if (entryOff + 40 > rom.length) break;
+
+    const partyFlags = rom[entryOff];
+    const partySize = rom[entryOff + 0x20];
+    if (i === 0 && partyFlags === 0 && partySize === 0) continue;
+
+    if (isValidGen3TrainerEntry(rom, entryOff, { allowExpanded })) {
+      validCount++;
+      invalidStreak = 0;
+    } else if (partySize === 0 && partyFlags <= 3) {
+      invalidStreak = 0;
+    } else {
+      invalidStreak++;
+      if (validCount === 0 && invalidStreak >= 4) return 0;
+      if (invalidStreak >= 6) break;
+    }
+  }
+
+  return validCount >= minValidTrainers ? validCount : 0;
+}
+
+/**
+ * Localiza `gTrainers` na ROM Gen 3:
+ * 1) Offset oficial do perfil
+ * 2) Offsets vanilla conhecidos (cobre traduções PT-BR/EU com gameCode alterado)
+ */
+export function findTrainersOffset(rom, profile) {
+  if (!rom || rom.length < 0x100) return -1;
+
+  if (profile?.trainersOffset !== undefined) {
+    if (validateTrainerTableAt(rom, profile.trainersOffset, 15, { allowExpanded: true }) > 0) {
+      return profile.trainersOffset;
+    }
+  }
+
+  for (const cand of KNOWN_VANILLA_TRAINER_OFFSETS) {
+    if (cand === profile?.trainersOffset) continue;
+    if (cand + 80 <= rom.length && validateTrainerTableAt(rom, cand, 20, { allowExpanded: true }) >= 20) {
+      return cand;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Localiza `sStarterMon` (Treecko=277, Torchic=280, Mudkip=283) em Pokémon Emerald (inclusive traduções/hacks).
+ */
+export function findEmeraldStarterMonOffset(rom, profile) {
+  if (!rom || rom.length < 0x100) return -1;
+  const sig = [0x15, 0x01, 0x18, 0x01, 0x1b, 0x01]; // u16 LE: 277, 280, 283
+  const matchesAt = (off) => {
+    if (off < 0 || off + 6 > rom.length) return false;
+    for (let i = 0; i < 6; i++) {
+      if (rom[off + i] !== sig[i]) return false;
+    }
+    return true;
+  };
+
+  if (profile?.starterMonOffset !== undefined && matchesAt(profile.starterMonOffset)) {
+    return profile.starterMonOffset;
+  }
+  if (matchesAt(0x005b1df8)) {
+    return 0x005b1df8;
+  }
+
+  const limit = rom.length - 6;
+  for (let i = 0x1000; i <= limit; i += 2) {
+    if (rom[i] === 0x15 && rom[i + 1] === 0x01 && matchesAt(i)) {
+      return i;
+    }
+  }
   return -1;
 }
 
@@ -563,10 +722,10 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
   }
 
   let cursor = headersOffset;
-  while (cursor + 20 <= rom.length && parsedHeaderCount < 250) {
+  while (cursor + 20 <= rom.length && parsedHeaderCount < 512) {
     const mapGroup = rom[cursor];
     const mapNum = rom[cursor + 1];
-    if (mapGroup === 0xff && mapNum === 0xff) break;
+    if (mapGroup === 0xff) break;
 
     const landPtr = readU32(rom, cursor + 4);
     const waterPtr = readU32(rom, cursor + 8);
@@ -980,6 +1139,14 @@ export class Gen3RomCatalog {
     this._maxSpriteCache = 160;
     this._scratchCanvas = null;
     this._scratchCtx = null;
+    this._starterOverrides = null;
+  }
+
+  setStarterOverrides(starterIds) {
+    this._starterOverrides =
+      Array.isArray(starterIds) && starterIds.length > 0
+        ? starterIds.map((id) => Number(id)).filter((id) => id > 0)
+        : null;
   }
 
   getSpeciesName(nationalId) {
@@ -988,16 +1155,21 @@ export class Gen3RomCatalog {
 
   getRouteEncounters(routeId) {
     const staticRoute = getRoutesForGame(this.header.gameVersion).find((r) => r.id === routeId);
-    const starters =
-      staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0
-        ? staticRoute.starters.map((id) => ({
-            speciesId: id,
-            name: this.getSpeciesName(id),
-            minLevel: 5,
-            maxLevel: 5,
-            chance: null
-          }))
-        : [];
+    const hasStaticStarters =
+      staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0;
+    const starterList =
+      hasStaticStarters && this._starterOverrides && this._starterOverrides.length > 0
+        ? this._starterOverrides
+        : hasStaticStarters
+          ? staticRoute.starters
+          : [];
+    const starters = starterList.map((id) => ({
+      speciesId: id,
+      name: this.getSpeciesName(id),
+      minLevel: 5,
+      maxLevel: 5,
+      chance: null
+    }));
 
     const fromRom = this.routesById[routeId];
     if (fromRom) {

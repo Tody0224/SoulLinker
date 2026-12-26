@@ -461,8 +461,13 @@ class SoulLinkApp {
 
   updateRandomizerUiNotes() {
     const rand = this.room?.randomizer;
+    const parts = [];
+    if (rand?.wildEncounters !== false) parts.push('Selvagens');
+    if (rand?.trainers !== false) parts.push('Treinadores');
+    if (!this.isNdsMode() && rand?.starters !== false) parts.push('Iniciais');
+    if (rand?.banLegendaries) parts.push('Sem lendários');
     const text = rand?.enabled
-      ? `Randomizer ativo${rand.seed ? ` · Seed: ${rand.seed}` : ''}${rand.wildEncounters ? ' · Selvagens' : ''}${rand.banLegendaries ? ' · Sem lendários' : ''}`
+      ? `Randomizer ativo${rand.seed ? ` · Seed: ${rand.seed}` : ''}${parts.length ? ` · ${parts.join(' · ')}` : ''}`
       : '';
     for (const id of ['gba-randomizer-note', 'nds-randomizer-note']) {
       const el = document.getElementById(id);
@@ -623,8 +628,12 @@ class SoulLinkApp {
     }
 
     const rand = normalizeRandomizerConfig(room.randomizer);
+    const randParts = [];
+    if (rand.wildEncounters) randParts.push('Selvagens');
+    if (rand.trainers) randParts.push('Treinadores');
+    if (room.console !== 'nds' && rand.starters) randParts.push('Iniciais');
     const randSummary = rand.enabled
-      ? `Ativo · Seed ${rand.seed || 'AUTO'}${rand.banLegendaries ? ' · Sem lendários' : ''}${rand.powerScaled ? ' · Força equilibrada' : ''}`
+      ? `Ativo · Seed ${rand.seed || 'AUTO'}${randParts.length ? ` · ${randParts.join(', ')}` : ''}${rand.banLegendaries ? ' · Sem lendários' : ''}${rand.powerScaled ? ' · Força equilibrada' : ''}`
       : 'Desativado';
     setText('edit-room-randomizer', randSummary);
 
@@ -1050,6 +1059,8 @@ class SoulLinkApp {
         enabled: document.getElementById('rand-cfg-enabled')?.checked,
         seed: document.getElementById('rand-cfg-seed')?.value || '',
         wildEncounters: document.getElementById('rand-cfg-wildEncounters')?.checked !== false,
+        trainers: document.getElementById('rand-cfg-trainers')?.checked !== false,
+        starters: document.getElementById('rand-cfg-starters')?.checked !== false,
         powerScaled: document.getElementById('rand-cfg-powerScaled')?.checked !== false,
         banLegendaries: document.getElementById('rand-cfg-banLegendaries')?.checked !== false
       });
@@ -1160,12 +1171,20 @@ class SoulLinkApp {
         this.monitor.resetTracking();
         let overrideBytes = null;
         let randResult = null;
-        const randCfg = this.room?.randomizer;
-        if (randCfg?.enabled && randCfg.wildEncounters) {
+        const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
+        if (randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters)) {
           const rawBytes = new Uint8Array(await file.arrayBuffer());
           randResult = randomizeGbaRom(rawBytes, randCfg);
           if (randResult.applied) {
             overrideBytes = randResult.romBytes;
+          } else {
+            console.warn('[GBA Randomizer] Não aplicado:', randResult.reason || 'motivo desconhecido', {
+              gameName: randResult.gameName,
+              routesPatched: randResult.routesPatched,
+              slotsPatched: randResult.slotsPatched,
+              trainersPatched: randResult.trainersPatched,
+              startersPatched: randResult.startersPatched
+            });
           }
         }
         const info = await this.bridge.loadRomFile(file, overrideBytes);
@@ -1191,8 +1210,8 @@ class SoulLinkApp {
         selectNdsRomBtn.disabled = true;
         try {
           let randResult = null;
-          const randCfg = this.room?.randomizer;
-          const shouldRandomize = Boolean(randCfg?.enabled && randCfg.wildEncounters);
+          const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
+          const shouldRandomize = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers));
           const info = await this.ndsBridge.loadRomFile(file, null, null, {
             onRomBufferReady: shouldRandomize
               ? (romView) => {
@@ -1399,8 +1418,11 @@ class SoulLinkApp {
     }
 
     if (info.randomizerResult?.applied) {
+      const ndsParts = [];
+      if (info.randomizerResult.routesPatched > 0) ndsParts.push(`${info.randomizerResult.routesPatched} rotas`);
+      if (info.randomizerResult.trainersPatched > 0) ndsParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
       this.showToast(
-        `Randomizer NDS aplicado (Seed: ${info.randomizerResult.seed}) — ${info.randomizerResult.routesPatched} rotas randomizadas no cartucho!`,
+        `Randomizer NDS aplicado (Seed: ${info.randomizerResult.seed}) — ${ndsParts.join(' e ')} randomizados no cartucho!`,
         'info'
       );
     } else if (this.room?.randomizer?.enabled) {
@@ -1444,6 +1466,9 @@ class SoulLinkApp {
     if (info.romBytes && info.romBytes.length >= 192) {
       try {
         this.romCatalog = new Gen3RomCatalog(info.romBytes);
+        if (info.randomizerResult?.starterIds?.length === 3) {
+          this.romCatalog.setStarterOverrides(info.randomizerResult.starterIds);
+        }
         this.monitor.setRomCatalog(this.romCatalog);
         const summary = this.romCatalog.getSummary();
         romTitle = summary.gameName || romTitle;
@@ -1479,9 +1504,24 @@ class SoulLinkApp {
     }
 
     if (info.randomizerResult?.applied) {
+      if (sourceCaption) {
+        sourceCaption.textContent = `Randomizer (${info.randomizerResult.seed})`;
+      }
+      const gbaParts = [];
+      if (info.randomizerResult.routesPatched > 0) gbaParts.push(`${info.randomizerResult.routesPatched} rotas`);
+      if (info.randomizerResult.trainersPatched > 0) gbaParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
+      if (info.randomizerResult.startersPatched > 0) gbaParts.push('3 iniciais');
       this.showToast(
-        `Randomizer GBA aplicado (Seed: ${info.randomizerResult.seed}) — ${info.randomizerResult.routesPatched} rotas alteradas!`,
+        `Randomizer GBA aplicado (Seed: ${info.randomizerResult.seed}) — ${gbaParts.join(', ')} randomizados!`,
         'info'
+      );
+    } else if (this.room?.randomizer?.enabled && info.randomizerResult && !info.randomizerResult.applied) {
+      if (sourceCaption) {
+        sourceCaption.textContent = 'Randomizer não aplicado';
+      }
+      this.showToast(
+        `Aviso: não foi possível randomizar esta ROM GBA (${info.randomizerResult.reason || 'tabela incompatível'}). O jogo foi carregado original.`,
+        'warning'
       );
     }
     this.applyShader(this.activeShaderId, { persist: false });
@@ -2658,7 +2698,11 @@ class SoulLinkApp {
             </div>
             <p class="muted">${
               rand.enabled
-                ? `Fixado na criação da sala · ${rand.powerScaled ? 'Força equilibrada' : 'Pool livre'} · ${rand.banLegendaries ? 'Sem lendários' : 'Lendários liberados'}.`
+                ? `Fixado na criação · ${[
+                    rand.wildEncounters ? 'Selvagens' : null,
+                    rand.trainers ? 'Treinadores' : null,
+                    !this.isNdsMode() && rand.starters ? 'Iniciais' : null
+                  ].filter(Boolean).join(', ') || 'Personalizado'} · ${rand.powerScaled ? 'Força equilibrada' : 'Pool livre'} · ${rand.banLegendaries ? 'Sem lendários' : 'Lendários liberados'}.`
                 : 'Desativado na criação desta sala. Para ativar o Randomizer, crie uma nova sala.'
             }</p>
           </div>

@@ -641,3 +641,421 @@ test('computeTrimmedNdsSizeFromHeader and computeTrimmedNdsSize strip only trail
   const preserved = await computeTrimmedNdsSize(makeMockFile(fakeRom));
   assert.equal(preserved, Math.ceil((6 * 1024 * 1024 + 6) / 4096) * 4096);
 });
+
+test('GBA randomizer handles 0/255 encounter rates, empty slots, shared tables, altered game codes, and mapGroup=0xFF terminator', () => {
+  const rom = new Uint8Array(0x5000);
+  writeAscii(rom, 0xa0, 'POKEMON EMER');
+  writeAscii(rom, 0xac, 'BPES'); // Código traduzido / não listado em ROM_PROFILES
+  rom[0xbc] = 0;
+
+  const headersOff = 0x2000;
+  const info0Off = 0x2200;
+  const land0Off = 0x2300;
+  const info1Off = 0x2400;
+  const land1Off = 0x2500;
+
+  const zig = nationalToInternalSpeciesId(263);
+  const poo = nationalToInternalSpeciesId(261);
+  const wur = nationalToInternalSpeciesId(265);
+
+  // Entry 0: encounterRate=0, contém slots vazios (species=0, minLv=0, maxLv=0)
+  rom[headersOff] = 0;
+  rom[headersOff + 1] = 16;
+  writeU32(rom, headersOff + 4, 0x08000000 + info0Off);
+  rom[info0Off] = 0;
+  writeU32(rom, info0Off + 4, 0x08000000 + land0Off);
+  for (let i = 0; i < 12; i++) {
+    if (i < 4) {
+      // Slots vazios SPECIES_NONE
+      writeU16(rom, land0Off + i * 4, 0);
+      writeU16(rom, land0Off + i * 4 + 2, 0);
+    } else {
+      writeU16(rom, land0Off + i * 4, (4 << 8) | 2);
+      writeU16(rom, land0Off + i * 4 + 2, i % 2 === 0 ? zig : poo);
+    }
+  }
+
+  // Entry 1: encounterRate=255
+  rom[headersOff + 20] = 0;
+  rom[headersOff + 21] = 17;
+  writeU32(rom, headersOff + 24, 0x08000000 + info1Off);
+  rom[info1Off] = 255;
+  writeU32(rom, info1Off + 4, 0x08000000 + land1Off);
+  for (let i = 0; i < 12; i++) {
+    writeU16(rom, land1Off + i * 4, (6 << 8) | 3);
+    writeU16(rom, land1Off + i * 4 + 2, wur);
+  }
+
+  // Entry 2: compartilha exatamente o mesmo infoPtr/tableOff que Entry 1 (não deve randomizar duas vezes)
+  rom[headersOff + 40] = 0;
+  rom[headersOff + 41] = 18;
+  writeU32(rom, headersOff + 44, 0x08000000 + info1Off);
+
+  // Entry 3..9: mais 7 entradas válidas para atender heurística estrita (>= 8 quando mapNum != 0xFF)
+  for (let k = 0; k < 7; k++) {
+    const e = headersOff + 60 + k * 20;
+    rom[e] = 0;
+    rom[e + 1] = 19 + k;
+    writeU32(rom, e + 4, 0x08000000 + info1Off);
+  }
+
+  // Terminador oficial GBA: mapGroup=0xFF com mapNum!=0xFF e ponteiros nulos
+  rom[headersOff + 200] = 0xff;
+  rom[headersOff + 201] = 0x00;
+
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'HNN-EDGE99',
+    wildEncounters: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true, 'Deve localizar e randomizar tabela mesmo com rate 0/255, slots vazios e código BPES');
+  assert.equal(res.headersOffset, headersOff);
+  assert.equal(res.routesPatched, 10);
+
+  // Slots vazios continuam vazios
+  for (let i = 0; i < 4; i++) {
+    assert.equal(res.romBytes[land0Off + i * 4 + 2] | (res.romBytes[land0Off + i * 4 + 3] << 8), 0);
+  }
+
+  // Slots preenchidos foram convertidos para espécies válidas não lendárias mantendo níveis
+  for (let i = 4; i < 12; i++) {
+    assert.equal(res.romBytes[land0Off + i * 4], 2);
+    assert.equal(res.romBytes[land0Off + i * 4 + 1], 4);
+    const natId = internalToNationalSpeciesId(
+      res.romBytes[land0Off + i * 4 + 2] | (res.romBytes[land0Off + i * 4 + 3] << 8)
+    );
+    assert.ok(natId >= 1 && natId <= 386);
+    assert.equal(GEN3_LEGENDARY_IDS.has(natId), false);
+  }
+
+  // Tabela compartilhada foi randomizada de forma consistente (todas as 12 posições de Wurmple viraram a mesma espécie)
+  const firstShared = res.romBytes[land1Off + 2] | (res.romBytes[land1Off + 3] << 8);
+  for (let i = 1; i < 12; i++) {
+    const cur = res.romBytes[land1Off + i * 4 + 2] | (res.romBytes[land1Off + i * 4 + 3] << 8);
+    assert.equal(cur, firstShared);
+  }
+
+  // ROM sem tabela retorna applied=false com motivo explícito
+  const emptyRom = new Uint8Array(0x4000);
+  writeAscii(emptyRom, 0xa0, 'INVALID ROM');
+  writeAscii(emptyRom, 0xac, 'XXXX');
+  const failed = randomizeGbaRom(emptyRom, { enabled: true, seed: 'HNN-FAIL1', wildEncounters: true });
+  assert.equal(failed.applied, false);
+  assert.ok(failed.reason && failed.reason.length > 0);
+});
+
+test('app.js normalizes randomizer config on GBA load and warns user when randomizer fails', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  assert.match(appSrc, /const randCfg = normalizeRandomizerConfig\(this\.room\?\.randomizer\);/);
+  assert.match(appSrc, /Aviso: não foi possível randomizar esta ROM GBA/);
+  assert.match(appSrc, /setStarterOverrides/);
+  assert.match(appSrc, /rand-cfg-trainers/);
+  assert.match(appSrc, /rand-cfg-starters/);
+  assert.ok(html.includes('id="rand-cfg-trainers"'));
+  assert.ok(html.includes('id="rand-cfg-starters"'));
+});
+
+test('GBA randomizer patches Emerald NPC trainers (8B & 16B entries, shared parties) and sStarterMon', () => {
+  const rom = new Uint8Array(0x320000);
+  writeAscii(rom, 0xa0, 'POKEMON EMER');
+  writeAscii(rom, 0xac, 'BPEE');
+  rom[0xbc] = 0;
+
+  // Populate 18 valid Trainer structs at official Emerald gTrainers offset (0x310030)
+  const trainersOff = 0x310030;
+  const partyBase = 0x315000;
+  const sharedPartyOff = partyBase + 0x200;
+
+  // Entry 0: dummy empty trainer (index 0)
+  // Entry 1: partyFlags=0 (8B struct: ivs(2), lvl(1), pad(1), species(2), pad(2)), 2 mons
+  const p1 = partyBase;
+  rom[trainersOff + 40] = 0; // partyFlags = 0
+  rom[trainersOff + 40 + 0x20] = 2; // partySize = 2
+  writeU32(rom, trainersOff + 40 + 0x24, 0x08000000 + p1);
+  writeU16(rom, p1, 0);
+  rom[p1 + 2] = 7;
+  writeU16(rom, p1 + 4, nationalToInternalSpeciesId(263)); // Zigzagoon
+  writeU16(rom, p1 + 8, 0);
+  rom[p1 + 10] = 9;
+  writeU16(rom, p1 + 12, nationalToInternalSpeciesId(261)); // Poochyena
+
+  // Entry 2: partyFlags=3 (16B struct with item & moves), 2 mons
+  const p2 = partyBase + 0x80;
+  rom[trainersOff + 80] = 3; // partyFlags = 3 (custom moves + held item)
+  rom[trainersOff + 80 + 0x20] = 2;
+  writeU32(rom, trainersOff + 80 + 0x24, 0x08000000 + p2);
+  writeU16(rom, p2, 100); // iv
+  rom[p2 + 2] = 18; // lvl
+  writeU16(rom, p2 + 4, nationalToInternalSpeciesId(252)); // Treecko
+  writeU16(rom, p2 + 6, 13); // held item (Potion/test)
+  writeU16(rom, p2 + 8, 33); // move 1 (Tackle)
+  writeU16(rom, p2 + 10, 43); // move 2 (Leer)
+  writeU16(rom, p2 + 16, 120);
+  rom[p2 + 18] = 20;
+  writeU16(rom, p2 + 20, nationalToInternalSpeciesId(258)); // Mudkip
+  writeU16(rom, p2 + 22, 142); // Sitrus Berry
+  writeU16(rom, p2 + 24, 55); // Water Gun
+
+  // Entries 3..18: share sharedPartyOff (1 mon each) to verify deduplication
+  rom[sharedPartyOff + 2] = 12;
+  writeU16(rom, sharedPartyOff + 4, nationalToInternalSpeciesId(265)); // Wurmple
+  for (let i = 3; i <= 18; i++) {
+    const eOff = trainersOff + i * 40;
+    rom[eOff] = 0;
+    rom[eOff + 0x20] = 1;
+    writeU32(rom, eOff + 0x24, 0x08000000 + sharedPartyOff);
+  }
+
+  // Place Emerald sStarterMon signature [277, 280, 283] inside scan window
+  const starterOff = 0x2000;
+  writeU16(rom, starterOff, 277);
+  writeU16(rom, starterOff + 2, 280);
+  writeU16(rom, starterOff + 4, 283);
+
+  const snapshot = new Uint8Array(rom);
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'EMR-FULL01',
+    wildEncounters: true,
+    trainers: true,
+    starters: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true);
+  assert.equal(res.trainersOffset, trainersOff);
+  assert.equal(res.trainersPatched, 18);
+  assert.equal(res.startersPatched, 3);
+  assert.equal(res.starterIds.length, 3);
+  assert.equal(new Set(res.starterIds).size, 3, 'Iniciais devem ser 3 espécies distintas');
+  assert.deepEqual(rom, snapshot, 'ROM original não deve ser mutada');
+
+  // Verify trainer 1 preserved levels & patched species
+  assert.equal(res.romBytes[p1 + 2], 7);
+  assert.equal(res.romBytes[p1 + 10], 9);
+  const tr1Sp0 = internalToNationalSpeciesId(res.romBytes[p1 + 4] | (res.romBytes[p1 + 5] << 8));
+  assert.ok(tr1Sp0 >= 1 && tr1Sp0 <= 386);
+  assert.equal(GEN3_LEGENDARY_IDS.has(tr1Sp0), false);
+
+  // Verify trainer 2 (16B) preserved level, held item, and moves
+  assert.equal(res.romBytes[p2 + 18], 20);
+  assert.equal(res.romBytes[p2 + 6] | (res.romBytes[p2 + 7] << 8), 13);
+  assert.equal(res.romBytes[p2 + 8] | (res.romBytes[p2 + 9] << 8), 33);
+  assert.equal(res.romBytes[p2 + 10] | (res.romBytes[p2 + 11] << 8), 43);
+  assert.equal(res.romBytes[p2 + 22] | (res.romBytes[p2 + 23] << 8), 142);
+  assert.equal(res.romBytes[p2 + 24] | (res.romBytes[p2 + 25] << 8), 55);
+
+  // Verify Emerald sStarterMon bytes match starterIds
+  for (let i = 0; i < 3; i++) {
+    const intId = res.romBytes[starterOff + i * 2] | (res.romBytes[starterOff + i * 2 + 1] << 8);
+    assert.equal(internalToNationalSpeciesId(intId), res.starterIds[i]);
+    assert.equal(GEN3_LEGENDARY_IDS.has(res.starterIds[i]), false);
+  }
+
+  // Verify Gen3RomCatalog reflects starter overrides on Route 101
+  const catalog = new Gen3RomCatalog(res.romBytes, { gameVersion: 'emerald', title: 'POKEMON EMER', code: 'BPEE' });
+  catalog.setStarterOverrides(res.starterIds);
+  assert.deepEqual(
+    catalog.getRouteEncounters(16).starters.map((s) => s.speciesId),
+    res.starterIds
+  );
+});
+
+test('GBA randomizer patches FireRed Oak Lab starter scripts without corrupting VAR_STARTER_MON', () => {
+  const rom = new Uint8Array(0x170000);
+  writeAscii(rom, 0xa0, 'POKEMON FIRE');
+  writeAscii(rom, 0xac, 'BPRE');
+  rom[0xbc] = 0;
+
+  const base = 0x169000;
+  // showpokepic 1/4/7, 10, 3
+  rom[base] = 0x75; writeU16(rom, base + 1, 1); rom[base + 3] = 0x0a; rom[base + 4] = 0x03;
+  rom[base + 8] = 0x75; writeU16(rom, base + 9, 4); rom[base + 11] = 0x0a; rom[base + 12] = 0x03;
+  rom[base + 16] = 0x75; writeU16(rom, base + 17, 7); rom[base + 19] = 0x0a; rom[base + 20] = 0x03;
+
+  // givepokemon 1/4/7, 5, 0, 0
+  rom[base + 32] = 0x79; writeU16(rom, base + 33, 1); rom[base + 35] = 0x05;
+  rom[base + 48] = 0x79; writeU16(rom, base + 49, 4); rom[base + 51] = 0x05;
+  rom[base + 64] = 0x79; writeU16(rom, base + 65, 7); rom[base + 67] = 0x05;
+
+  // bufferspeciesname 0, 1/4/7
+  rom[base + 80] = 0x85; rom[base + 81] = 0x00; writeU16(rom, base + 82, 1);
+  rom[base + 88] = 0x85; rom[base + 89] = 0x00; writeU16(rom, base + 90, 4);
+  rom[base + 96] = 0x85; rom[base + 97] = 0x00; writeU16(rom, base + 98, 7);
+
+  // Temp var 0x4031 holds {1, 4, 7} -> SHOULD be patched
+  rom[base + 110] = 0x16; rom[base + 111] = 0x31; rom[base + 112] = 0x40; writeU16(rom, base + 113, 1);
+  rom[base + 118] = 0x16; rom[base + 119] = 0x31; rom[base + 120] = 0x40; writeU16(rom, base + 121, 4);
+  rom[base + 126] = 0x16; rom[base + 127] = 0x31; rom[base + 128] = 0x40; writeU16(rom, base + 129, 7);
+
+  // VAR_STARTER_MON (0x4032) holds {0, 1, 2} -> MUST NOT be patched
+  rom[base + 140] = 0x16; rom[base + 141] = 0x32; rom[base + 142] = 0x40; writeU16(rom, base + 143, 0);
+  rom[base + 148] = 0x16; rom[base + 149] = 0x32; rom[base + 150] = 0x40; writeU16(rom, base + 151, 1);
+  rom[base + 156] = 0x16; rom[base + 157] = 0x32; rom[base + 158] = 0x40; writeU16(rom, base + 159, 2);
+
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'KNT-START1',
+    wildEncounters: false,
+    trainers: false,
+    starters: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true);
+  assert.equal(res.startersPatched, 3);
+  assert.equal(new Set(res.starterIds).size, 3);
+
+  const expected = res.starterIds.map((n) => nationalToInternalSpeciesId(n));
+  // showpokepic
+  assert.equal(res.romBytes[base + 1] | (res.romBytes[base + 2] << 8), expected[0]);
+  assert.equal(res.romBytes[base + 9] | (res.romBytes[base + 10] << 8), expected[1]);
+  assert.equal(res.romBytes[base + 17] | (res.romBytes[base + 18] << 8), expected[2]);
+  // givepokemon
+  assert.equal(res.romBytes[base + 33] | (res.romBytes[base + 34] << 8), expected[0]);
+  assert.equal(res.romBytes[base + 49] | (res.romBytes[base + 50] << 8), expected[1]);
+  assert.equal(res.romBytes[base + 65] | (res.romBytes[base + 66] << 8), expected[2]);
+  // bufferspeciesname
+  assert.equal(res.romBytes[base + 82] | (res.romBytes[base + 83] << 8), expected[0]);
+  assert.equal(res.romBytes[base + 90] | (res.romBytes[base + 91] << 8), expected[1]);
+  assert.equal(res.romBytes[base + 98] | (res.romBytes[base + 99] << 8), expected[2]);
+  // temp var 0x4031 patched
+  assert.equal(res.romBytes[base + 113] | (res.romBytes[base + 114] << 8), expected[0]);
+  assert.equal(res.romBytes[base + 121] | (res.romBytes[base + 122] << 8), expected[1]);
+  assert.equal(res.romBytes[base + 129] | (res.romBytes[base + 130] << 8), expected[2]);
+  // VAR_STARTER_MON 0x4032 untouched
+  assert.equal(res.romBytes[base + 143] | (res.romBytes[base + 144] << 8), 0);
+  assert.equal(res.romBytes[base + 151] | (res.romBytes[base + 152] << 8), 1);
+  assert.equal(res.romBytes[base + 159] | (res.romBytes[base + 160] << 8), 2);
+});
+
+test('Nintendo DS randomizer patches consecutive trdata/trpoke NARCs across formats 0..3 and resets form=0', () => {
+  const fileCount = 110;
+  const entrySizes = [8, 16, 10, 18]; // format 0, 1, 2, 3
+
+  // Build trdata NARC (each subfile = 20B)
+  const trDataSubSize = 20;
+  const dBtafSize = 12 + fileCount * 8;
+  const dGmifSize = 8 + fileCount * trDataSubSize;
+  const dNarcSize = 16 + dBtafSize + 16 + dGmifSize;
+
+  // Build trpoke NARC (1 mon per trainer, format = i % 4)
+  const pokeLens = [];
+  const pokeOffsets = [];
+  let pokeTotal = 0;
+  for (let i = 0; i < fileCount; i++) {
+    const fmt = i % 4;
+    const len = i === 0 ? 0 : entrySizes[fmt];
+    pokeOffsets.push(pokeTotal);
+    pokeLens.push(len);
+    pokeTotal += len;
+  }
+  const pBtafSize = 12 + fileCount * 8;
+  const pGmifSize = 8 + pokeTotal;
+  const pNarcSize = 16 + pBtafSize + 16 + pGmifSize;
+
+  const fatOff = 0x400;
+  const dStart = 0x1000;
+  const pStart = dStart + dNarcSize + 0x100;
+  const rom = new Uint8Array(pStart + pNarcSize + 0x200);
+
+  writeAscii(rom, 0x00, 'POKEMON B');
+  writeAscii(rom, 0x0c, 'IRBO');
+  writeU32(rom, 0x48, fatOff);
+  writeU32(rom, 0x4c, 80); // 10 FAT entries
+
+  writeU32(rom, fatOff, dStart);
+  writeU32(rom, fatOff + 4, dStart + dNarcSize);
+  writeU32(rom, fatOff + 8, pStart);
+  writeU32(rom, fatOff + 12, pStart + pNarcSize);
+
+  const writeNarcHeader = (off, total, btafSize, gmifSize) => {
+    writeAscii(rom, off, 'NARC');
+    writeU16(rom, off + 4, 0xfffe);
+    writeU16(rom, off + 6, 0x0100);
+    writeU32(rom, off + 8, total);
+    writeU16(rom, off + 12, 16);
+    writeU16(rom, off + 14, 3);
+    const btaf = off + 16;
+    writeAscii(rom, btaf, 'BTAF');
+    writeU32(rom, btaf + 4, btafSize);
+    writeU32(rom, btaf + 8, fileCount);
+    const btnf = btaf + btafSize;
+    writeAscii(rom, btnf, 'BTNF');
+    writeU32(rom, btnf + 4, 16);
+    const gmif = btnf + 16;
+    writeAscii(rom, gmif, 'GMIF');
+    writeU32(rom, gmif + 4, gmifSize);
+    return { btaf, dataBase: gmif + 8 };
+  };
+
+  const dNarc = writeNarcHeader(dStart, dNarcSize, dBtafSize, dGmifSize);
+  const pNarc = writeNarcHeader(pStart, pNarcSize, pBtafSize, pGmifSize);
+
+  for (let i = 0; i < fileCount; i++) {
+    const fmt = i % 4;
+    const ds = i * trDataSubSize;
+    writeU32(rom, dNarc.btaf + 12 + i * 8, ds);
+    writeU32(rom, dNarc.btaf + 12 + i * 8 + 4, ds + trDataSubSize);
+    rom[dNarc.dataBase + ds] = fmt;
+    rom[dNarc.dataBase + ds + 3] = i === 0 ? 0 : 1;
+
+    const ps = pokeOffsets[i];
+    const pe = ps + pokeLens[i];
+    writeU32(rom, pNarc.btaf + 12 + i * 8, ps);
+    writeU32(rom, pNarc.btaf + 12 + i * 8 + 4, pe);
+    if (i > 0) {
+      const mOff = pNarc.dataBase + ps;
+      rom[mOff] = 100; // IV
+      rom[mOff + 1] = 1; // ability
+      writeU16(rom, mOff + 2, 15 + (i % 30)); // lvl
+      writeU16(rom, mOff + 4, 504); // Patrat
+      writeU16(rom, mOff + 6, 2); // non-zero form (should reset to 0)
+      if (fmt === 1) {
+        writeU16(rom, mOff + 8, 33); // move 1
+      } else if (fmt === 2) {
+        writeU16(rom, mOff + 8, 155); // Oran Berry item
+      } else if (fmt === 3) {
+        writeU16(rom, mOff + 8, 234); // Leftovers item
+        writeU16(rom, mOff + 10, 85); // Thunderbolt move
+      }
+    }
+  }
+
+  const snapshot = new Uint8Array(rom);
+  const res = randomizeNdsRom(rom, {
+    enabled: true,
+    seed: 'UNV-TRAIN1',
+    wildEncounters: true,
+    trainers: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+
+  assert.equal(res.applied, true);
+  assert.equal(res.trainersPatched, fileCount - 1);
+  assert.equal(res.trainerMonsPatched, fileCount - 1);
+  assert.deepEqual(rom, snapshot, 'ROM NDS original não deve ser mutada');
+
+  for (let i = 1; i < fileCount; i++) {
+    const fmt = i % 4;
+    const mOff = pNarc.dataBase + pokeOffsets[i];
+    assert.equal(res.romBytes[mOff + 2] | (res.romBytes[mOff + 3] << 8), 15 + (i % 30));
+    const sp = res.romBytes[mOff + 4] | (res.romBytes[mOff + 5] << 8);
+    assert.ok(sp >= 1 && sp <= 649);
+    assert.equal(GEN5_LEGENDARY_IDS.has(sp), false);
+    assert.equal(res.romBytes[mOff + 6] | (res.romBytes[mOff + 7] << 8), 0, 'form deve ser resetado para 0');
+    if (fmt === 1) assert.equal(res.romBytes[mOff + 8] | (res.romBytes[mOff + 9] << 8), 33);
+    if (fmt === 2) assert.equal(res.romBytes[mOff + 8] | (res.romBytes[mOff + 9] << 8), 155);
+    if (fmt === 3) {
+      assert.equal(res.romBytes[mOff + 8] | (res.romBytes[mOff + 9] << 8), 234);
+      assert.equal(res.romBytes[mOff + 10] | (res.romBytes[mOff + 11] << 8), 85);
+    }
+  }
+});

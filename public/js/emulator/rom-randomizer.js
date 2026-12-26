@@ -7,6 +7,8 @@
 import { internalToNationalSpeciesId } from '../data/routes-gen3.js';
 import { GEN5_SPECIES_NAMES } from '../data/routes-gen5.js';
 import {
+  findEmeraldStarterMonOffset,
+  findTrainersOffset,
   findWildMonHeadersOffset,
   nationalToInternalSpeciesId,
   parseGbaRomHeader,
@@ -18,6 +20,8 @@ export const DEFAULT_RANDOMIZER_CONFIG = {
   enabled: false,
   seed: '',
   wildEncounters: true,
+  trainers: true,
+  starters: true,
   powerScaled: true,
   banLegendaries: true
 };
@@ -69,6 +73,8 @@ export function normalizeRandomizerConfig(raw) {
     enabled: Boolean(src.enabled),
     seed: String(src.seed || '').trim().toUpperCase().slice(0, 24),
     wildEncounters: src.wildEncounters !== false,
+    trainers: src.trainers !== false,
+    starters: src.starters !== false,
     powerScaled: src.powerScaled !== false,
     banLegendaries: src.banLegendaries !== false
   };
@@ -139,12 +145,12 @@ function buildGen5Pool(banLegendaries, onlyCataloged = false) {
   return pool;
 }
 
-function pickReplacement(rng, originalNatId, pool, strongPool, weakPool, powerScaled, levelHint = 10) {
+function pickReplacement(rng, originalNatId, pool, strongPool, weakPool, powerScaled, levelHint = 10, strongSet = GEN5_STRONG_IDS) {
   if (!pool.length) return null;
   if (!powerScaled) {
     return pool[Math.floor(rng() * pool.length)];
   }
-  const treatAsStrong = levelHint >= 32 || GEN5_STRONG_IDS.has(originalNatId);
+  const treatAsStrong = levelHint >= 32 || strongSet.has(originalNatId);
   if (treatAsStrong && strongPool.length > 0 && rng() < 0.72) {
     return strongPool[Math.floor(rng() * strongPool.length)];
   }
@@ -154,13 +160,128 @@ function pickReplacement(rng, originalNatId, pool, strongPool, weakPool, powerSc
   return pool[Math.floor(rng() * pool.length)];
 }
 
+function pickDistinctStarters(rng, pool, weakPool, powerScaled) {
+  const source = powerScaled && weakPool.length >= 3 ? weakPool : pool;
+  if (source.length < 3) return [];
+  const chosen = [];
+  const used = new Set();
+  for (let attempt = 0; attempt < 60 && chosen.length < 3; attempt++) {
+    const pick = source[Math.floor(rng() * source.length)];
+    if (pick && !used.has(pick.natId)) {
+      used.add(pick.natId);
+      chosen.push(pick);
+    }
+  }
+  while (chosen.length < 3 && chosen.length < pool.length) {
+    const pick = pool[Math.floor(rng() * pool.length)];
+    if (pick && !used.has(pick.natId)) {
+      used.add(pick.natId);
+      chosen.push(pick);
+    }
+  }
+  return chosen;
+}
+
 /**
- * Randomiza os encontros selvagens diretamente no binário da ROM GBA (.gba).
- * Preserva níveis, probabilidades e estrutura de ponteiros intactos.
+ * Localiza e substitui os 3 iniciais (Bulbasaur=1, Charmander=4, Squirtle=7) nos scripts
+ * do Laboratório do Prof. Carvalho em FireRed/LeafGreen (v1.0, v1.1 e traduções).
+ */
+function patchFrlgStarters(patched, starters, scanStart = 0x168000, scanEnd = 0x16d000) {
+  if (starters.length < 3) return 0;
+  const starterMap = new Map([
+    [1, starters[0].internalId], // Bulbasaur
+    [4, starters[1].internalId], // Charmander
+    [7, starters[2].internalId]  // Squirtle
+  ]);
+
+  const start = Math.max(0x100, scanStart);
+  const end = Math.min(patched.length - 6, scanEnd);
+
+  const patchTargets = [];
+  const foundDirect = new Set();
+  const varValues = new Map(); // varLo -> Set of values assigned via setvar 0x40xx
+  const varOffsets = new Map(); // varLo -> Array<{ off, origSpecies }>
+
+  for (let i = start; i <= end; i++) {
+    const op = patched[i];
+    // showpokepic <species>, 10, 3  => 0x75 <spLo> <spHi> 0x0A 0x03
+    if (op === 0x75 && patched[i + 3] === 0x0a && patched[i + 4] === 0x03) {
+      const sp = readU16(patched, i + 1);
+      if (starterMap.has(sp)) {
+        patchTargets.push({ off: i + 1, sp });
+        foundDirect.add(sp);
+      }
+    }
+    // givepokemon <species>, 5, 0, ... => 0x79 <spLo> <spHi> 0x05 0x00 0x00
+    if (op === 0x79 && patched[i + 3] === 0x05 && patched[i + 4] === 0x00 && patched[i + 5] === 0x00) {
+      const sp = readU16(patched, i + 1);
+      if (starterMap.has(sp)) {
+        patchTargets.push({ off: i + 1, sp });
+        foundDirect.add(sp);
+      }
+    }
+    // setvar 0x40xx, <value> => 0x16 <varLo> 0x40 <valLo> <valHi>
+    if (op === 0x16 && patched[i + 2] === 0x40) {
+      const varLo = patched[i + 1];
+      const val = readU16(patched, i + 3);
+      if (!varValues.has(varLo)) varValues.set(varLo, new Set());
+      varValues.get(varLo).add(val);
+      if (starterMap.has(val)) {
+        if (!varOffsets.has(varLo)) varOffsets.set(varLo, []);
+        varOffsets.get(varLo).push({ off: i + 3, sp: val });
+      }
+    }
+  }
+
+  // Aceita variáveis temporárias que recebem EXATAMENTE {1, 4, 7} (ignora VAR_STARTER_MON que usa {0, 1, 2})
+  for (const [varLo, vals] of varValues.entries()) {
+    if (vals.has(1) && vals.has(4) && vals.has(7) && !vals.has(0) && !vals.has(2)) {
+      for (const item of varOffsets.get(varLo) || []) {
+        patchTargets.push(item);
+        foundDirect.add(item.sp);
+      }
+    }
+  }
+
+  if (foundDirect.size < 3) return 0;
+
+  let minOff = Infinity;
+  let maxOff = 0;
+  for (const t of patchTargets) {
+    if (t.off < minOff) minOff = t.off;
+    if (t.off > maxOff) maxOff = t.off;
+  }
+
+  // Atualiza também bufferspeciesname 0, <species> (0x85 0x00 <spLo> <spHi>) na mesma janela do laboratório
+  const bufStart = Math.max(start, minOff - 0x400);
+  const bufEnd = Math.min(end, maxOff + 0x400);
+  for (let i = bufStart; i <= bufEnd; i++) {
+    if (patched[i] === 0x85 && patched[i + 1] === 0x00) {
+      const sp = readU16(patched, i + 2);
+      if (starterMap.has(sp)) {
+        patchTargets.push({ off: i + 2, sp });
+      }
+    }
+  }
+
+  const seenOffs = new Set();
+  for (const t of patchTargets) {
+    if (seenOffs.has(t.off)) continue;
+    seenOffs.add(t.off);
+    writeU16(patched, t.off, starterMap.get(t.sp));
+  }
+
+  return seenOffs.size > 0 ? 3 : 0;
+}
+
+/**
+ * Randomiza encontros selvagens, Pokémon de treinadores (NPCs) e iniciais diretamente
+ * no binário da ROM GBA (.gba). Preserva níveis, probabilidades, IVs, itens e movimentos.
  */
 export function randomizeGbaRom(romBytes, rawConfig = {}) {
   const config = normalizeRandomizerConfig(rawConfig);
-  if (!config.enabled || !config.wildEncounters || !romBytes || romBytes.length < 0x100) {
+  const wantsAny = config.wildEncounters || config.trainers || config.starters;
+  if (!config.enabled || !wantsAny || !romBytes || romBytes.length < 0x100) {
     return {
       romBytes,
       applied: false,
@@ -168,6 +289,10 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
       seed: config.seed || '',
       routesPatched: 0,
       slotsPatched: 0,
+      trainersPatched: 0,
+      trainerMonsPatched: 0,
+      startersPatched: 0,
+      starterIds: [],
       gameName: ''
     };
   }
@@ -175,97 +300,225 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
   const seed = config.seed || generateRandomizerSeed('GBA');
   const patched = new Uint8Array(romBytes);
   const header = parseGbaRomHeader(patched);
-  const headersOffset = findWildMonHeadersOffset(patched, header.profile);
-
-  if (headersOffset < 0) {
-    return {
-      romBytes: patched,
-      applied: false,
-      console: 'gba',
-      seed,
-      routesPatched: 0,
-      slotsPatched: 0,
-      gameName: header.gameName,
-      reason: 'Tabela de encontros não localizada nesta ROM.'
-    };
-  }
 
   const pool = buildGen3Pool(config.banLegendaries);
   const strongPool = pool.filter((p) => p.strong);
   const weakPool = pool.filter((p) => !p.strong);
-  const rng = createSeededRng(`GBA:${header.gameCode}:${seed}`);
 
-  let cursor = headersOffset;
+  let headersOffset = -1;
   let routesPatched = 0;
   let slotsPatched = 0;
 
-  const patchTable = (infoPtr, slotCount) => {
-    if (!infoPtr) return 0;
-    const infoOff = romPtrToOffset(infoPtr, patched.length);
-    if (infoOff < 0 || infoOff + 8 > patched.length) return 0;
-    const tableOff = romPtrToOffset(readU32(patched, infoOff + 4), patched.length);
-    if (tableOff < 0 || tableOff + slotCount * 4 > patched.length) return 0;
+  // 1) Encontros selvagens (gWildMonHeaders)
+  if (config.wildEncounters) {
+    headersOffset = findWildMonHeadersOffset(patched, header.profile);
+    if (headersOffset >= 0) {
+      const rng = createSeededRng(`GBA:${header.gameCode}:${seed}`);
+      const patchedTableCounts = new Map();
 
-    // Mantém consistência por espécie dentro da mesma tabela (evita 12 espécies aleatórias diferentes na mesma grama)
-    const tableMap = new Map();
-    let changed = 0;
+      const patchTable = (infoPtr, slotCount) => {
+        if (!infoPtr) return 0;
+        const infoOff = romPtrToOffset(infoPtr, patched.length);
+        if (infoOff < 0 || infoOff + 8 > patched.length) return 0;
+        const tableOff = romPtrToOffset(readU32(patched, infoOff + 4), patched.length);
+        if (tableOff < 0 || tableOff + slotCount * 4 > patched.length) return 0;
 
-    for (let i = 0; i < slotCount; i++) {
-      const eOff = tableOff + i * 4;
-      const minLv = patched[eOff];
-      const maxLv = patched[eOff + 1];
-      const origInternalId = readU16(patched, eOff + 2);
-      if (origInternalId === 0) continue;
+        // Evita re-randomizar a mesma tabela quando dois mapas compartilham o mesmo ponteiro
+        if (patchedTableCounts.has(tableOff)) {
+          return patchedTableCounts.get(tableOff);
+        }
 
-      let replacement = tableMap.get(origInternalId);
-      if (!replacement) {
-        const origNatId = internalToNationalSpeciesId(origInternalId) || 0;
-        const lvHint = Math.max(minLv, maxLv);
-        replacement = pickReplacement(rng, origNatId, pool, strongPool, weakPool, config.powerScaled, lvHint);
-        if (replacement) tableMap.set(origInternalId, replacement);
+        // Mantém consistência por espécie dentro da mesma tabela
+        const tableMap = new Map();
+        let changed = 0;
+
+        for (let i = 0; i < slotCount; i++) {
+          const eOff = tableOff + i * 4;
+          const minLv = patched[eOff];
+          const maxLv = patched[eOff + 1];
+          const origInternalId = readU16(patched, eOff + 2);
+          if (origInternalId === 0 || origInternalId > 411) continue;
+          if (minLv < 1 || minLv > 100 || maxLv < minLv || maxLv > 100) continue;
+
+          let replacement = tableMap.get(origInternalId);
+          if (!replacement) {
+            const origNatId = internalToNationalSpeciesId(origInternalId) || 0;
+            const lvHint = Math.max(minLv, maxLv);
+            replacement = pickReplacement(rng, origNatId, pool, strongPool, weakPool, config.powerScaled, lvHint, GEN3_STRONG_IDS);
+            if (replacement) tableMap.set(origInternalId, replacement);
+          }
+
+          if (replacement) {
+            writeU16(patched, eOff + 2, replacement.internalId);
+            changed++;
+          }
+        }
+
+        patchedTableCounts.set(tableOff, changed);
+        return changed;
+      };
+
+      let cursor = headersOffset;
+      let headerCount = 0;
+      while (cursor + 20 <= patched.length && headerCount < 512) {
+        const mapGroup = patched[cursor];
+        if (mapGroup === 0xff) break;
+
+        const landPtr = readU32(patched, cursor + 4);
+        const waterPtr = readU32(patched, cursor + 8);
+        const rockPtr = readU32(patched, cursor + 12);
+        const fishPtr = readU32(patched, cursor + 16);
+        cursor += 20;
+        headerCount++;
+
+        const count =
+          patchTable(landPtr, 12) +
+          patchTable(waterPtr, 5) +
+          patchTable(rockPtr, 5) +
+          patchTable(fishPtr, 10);
+
+        if (count > 0) {
+          routesPatched++;
+          slotsPatched += count;
+        }
       }
-
-      if (replacement) {
-        writeU16(patched, eOff + 2, replacement.internalId);
-        changed++;
-      }
-    }
-    return changed;
-  };
-
-  let headerCount = 0;
-  while (cursor + 20 <= patched.length && headerCount < 250) {
-    const mapGroup = patched[cursor];
-    const mapNum = patched[cursor + 1];
-    if (mapGroup === 0xff && mapNum === 0xff) break;
-
-    const landPtr = readU32(patched, cursor + 4);
-    const waterPtr = readU32(patched, cursor + 8);
-    const rockPtr = readU32(patched, cursor + 12);
-    const fishPtr = readU32(patched, cursor + 16);
-    cursor += 20;
-    headerCount++;
-
-    const count =
-      patchTable(landPtr, 12) +
-      patchTable(waterPtr, 5) +
-      patchTable(rockPtr, 5) +
-      patchTable(fishPtr, 10);
-
-    if (count > 0) {
-      routesPatched++;
-      slotsPatched += count;
     }
   }
 
+  // 2) Pokémon de Treinadores / NPCs (gTrainers)
+  let trainersOffset = -1;
+  let trainersPatched = 0;
+  let trainerMonsPatched = 0;
+
+  if (config.trainers) {
+    trainersOffset = findTrainersOffset(patched, header.profile);
+    if (trainersOffset >= 0) {
+      const trRng = createSeededRng(`GBA-TR:${header.gameCode}:${seed}`);
+      const patchedPartyCounts = new Map();
+      const maxTrainers = header.profile?.trainersCount ? Math.max(header.profile.trainersCount, 900) : 1000;
+      let invalidStreak = 0;
+
+      for (let i = 0; i < maxTrainers; i++) {
+        const entryOff = trainersOffset + i * 40;
+        if (entryOff + 40 > patched.length) break;
+
+        const partyFlags = patched[entryOff];
+        const partySize = patched[entryOff + 0x20];
+        if (partySize === 0 && partyFlags <= 3) {
+          invalidStreak = 0;
+          continue;
+        }
+        if (partyFlags > 3 || partySize > 6) {
+          invalidStreak++;
+          if (trainersPatched === 0 && invalidStreak >= 4) break;
+          if (invalidStreak >= 6) break;
+          continue;
+        }
+
+        const partyPtr = readU32(patched, entryOff + 0x24);
+        const partyOff = romPtrToOffset(partyPtr, patched.length);
+        const stride = (partyFlags & 1) ? 16 : 8;
+        if (partyOff < 0 || partyOff + partySize * stride > patched.length) {
+          invalidStreak++;
+          if (invalidStreak >= 6) break;
+          continue;
+        }
+
+        if (patchedPartyCounts.has(partyOff)) {
+          const prevCount = patchedPartyCounts.get(partyOff);
+          if (prevCount > 0) {
+            trainersPatched++;
+            trainerMonsPatched += prevCount;
+          }
+          invalidStreak = 0;
+          continue;
+        }
+
+        let changed = 0;
+        let validTrainer = true;
+        for (let m = 0; m < partySize; m++) {
+          const mOff = partyOff + m * stride;
+          const lvl = patched[mOff + 2];
+          const origInternalId = readU16(patched, mOff + 4);
+          if (lvl < 1 || lvl > 100 || origInternalId < 1 || origInternalId > 411) {
+            validTrainer = false;
+            break;
+          }
+        }
+        if (!validTrainer) {
+          invalidStreak++;
+          if (invalidStreak >= 6) break;
+          continue;
+        }
+
+        invalidStreak = 0;
+        for (let m = 0; m < partySize; m++) {
+          const mOff = partyOff + m * stride;
+          const lvl = patched[mOff + 2];
+          const origInternalId = readU16(patched, mOff + 4);
+          const origNatId = internalToNationalSpeciesId(origInternalId) || 0;
+          const replacement = pickReplacement(trRng, origNatId, pool, strongPool, weakPool, config.powerScaled, lvl, GEN3_STRONG_IDS);
+          if (replacement) {
+            writeU16(patched, mOff + 4, replacement.internalId);
+            changed++;
+          }
+        }
+
+        patchedPartyCounts.set(partyOff, changed);
+        if (changed > 0) {
+          trainersPatched++;
+          trainerMonsPatched += changed;
+        }
+      }
+    }
+  }
+
+  // 3) Pokémon Iniciais (Emerald sStarterMon ou FireRed/LeafGreen Oak's Lab scripts)
+  let startersPatched = 0;
+  let starterIds = [];
+
+  if (config.starters) {
+    const stRng = createSeededRng(`GBA-ST:${header.gameCode}:${seed}`);
+    const picked = pickDistinctStarters(stRng, pool, weakPool, config.powerScaled);
+    if (picked.length === 3) {
+      if (header.gameVersion === 'emerald') {
+        const stOff = findEmeraldStarterMonOffset(patched, header.profile);
+        if (stOff >= 0) {
+          writeU16(patched, stOff, picked[0].internalId);
+          writeU16(patched, stOff + 2, picked[1].internalId);
+          writeU16(patched, stOff + 4, picked[2].internalId);
+          startersPatched = 3;
+          starterIds = picked.map((p) => p.natId);
+        }
+      } else {
+        const count =
+          patchFrlgStarters(patched, picked, 0x168000, 0x16d000) ||
+          patchFrlgStarters(patched, picked, 0x100000, Math.min(patched.length - 6, 0x240000));
+        if (count > 0) {
+          startersPatched = count;
+          starterIds = picked.map((p) => p.natId);
+        }
+      }
+    }
+  }
+
+  const applied = slotsPatched > 0 || trainerMonsPatched > 0 || startersPatched > 0;
+
   return {
     romBytes: patched,
-    applied: slotsPatched > 0,
+    applied,
     console: 'gba',
     seed,
+    headersOffset,
+    trainersOffset,
     routesPatched,
     slotsPatched,
-    gameName: header.gameName
+    trainersPatched,
+    trainerMonsPatched,
+    startersPatched,
+    starterIds,
+    gameName: header.gameName,
+    ...(!applied ? { reason: 'Tabelas de encontros, treinadores e iniciais não localizadas nesta ROM.' } : {})
   };
 }
 
@@ -364,13 +617,121 @@ function tryPatchGen5EncounterNarc(bytes, narcStart, narcSize, rng, pool, strong
   return { filesPatched: validEntries.length, slotsPatched };
 }
 
+function parseNarcBounds(bytes, narcStart, narcSize) {
+  if (narcStart < 0 || narcSize < 64 || narcStart + narcSize > bytes.length) return null;
+  if (readAscii4(bytes, narcStart) !== 'NARC') return null;
+
+  const btafOff = narcStart + 16;
+  if (btafOff + 12 > narcStart + narcSize || readAscii4(bytes, btafOff) !== 'BTAF') return null;
+
+  const btafSize = readU32(bytes, btafOff + 4);
+  const fileCount = readU32(bytes, btafOff + 8);
+  if (fileCount < 1 || fileCount > 4000) return null;
+  if (btafOff + 12 + fileCount * 8 > narcStart + narcSize) return null;
+
+  const btnfOff = btafOff + btafSize;
+  if (btnfOff + 8 > narcStart + narcSize || readAscii4(bytes, btnfOff) !== 'BTNF') return null;
+  const btnfSize = readU32(bytes, btnfOff + 4);
+
+  const gmifOff = btnfOff + btnfSize;
+  if (gmifOff + 8 > narcStart + narcSize || readAscii4(bytes, gmifOff) !== 'GMIF') return null;
+  const dataBase = gmifOff + 8;
+
+  return { btafOff, fileCount, dataBase, narcEnd: narcStart + narcSize };
+}
+
+function getGen5TrPokeEntrySize(format) {
+  if (format === 3) return 18; // item + moves
+  if (format === 1) return 16; // moves
+  if (format === 2) return 10; // item
+  return 8; // default
+}
+
 /**
- * Randomiza encontros selvagens no binário da ROM Nintendo DS (.nds) via varredura segura
- * dos arquivos NitroFS/NARC de Black, White, Black 2 e White 2.
+ * Verifica um par consecutivo (trdata, trpoke) dentro do NitroFS de BW/B2W2 e,
+ * quando validado rigorosamente, randomiza todos os Pokémon dos treinadores (NPCs) in-place.
+ */
+function tryPatchGen5TrainerNarcs(bytes, dataStart, dataSize, pokeStart, pokeSize, rng, pool, strongPool, weakPool, powerScaled) {
+  const trData = parseNarcBounds(bytes, dataStart, dataSize);
+  const trPoke = parseNarcBounds(bytes, pokeStart, pokeSize);
+  if (!trData || !trPoke) return null;
+  if (trData.fileCount < 100 || trData.fileCount !== trPoke.fileCount) return null;
+
+  const count = trData.fileCount;
+  // Pré-validação: todos os sub-arquivos de trdata têm exatamente 20 bytes
+  let nonEmpty = 0;
+  let matching = 0;
+  const validTrainers = [];
+
+  for (let i = 0; i < count; i++) {
+    const dStart = readU32(bytes, trData.btafOff + 12 + i * 8);
+    const dEnd = readU32(bytes, trData.btafOff + 12 + i * 8 + 4);
+    if (dEnd - dStart !== 20 || trData.dataBase + dEnd > trData.narcEnd) return null;
+
+    const dOff = trData.dataBase + dStart;
+    const format = bytes[dOff];
+    const numPokes = bytes[dOff + 3];
+    if (format > 3 || numPokes > 6) return null;
+    if (numPokes === 0) continue;
+
+    nonEmpty++;
+    const pStart = readU32(bytes, trPoke.btafOff + 12 + i * 8);
+    const pEnd = readU32(bytes, trPoke.btafOff + 12 + i * 8 + 4);
+    const entrySize = getGen5TrPokeEntrySize(format);
+    if (pEnd - pStart !== numPokes * entrySize || trPoke.dataBase + pEnd > trPoke.narcEnd) continue;
+
+    const pBase = trPoke.dataBase + pStart;
+    let pokesOk = true;
+    for (let m = 0; m < numPokes; m++) {
+      const mOff = pBase + m * entrySize;
+      const lvl = readU16(bytes, mOff + 2);
+      const sp = readU16(bytes, mOff + 4);
+      if (lvl < 1 || lvl > 100 || sp < 1 || sp > 649) {
+        pokesOk = false;
+        break;
+      }
+    }
+    if (pokesOk) {
+      matching++;
+      validTrainers.push({ pBase, numPokes, entrySize });
+    }
+  }
+
+  if (nonEmpty < 50 || matching < Math.floor(nonEmpty * 0.85)) return null;
+
+  let trainersPatched = 0;
+  let trainerMonsPatched = 0;
+  for (const tr of validTrainers) {
+    let changed = 0;
+    for (let m = 0; m < tr.numPokes; m++) {
+      const mOff = tr.pBase + m * tr.entrySize;
+      const lvl = readU16(bytes, mOff + 2);
+      const sp = readU16(bytes, mOff + 4);
+      const replacement = pickReplacement(rng, sp, pool, strongPool, weakPool, powerScaled, lvl, GEN5_STRONG_IDS);
+      if (replacement) {
+        writeU16(bytes, mOff + 4, replacement.natId);
+        // Reseta form=0 para evitar formas alternativas inexistentes na nova espécie
+        writeU16(bytes, mOff + 6, 0);
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      trainersPatched++;
+      trainerMonsPatched += changed;
+    }
+  }
+
+  return { trainersPatched, trainerMonsPatched };
+}
+
+/**
+ * Randomiza encontros selvagens e treinadores (NPCs) no binário da ROM Nintendo DS (.nds)
+ * via varredura segura dos arquivos NitroFS/NARC de Black, White, Black 2 e White 2.
  */
 export function randomizeNdsRom(romBytes, rawConfig = {}, { inPlace = false } = {}) {
   const config = normalizeRandomizerConfig(rawConfig);
-  if (!config.enabled || !config.wildEncounters || !romBytes || romBytes.length < 0x200) {
+  const wantsAny = config.wildEncounters || config.trainers;
+  if (!config.enabled || !wantsAny || !romBytes || romBytes.length < 0x200) {
     return {
       romBytes,
       applied: false,
@@ -378,6 +739,8 @@ export function randomizeNdsRom(romBytes, rawConfig = {}, { inPlace = false } = 
       seed: config.seed || '',
       routesPatched: 0,
       slotsPatched: 0,
+      trainersPatched: 0,
+      trainerMonsPatched: 0,
       gameName: ''
     };
   }
@@ -389,7 +752,8 @@ export function randomizeNdsRom(romBytes, rawConfig = {}, { inPlace = false } = 
   const pool = buildGen5Pool(config.banLegendaries, false);
   const strongPool = pool.filter((p) => p.strong);
   const weakPool = pool.filter((p) => !p.strong);
-  const rng = createSeededRng(`NDS:${header.gameCode || header.gameVersion}:${seed}`);
+  const wildRng = createSeededRng(`NDS:${header.gameCode || header.gameVersion}:${seed}`);
+  const trRng = createSeededRng(`NDS-TR:${header.gameCode || header.gameVersion}:${seed}`);
 
   // Localiza FAT (File Allocation Table) no cabeçalho NitroFS (0x48 offset, 0x4C tamanho)
   const fatOffset = readU32(patched, 0x48);
@@ -397,45 +761,83 @@ export function randomizeNdsRom(romBytes, rawConfig = {}, { inPlace = false } = 
 
   let routesPatched = 0;
   let slotsPatched = 0;
+  let trainersPatched = 0;
+  let trainerMonsPatched = 0;
 
   if (fatOffset >= 0x200 && fatSize >= 80 && fatOffset + fatSize <= patched.length) {
     const numFiles = Math.floor(fatSize / 8);
     if (numFiles >= 10 && numFiles <= 30000) {
-      for (let i = 0; i < numFiles; i++) {
+      let wildDone = !config.wildEncounters;
+      let trainersDone = !config.trainers;
+
+      for (let i = 0; i < numFiles && (!wildDone || !trainersDone); i++) {
         const start = readU32(patched, fatOffset + i * 8);
         const end = readU32(patched, fatOffset + i * 8 + 4);
         const size = end - start;
         if (size < 256 || size > 262144 || end > patched.length) continue;
         if (readAscii4(patched, start) !== 'NARC') continue;
 
-        const res = tryPatchGen5EncounterNarc(
-          patched,
-          start,
-          size,
-          rng,
-          pool,
-          strongPool,
-          weakPool,
-          config.powerScaled
-        );
-        if (res && res.slotsPatched > 0) {
-          routesPatched += res.filesPatched;
-          slotsPatched += res.slotsPatched;
-          break; // Em BW/B2W2 existe exatamente um NARC principal de encontros selvagens
+        if (!wildDone) {
+          const res = tryPatchGen5EncounterNarc(
+            patched,
+            start,
+            size,
+            wildRng,
+            pool,
+            strongPool,
+            weakPool,
+            config.powerScaled
+          );
+          if (res && res.slotsPatched > 0) {
+            routesPatched += res.filesPatched;
+            slotsPatched += res.slotsPatched;
+            wildDone = true;
+            continue;
+          }
+        }
+
+        if (!trainersDone && i + 1 < numFiles) {
+          const pStart = readU32(patched, fatOffset + (i + 1) * 8);
+          const pEnd = readU32(patched, fatOffset + (i + 1) * 8 + 4);
+          const pSize = pEnd - pStart;
+          if (pSize >= 512 && pSize <= 524288 && pEnd <= patched.length && readAscii4(patched, pStart) === 'NARC') {
+            const trRes = tryPatchGen5TrainerNarcs(
+              patched,
+              start,
+              size,
+              pStart,
+              pSize,
+              trRng,
+              pool,
+              strongPool,
+              weakPool,
+              config.powerScaled
+            );
+            if (trRes && trRes.trainerMonsPatched > 0) {
+              trainersPatched += trRes.trainersPatched;
+              trainerMonsPatched += trRes.trainerMonsPatched;
+              trainersDone = true;
+              i++; // pula o trpoke já processado
+            }
+          }
         }
       }
     }
   }
 
+  const applied = slotsPatched > 0 || trainerMonsPatched > 0;
+
   return {
     romBytes: patched,
-    applied: slotsPatched > 0,
+    applied,
     console: 'nds',
     seed,
     routesPatched,
     slotsPatched,
+    trainersPatched,
+    trainerMonsPatched,
     gameName: header.gameName,
-    fallbackCatalogOnly: slotsPatched === 0
+    fallbackCatalogOnly: !applied
   };
 }
 
