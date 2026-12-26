@@ -360,8 +360,8 @@ export class NdsBridge {
     this.topCanvas = topCanvas;
     this.bottomCanvas = bottomCanvas;
     this.canvas = topCanvas; // Compatibilidade com foco/API do MgbaBridge
-    this.topCtx = topCanvas?.getContext('2d', { alpha: false }) || null;
-    this.bottomCtx = bottomCanvas?.getContext('2d', { alpha: false }) || null;
+    this.topCtx = topCanvas?.getContext('2d', { alpha: false, desynchronized: true }) || topCanvas?.getContext('2d', { alpha: false }) || null;
+    this.bottomCtx = bottomCanvas?.getContext('2d', { alpha: false, desynchronized: true }) || bottomCanvas?.getContext('2d', { alpha: false }) || null;
 
     this.module = null;
     this.mode = 'IDLE'; // 'IDLE' | 'WASM'
@@ -386,11 +386,15 @@ export class NdsBridge {
     this._frameAccumulator = 0;
     this._prevSaveFlag = 0;
     this._frameCounter = 0;
+    this._emaRenderMs = 10;
+    this._halfRenderMode = false;
+    this._renderToggle = 0;
 
-    // Framebuffer & áudio views
+    // Framebuffer & áudio views (buffer fixo evita alocação/GC 60x por segundo)
     this._topImageData = null;
     this._bottomImageData = null;
     this._audioInt16View = null;
+    this._tmpAudioBuffer = new Int16Array(8192);
     this._heapBufferRef = null;
 
     // Web Audio
@@ -899,6 +903,9 @@ export class NdsBridge {
     this.stopLoop();
     this._lastFrameTime = performance.now();
     this._frameAccumulator = 0;
+    this._emaRenderMs = 10;
+    this._halfRenderMode = false;
+    this._renderToggle = 0;
     const FRAME_MS = 1000 / 59.8261;
 
     const tick = (now) => {
@@ -908,65 +915,81 @@ export class NdsBridge {
         return;
       }
 
-      const elapsed = Math.min(80, Math.max(0, now - this._lastFrameTime));
+      const elapsed = Math.min(50, Math.max(0, now - this._lastFrameTime));
       this._lastFrameTime = now;
       this._frameAccumulator += elapsed;
 
       const ff = this.fastForwardSpeed || 1;
-      if (ff === 1) {
-        if (this._frameAccumulator < FRAME_MS * 0.85) return;
+      if (ff === 1 && this._frameAccumulator < FRAME_MS * 0.8) {
+        return;
       }
 
       try {
         const keyMask = buildKeyMaskFromSet(this._activePressedButtons);
         const touchFlag = this._touched ? 1 : 0;
+        let didRender = false;
 
         if (ff > 1) {
-          // Modo Fast-Forward: pula renderização nos frames intermediários para máximo ganho de velocidade
+          // Fast-Forward: roda (ff - 1) frames só de lógica e renderiza apenas o último
           for (let i = 0; i < ff - 1; i++) {
             this.module._runFrame(0, keyMask, touchFlag, this._touchX, this._touchY);
           }
           this.module._runFrame(1, keyMask, touchFlag, this._touchX, this._touchY);
+          didRender = true;
           this._frameAccumulator = 0;
           this._frameCounter += ff;
         } else {
-          // Frameskip leve (máx. 1 frame lógico pulado) mantém tempo real mesmo em celulares mais modestos
-          const behind = this._frameAccumulator >= FRAME_MS * 1.9;
-          if (behind) {
-            this.module._runFrame(0, keyMask, touchFlag, this._touchX, this._touchY);
-            this._frameAccumulator -= FRAME_MS;
-            this._frameCounter++;
+          // Nunca roda 2 frames no mesmo tick (evita espiral de travamento no celular).
+          // Se o tempo médio de render passar de 15.5ms, alterna 1 frame sem rasterizar / 1 frame completo.
+          this._renderToggle ^= 1;
+          const shouldRender = !this._halfRenderMode || this._renderToggle === 1;
+
+          const t0 = performance.now();
+          this.module._runFrame(shouldRender ? 1 : 0, keyMask, touchFlag, this._touchX, this._touchY);
+          const runMs = performance.now() - t0;
+
+          if (shouldRender) {
+            this._emaRenderMs = this._emaRenderMs * 0.82 + runMs * 0.18;
+            if (!this._halfRenderMode && this._emaRenderMs > 15.5) {
+              this._halfRenderMode = true;
+            } else if (this._halfRenderMode && this._emaRenderMs < 11.5) {
+              this._halfRenderMode = false;
+            }
           }
-          this.module._runFrame(1, keyMask, touchFlag, this._touchX, this._touchY);
-          this._frameAccumulator = Math.min(this._frameAccumulator - FRAME_MS, FRAME_MS);
+
+          didRender = shouldRender;
+          this._frameAccumulator = Math.max(0, Math.min(this._frameAccumulator - FRAME_MS, FRAME_MS));
           this._frameCounter++;
         }
 
-        this._refreshHeapViews();
-        if (this.topCtx && this._topImageData) {
-          this.topCtx.putImageData(this._topImageData, 0, 0);
-        }
-        if (this.bottomCtx && this._bottomImageData) {
-          this.bottomCtx.putImageData(this._bottomImageData, 0, 0);
+        if (didRender) {
+          this._refreshHeapViews();
+          if (this.topCtx && this._topImageData) {
+            this.topCtx.putImageData(this._topImageData, 0, 0);
+          }
+          if (this.bottomCtx && this._bottomImageData) {
+            this.bottomCtx.putImageData(this._bottomImageData, 0, 0);
+          }
         }
 
-        // Mantém áudio ativo tanto em 1x quanto em Fast-Forward (reamostra por ff para manter sincronia)
+        // Mantém áudio ativo em 1x e em Fast-Forward usando buffer reutilizável (zero GC por frame)
         const samples = this.module._fillAudioBuffer(4096);
         if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
+          const src = this._audioInt16View;
+          const dst = this._tmpAudioBuffer;
           if (ff === 1) {
-            const chunk = this._audioInt16View.slice(0, samples * 2);
-            this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+            const total = Math.min(samples * 2, dst.length);
+            dst.set(src.subarray(0, total));
+            this.workletNode.port.postMessage(dst.subarray(0, total));
           } else {
-            const outFrames = Math.floor(samples / ff);
+            const outFrames = Math.min(Math.floor(samples / ff), dst.length >> 1);
             if (outFrames > 0) {
-              const chunk = new Int16Array(outFrames * 2);
-              const src = this._audioInt16View;
               for (let i = 0; i < outFrames; i++) {
                 const sIdx = i * ff * 2;
-                chunk[i * 2] = src[sIdx];
-                chunk[i * 2 + 1] = src[sIdx + 1];
+                dst[i * 2] = src[sIdx];
+                dst[i * 2 + 1] = src[sIdx + 1];
               }
-              this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+              this.workletNode.port.postMessage(dst.subarray(0, outFrames * 2));
             }
           }
         }

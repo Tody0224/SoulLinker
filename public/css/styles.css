@@ -1004,6 +1004,7 @@ select option {
   overflow: hidden;
   border: 2px solid #090912;
   box-shadow: 0 0 0 1px rgba(139, 132, 232, 0.14);
+  contain: strict;
 }
 
 .nds-viewport-bottom {
