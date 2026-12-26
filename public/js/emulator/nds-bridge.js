@@ -126,6 +126,115 @@ export function parseNdsRomHeader(bytes) {
   };
 }
 
+function readU32LE(bytes, offset) {
+  if (!bytes || offset + 4 > bytes.length) return 0;
+  return (
+    bytes[offset] |
+    (bytes[offset + 1] << 8) |
+    (bytes[offset + 2] << 16) |
+    (bytes[offset + 3] << 24)
+  ) >>> 0;
+}
+
+/**
+ * Calcula o menor limite seguro de uma ROM .nds a partir do cabeçalho (e FAT opcional),
+ * preservando ARM9/ARM7, overlays, FNT, FAT, banner DSi, região TWL (Black 2 / White 2)
+ * e todos os arquivos referenciados no NitroFS.
+ */
+export function computeTrimmedNdsSizeFromHeader(headerBytes, totalSize, fatBytes = null) {
+  const safeTotal = Math.max(0, Number(totalSize) || 0);
+  if (!headerBytes || headerBytes.length < 0x160 || safeTotal <= 0x4000) {
+    return safeTotal;
+  }
+
+  let maxEnd = 0x4000;
+  const bump = (off, len = 0) => {
+    const end = off + len;
+    if (off > 0 && Number.isFinite(end) && end > maxEnd && end <= safeTotal) {
+      maxEnd = end;
+    }
+  };
+
+  // Campos padrão NTR (ARM9, ARM7, FNT, FAT, Overlays, Banner, TotalUsedRomSize)
+  bump(readU32LE(headerBytes, 0x20), readU32LE(headerBytes, 0x2c));
+  bump(readU32LE(headerBytes, 0x30), readU32LE(headerBytes, 0x3c));
+  bump(readU32LE(headerBytes, 0x40), readU32LE(headerBytes, 0x44));
+  bump(readU32LE(headerBytes, 0x48), readU32LE(headerBytes, 0x4c));
+  bump(readU32LE(headerBytes, 0x50), readU32LE(headerBytes, 0x54));
+  bump(readU32LE(headerBytes, 0x58), readU32LE(headerBytes, 0x5c));
+  const bannerOff = readU32LE(headerBytes, 0x68);
+  if (bannerOff > 0) bump(bannerOff, 0x23c0);
+  bump(readU32LE(headerBytes, 0x80), 0);
+
+  // Campos TWL/DSi-enhanced (ex.: Pokémon Black 2 / White 2)
+  const unitCode = headerBytes[0x12] || 0;
+  if ((unitCode & 0x02) !== 0 && headerBytes.length >= 0x220) {
+    bump(readU32LE(headerBytes, 0x1c0), readU32LE(headerBytes, 0x1cc));
+    bump(readU32LE(headerBytes, 0x1d0), readU32LE(headerBytes, 0x1dc));
+    bump(readU32LE(headerBytes, 0x210), 0);
+  }
+
+  // Varre todos os registros da FAT para garantir que nenhum arquivo NitroFS seja cortado
+  if (fatBytes && fatBytes.length >= 8) {
+    const entries = Math.floor(fatBytes.length / 8);
+    for (let i = 0; i < entries; i++) {
+      const startAddr = readU32LE(fatBytes, i * 8);
+      const endAddr = readU32LE(fatBytes, i * 8 + 4);
+      if (endAddr >= startAddr && endAddr <= safeTotal && endAddr > maxEnd) {
+        maxEnd = endAddr;
+      }
+    }
+  }
+
+  return Math.min(safeTotal, Math.ceil(maxEnd / 4096) * 4096);
+}
+
+/**
+ * Remove apenas padding vazio (0xFF/0x00) no final da ROM .nds usando leitura em blocos
+ * via File.slice(), evitando alocar 512 MB na memória JavaScript de celulares.
+ * Se houver qualquer byte real após minSafeEnd, preserva o arquivo inteiro até esse byte.
+ */
+export async function computeTrimmedNdsSize(file) {
+  if (!file || typeof file.slice !== 'function' || file.size <= 0x4000) {
+    return file?.size || 0;
+  }
+
+  const headerBuf = await file.slice(0, Math.min(file.size, 0x1000)).arrayBuffer();
+  const headerBytes = new Uint8Array(headerBuf);
+  const parsed = parseNdsRomHeader(headerBytes);
+  if (!parsed.valid) return file.size;
+
+  let fatBytes = null;
+  const fatOff = readU32LE(headerBytes, 0x48);
+  const fatSize = readU32LE(headerBytes, 0x4c);
+  if (fatOff > 0 && fatSize > 0 && fatSize <= 4 * 1024 * 1024 && fatOff + fatSize <= file.size) {
+    fatBytes = new Uint8Array(await file.slice(fatOff, fatOff + fatSize).arrayBuffer());
+  }
+
+  const minSafeEnd = computeTrimmedNdsSizeFromHeader(headerBytes, file.size, fatBytes);
+  if (minSafeEnd >= file.size - 1024 * 1024) {
+    return file.size;
+  }
+
+  // Varre de trás para frente em blocos de 4 MiB e para no último byte não-padding
+  const SCAN_CHUNK = 4 * 1024 * 1024;
+  let pos = file.size;
+  while (pos > minSafeEnd) {
+    const start = Math.max(minSafeEnd, pos - SCAN_CHUNK);
+    const chunk = new Uint8Array(await file.slice(start, pos).arrayBuffer());
+    for (let i = chunk.length - 1; i >= 0; i--) {
+      const b = chunk[i];
+      if (b !== 0xff && b !== 0x00) {
+        const lastRealEnd = start + i + 1;
+        return Math.min(file.size, Math.ceil(lastRealEnd / 4096) * 4096);
+      }
+    }
+    pos = start;
+  }
+
+  return minSafeEnd;
+}
+
 /**
  * Converte coordenadas de ponteiro (mouse/toque) na viewport do canvas inferior
  * para coordenadas inteiras nativas do touchscreen do Nintendo DS (0..255 x 0..191).
@@ -664,23 +773,46 @@ export class NdsBridge {
     let romLen = fileSize;
 
     try {
-      let bytes = overrideRomBytes instanceof Uint8Array
-        ? overrideRomBytes
-        : new Uint8Array(await file.arrayBuffer());
-      romLen = bytes.length;
+      if (overrideRomBytes instanceof Uint8Array) {
+        romLen = overrideRomBytes.length;
+        const romPtr = mod._prepareRomBuffer(romLen);
+        if (!romPtr) {
+          throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
+        }
+        this._refreshHeapViews();
+        mod.HEAPU8.set(overrideRomBytes, romPtr);
+      } else {
+        // Detecta o tamanho útil real e remove apenas padding vazio (0xFF/0x00) no final
+        const trimmedLen = await computeTrimmedNdsSize(file);
+        romLen = trimmedLen;
+        if (trimmedLen < fileSize) {
+          const trimMb = Math.round(trimmedLen / (1024 * 1024));
+          this.onStatusChange(`Otimizando ROM (${sizeMb} MB → ${trimMb} MB sem espaço vazio)...`);
+        }
 
-      const romPtr = mod._prepareRomBuffer(romLen);
-      if (!romPtr) {
-        throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
+        const romPtr = mod._prepareRomBuffer(romLen);
+        if (!romPtr) {
+          throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
+        }
+        this._refreshHeapViews();
+
+        // Copia em chunks de 16 MiB direto para o heap WASM — pico JS ~16 MiB em vez de 512 MB
+        const CHUNK_SIZE = 16 * 1024 * 1024;
+        for (let offset = 0; offset < romLen; offset += CHUNK_SIZE) {
+          const end = Math.min(romLen, offset + CHUNK_SIZE);
+          const chunk = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+          mod.HEAPU8.set(chunk, romPtr + offset);
+          if (romLen >= 64 * 1024 * 1024) {
+            const pct = Math.min(100, Math.round((end / romLen) * 100));
+            this.onStatusChange(`Carregando cartucho na memória (${pct}%)...`);
+          }
+        }
       }
-      mod.HEAPU8.set(bytes, romPtr);
-      // Libera a referência JS imediatamente — o DeSmuME já possui a ROM dentro do heap WASM
-      bytes = null;
     } catch (err) {
       const msg = String(err?.message || err || '');
       if (err instanceof RangeError || /memory|enlarge|alloc|abort|oom/i.test(msg)) {
         throw new Error(
-          `Memória insuficiente no navegador para carregar esta ROM de ${sizeMb} MB. Feche outras abas ou use uma ROM .nds menor/recortada (trimmed).`
+          `Seu navegador não conseguiu alocar memória suficiente para esta ROM de ${sizeMb} MB. Feche outras abas e tente novamente.`
         );
       }
       throw err;

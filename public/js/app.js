@@ -7,7 +7,7 @@ import {
   isNdsGameVersion
 } from './data/routes-gen5.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
-import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
+import { NDS_BUTTON_LIST, NdsBridge, computeTrimmedNdsSize } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
@@ -1184,7 +1184,8 @@ class SoulLinkApp {
           let randResult = null;
           const randCfg = this.room?.randomizer;
           if (randCfg?.enabled && randCfg.wildEncounters) {
-            const rawBytes = new Uint8Array(await file.arrayBuffer());
+            const trimmedSize = await computeTrimmedNdsSize(file);
+            const rawBytes = new Uint8Array(await file.slice(0, trimmedSize).arrayBuffer());
             randResult = randomizeNdsRom(rawBytes, randCfg, { inPlace: true });
             overrideRomBytes = rawBytes;
           }

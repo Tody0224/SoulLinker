@@ -549,3 +549,95 @@ test('Gen3MemoryMonitor.releasePokemon compacts party safely, protects last mon,
   assert.equal(monitor.readPcBoxes().length, 0);
 });
 
+test('DeSmuME WASM core supports dynamic heap growth up to 1020 MiB and allocates full 512 MiB ROM', async () => {
+  const wasmBytes = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'nds', 'desmond.wasm'));
+  const jsSrc = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'nds', 'desmume-core.js'), 'utf8');
+
+  // Seção de memória: min=9600 (600 MiB), max=16320 (1020 MiB)
+  const memSig = Buffer.from([5, 6, 1, 1, 128, 75, 192, 127]);
+  assert.ok(wasmBytes.includes(memSig), 'desmond.wasm deve manter min=9600 e permitir max=16320 páginas');
+  assert.ok(jsSrc.includes('wasmMemory.grow('), 'desmume-core.js deve suportar crescimento dinâmico de memória');
+
+  const modCode = `${jsSrc}\nreturn typeof createSoulinkerNdsCore === "function" ? createSoulinkerNdsCore : null;`;
+  const factory = new Function('window', 'self', 'document', 'location', '__dirname', modCode);
+  const createCore = factory(globalThis, globalThis, undefined, { href: 'http://localhost/' }, ROOT);
+
+  const result = await new Promise((resolve, reject) => {
+    createCore({
+      wasmBinary: wasmBytes,
+      onWasmReady(mod) {
+        try {
+          const initialBytes = mod.HEAPU8.byteLength;
+          const romSize = 512 * 1024 * 1024;
+          const ptr = mod._prepareRomBuffer(romSize);
+          assert.ok(ptr > 0, 'DeSmuME deve alocar buffer de 512 MiB sem abortar');
+          mod.HEAPU8[ptr] = 0x42;
+          mod.HEAPU8[ptr + romSize - 1] = 0x99;
+          resolve({
+            initialBytes,
+            grownBytes: mod.HEAPU8.byteLength,
+            firstByte: mod.HEAPU8[ptr],
+            lastByte: mod.HEAPU8[ptr + romSize - 1]
+          });
+        } catch (err) {
+          reject(err);
+        }
+      },
+      onAbort(reason) {
+        reject(new Error(String(reason)));
+      }
+    });
+  });
+
+  assert.equal(result.initialBytes, 600 * 1024 * 1024);
+  assert.ok(result.grownBytes > result.initialBytes, 'Heap deve crescer dinamicamente ao alocar 512 MiB');
+  assert.equal(result.firstByte, 0x42);
+  assert.equal(result.lastByte, 0x99);
+});
+
+test('computeTrimmedNdsSizeFromHeader and computeTrimmedNdsSize strip only trailing padding bytes', async () => {
+  const { computeTrimmedNdsSizeFromHeader, computeTrimmedNdsSize } = await import(
+    '../public/js/emulator/nds-bridge.js'
+  );
+
+  const totalSize = 8 * 1024 * 1024; // 8 MiB simulado
+  const fakeRom = new Uint8Array(totalSize);
+  fakeRom.fill(0xff);
+
+  // Cabeçalho Pokémon Black 2 (IREO, unitCode TWL = 0x02)
+  const title = 'POKEMON B2';
+  for (let i = 0; i < title.length; i++) fakeRom[i] = title.charCodeAt(i);
+  const code = 'IREO';
+  for (let i = 0; i < 4; i++) fakeRom[0x0c + i] = code.charCodeAt(i);
+  fakeRom[0x12] = 0x02;
+
+  const dv = new DataView(fakeRom.buffer);
+  dv.setUint32(0x48, 0x4000, true); // fatOffset
+  dv.setUint32(0x4c, 8, true); // fatSize (1 entrada)
+  dv.setUint32(0x80, 0x100000, true); // totalUsedRomSize NTR = 1 MiB
+  dv.setUint32(0x210, 0x200000, true); // totalUsedRomSize TWL = 2 MiB
+  dv.setUint32(0x4000, 0x10000, true); // FAT[0].start
+  dv.setUint32(0x4004, 0x250100, true); // FAT[0].end (> 2 MiB)
+
+  const minEnd = computeTrimmedNdsSizeFromHeader(fakeRom.subarray(0, 0x1000), totalSize, fakeRom.subarray(0x4000, 0x4008));
+  assert.equal(minEnd, Math.ceil(0x250100 / 4096) * 4096);
+
+  const makeMockFile = (arr) => ({
+    size: arr.length,
+    slice(start, end) {
+      const sub = arr.subarray(start, end);
+      return {
+        arrayBuffer: async () => sub.slice().buffer
+      };
+    }
+  });
+
+  // Com apenas padding 0xFF no final, remove o espaço vazio com segurança
+  const trimmed = await computeTrimmedNdsSize(makeMockFile(fakeRom));
+  assert.equal(trimmed, minEnd);
+
+  // Com byte real em 6 MiB, preserva tudo até esse byte
+  fakeRom[6 * 1024 * 1024 + 5] = 0x55;
+  const preserved = await computeTrimmedNdsSize(makeMockFile(fakeRom));
+  assert.equal(preserved, Math.ceil((6 * 1024 * 1024 + 6) / 4096) * 4096);
+});

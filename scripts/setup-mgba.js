@@ -90,7 +90,18 @@ function setupNdsCore() {
   }
 
   fs.mkdirSync(destDir, { recursive: true });
-  fs.copyFileSync(srcWasm, path.join(destDir, 'desmond.wasm'));
+  const wasmBytes = fs.readFileSync(srcWasm);
+  // Mantém memória inicial em 600 MiB (9600 páginas) e eleva o teto máximo para 1020 MiB (16320 páginas)
+  // permitindo ROMs NDS completas de 512 MiB (ex.: Black 2 / White 2) sem aumentar o uso base.
+  const memSectionSig = Buffer.from([5, 6, 1, 1, 128, 75, 128, 75]);
+  const memIdx = wasmBytes.indexOf(memSectionSig);
+  if (memIdx >= 0) {
+    wasmBytes[memIdx + 6] = 192; // 16320 em unsigned LEB128 (2 bytes) = [192, 127]
+    wasmBytes[memIdx + 7] = 127;
+  } else {
+    console.warn('[setup-nds] Aviso: assinatura da seção de memória não encontrada em desmond.wasm.');
+  }
+  fs.writeFileSync(path.join(destDir, 'desmond.wasm'), wasmBytes);
 
   const raw = fs.readFileSync(srcJs, 'utf8');
   const coreMarker = 'var key,Module=void 0!==Module';
@@ -105,6 +116,27 @@ function setupNdsCore() {
     'wasmBinaryFile="node_modules/desmond-emu/desmond.wasm"',
     'wasmBinaryFile="/vendor/nds/desmond.wasm"'
   );
+
+  const oldResizeHeap = 'function _emscripten_resize_heap(e){HEAPU8.length;abortOnCannotGrowMemory(e>>>=0)}';
+  const newResizeHeap =
+    'function _emscripten_resize_heap(e){' +
+    'e>>>=0;var old=HEAPU8.length;if(e<=old)return 1;' +
+    'var max=16320*65536;if(e>max)return 0;' +
+    'var headroom=16*1024*1024;' +
+    'var target=Math.min(max,Math.ceil((e+headroom)/65536)*65536);' +
+    'var pages=Math.ceil((target-old)/65536);' +
+    'try{wasmMemory.grow(pages);updateGlobalBufferAndViews(wasmMemory.buffer);return 1}' +
+    'catch(_){' +
+    'var minPages=Math.ceil((e-old)/65536);' +
+    'try{wasmMemory.grow(minPages);updateGlobalBufferAndViews(wasmMemory.buffer);return 1}' +
+    'catch(__){return 0}' +
+    '}' +
+    '}';
+  if (coreCode.includes(oldResizeHeap)) {
+    coreCode = coreCode.replace(oldResizeHeap, newResizeHeap);
+  } else {
+    console.warn('[setup-nds] Aviso: _emscripten_resize_heap padrão não encontrado em desmond.min.js.');
+  }
 
   // Empacota o loader Emscripten puro em uma factory limpa sem UI externa nem window.onerror=alert
   const wrapped = `(function(globalScope){
@@ -122,7 +154,7 @@ function setupNdsCore() {
 `;
 
   fs.writeFileSync(path.join(destDir, 'desmume-core.js'), wrapped, 'utf8');
-  console.log('[setup-nds] Core DeSmuME WebAssembly (desmume-core.js + desmond.wasm) preparado em public/vendor/nds.');
+  console.log('[setup-nds] Core DeSmuME WebAssembly (desmume-core.js + desmond.wasm) preparado com memória dinâmica até 1020 MiB em public/vendor/nds.');
 }
 
 setupMgbaCore();
