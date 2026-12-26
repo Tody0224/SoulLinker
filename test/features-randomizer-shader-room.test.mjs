@@ -13,7 +13,9 @@ import {
   randomizeNdsRom
 } from '../public/js/emulator/rom-randomizer.js';
 import {
+  FRAGMENT_SHADER_SRC,
   SHADER_PRESETS,
+  applyGbaColorCorrectionCpu,
   getShaderPreset,
   normalizeShaderId
 } from '../public/js/emulator/display-shader.js';
@@ -335,25 +337,38 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.ok(html.includes('id="edit-rule-cfg-autoRelease"'));
   assert.ok(html.includes('held items OK'));
 
-  // Garante filtros SVG de suavização com ganho unitário (sem valores negativos nem boost de brilho)
+  assert.ok(html.includes('id="color-correction-btn"'));
+
+  // Garante zero blur nos fallbacks SVG (shaders reais rodam em WebGL GPU)
   const filterMatches = [...html.matchAll(/<filter id="sl-shader-[^"]+"[\s\S]*?<\/filter>/g)];
   assert.equal(filterMatches.length, 3);
   for (const [block] of filterMatches) {
-    assert.equal(block.includes('<feComponentTransfer'), false, 'Não deve aumentar brilho/contraste');
-    const km = block.match(/kernelMatrix="([^"]+)"/);
-    const dv = block.match(/divisor="([^"]+)"/);
-    assert.ok(km && dv, 'Filtro deve ter kernelMatrix e divisor normalizado');
-    const weights = km[1].trim().split(/\s+/).map(Number);
-    const divisor = Number(dv[1]);
-    assert.ok(weights.every((w) => w >= 0), 'Todos os pesos de suavização devem ser não-negativos');
-    const sum = weights.reduce((acc, w) => acc + w, 0);
-    assert.equal(sum, divisor, 'Soma dos pesos deve igualar divisor (brilho exato 1.0x)');
+    assert.equal(block.includes('<feComponentTransfer'), false, 'Não deve aumentar brilho/contraste no SVG');
+    assert.equal(block.includes('<feConvolveMatrix'), false, 'Não deve usar blur/convolução SVG nublada');
+    assert.equal(block.includes('<feGaussianBlur'), false, 'Não deve usar gaussian blur');
   }
+
+  // Garante shaders WebGL reais (Bilinear Afiada, xBR, HQx, LCD Grid) e correção de cor GBA
+  assert.equal(getShaderPreset('sharp2x').label, 'Bilinear Afiada');
+  assert.equal(getShaderPreset('sharp3x').label, 'xBR');
+  assert.equal(getShaderPreset('sharp4x').label, 'HQx');
+  assert.ok(FRAGMENT_SHADER_SRC.includes('sampleSharpBilinear'));
+  assert.ok(FRAGMENT_SHADER_SRC.includes('sampleXbr'));
+  assert.ok(FRAGMENT_SHADER_SRC.includes('sampleHqx'));
+  assert.ok(FRAGMENT_SHADER_SRC.includes('applyColorCorrection'));
+
+  // Correção de cor preserva branco puro e aprofunda o verde-menta lavado do GBA
+  const [wr, wg, wb] = applyGbaColorCorrectionCpu(1, 1, 1, 1.0);
+  assert.ok(Math.abs(wr - 1) < 1e-4 && Math.abs(wg - 1) < 1e-4 && Math.abs(wb - 1) < 1e-4);
+  const [gr, gg, gb] = applyGbaColorCorrectionCpu(0.58, 0.88, 0.67, 1.0);
+  assert.ok(gg < 0.88 && gr < 0.58, 'Grama lavada do GBA deve ficar mais rica/menos lavada');
+  assert.ok(gg > gr && gg > gb, 'Verde continua dominante');
 
   // Garante que mudar o shader não altera a resolução/tamanho da tela
   const css = fs.readFileSync(path.join(ROOT, 'public', 'css', 'styles.css'), 'utf8');
   assert.equal(/\[data-shader=[^\]]+\]\s*\{[^}]*--(?:gba|nds)-cap/.test(css), false, 'Shader não deve mudar --gba-cap/--nds-cap');
   assert.equal(/\[data-shader=[^\]]+\][^{]*\{[^}]*--nds-sbs-cap/.test(css), false, 'Shader não deve mudar --nds-sbs-cap');
+  assert.ok(css.includes('.shader-overlay-canvas'));
   assert.ok(css.includes('image-rendering: auto;'));
   assert.equal(getShaderPreset('raw').smooth, false);
   assert.equal(getShaderPreset('sharp2x').smooth, true);

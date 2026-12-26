@@ -12,7 +12,7 @@ import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { TouchGamepadController } from './emulator/touch-gamepad.js';
-import { applyDisplayShader, loadSavedShaderId } from './emulator/display-shader.js';
+import { applyDisplayShader, loadSavedColorCorrection, loadSavedShaderId } from './emulator/display-shader.js';
 import {
   buildRandomizedGen5Routes,
   normalizeRandomizerConfig,
@@ -88,6 +88,7 @@ class SoulLinkApp {
     this.ndsRomLoaded = false;
     this.activeConsole = 'gba'; // 'gba' | 'nds'
     this.activeShaderId = loadSavedShaderId();
+    this.colorCorrectionEnabled = loadSavedColorCorrection();
     this.ndsLayout = localStorage.getItem(STORAGE_NDS_LAYOUT_KEY) === 'side-by-side' ? 'side-by-side' : 'vertical';
     this.touchPadHidden = localStorage.getItem(STORAGE_TOUCH_PAD_HIDDEN_KEY) === '1';
     this.localPose = null;
@@ -424,6 +425,7 @@ class SoulLinkApp {
       const sourceCaption = document.getElementById('rom-source-caption');
       if (sourceCaption) sourceCaption.textContent = 'Catálogo Unova · Gen 5';
     }
+    this.applyShader(this.activeShaderId, { persist: false });
   }
 
   applyNdsLayout(layout) {
@@ -440,9 +442,14 @@ class SoulLinkApp {
     }
   }
 
-  applyShader(shaderId, { persist = true } = {}) {
-    const preset = applyDisplayShader(shaderId, { persist });
+  applyShader(shaderId, { persist = true, colorCorrection = this.colorCorrectionEnabled } = {}) {
+    const preset = applyDisplayShader(shaderId, {
+      persist,
+      colorCorrection,
+      consoleMode: this.activeConsole
+    });
     this.activeShaderId = preset.id;
+    this.colorCorrectionEnabled = preset.colorCorrection;
     return preset;
   }
 
@@ -894,6 +901,22 @@ class SoulLinkApp {
       shaderSelect.addEventListener('change', () => {
         const preset = this.applyShader(shaderSelect.value);
         this.showToast(`Shader aplicado: ${preset.name}.`, 'info');
+        this.getActiveBridge()?.canvas?.focus();
+      });
+    }
+
+    const ccBtn = document.getElementById('color-correction-btn');
+    if (ccBtn) {
+      ccBtn.addEventListener('click', () => {
+        const next = !this.colorCorrectionEnabled;
+        const preset = this.applyShader(this.activeShaderId, { persist: false, colorCorrection: next });
+        const sys = this.activeConsole === 'nds' ? 'DS' : 'GBA';
+        this.showToast(
+          preset.colorCorrection
+            ? `Correção de cor ${sys} ativada.`
+            : 'Correção de cor desativada (cores originais).',
+          'info'
+        );
         this.getActiveBridge()?.canvas?.focus();
       });
     }

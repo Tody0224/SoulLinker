@@ -539,6 +539,15 @@ export class MgbaBridge {
     fresh.height = current.height || 160;
     fresh.tabIndex = 0;
 
+    // Garante preserveDrawingBuffer para os shaders WebGL (xBR / HQx / Bilinear Afiada / Cor GBA) lerem cada frame
+    const origGetContext = fresh.getContext.bind(fresh);
+    fresh.getContext = (type, attrs) => {
+      if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+        return origGetContext(type, { ...(attrs || {}), preserveDrawingBuffer: true });
+      }
+      return origGetContext(type, attrs);
+    };
+
     current.parentNode.replaceChild(fresh, current);
     this.canvas = fresh;
     return fresh;

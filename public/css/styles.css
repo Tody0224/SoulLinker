@@ -1352,9 +1352,30 @@ select option {
 }
 
 .shader-select {
-  min-width: 78px;
+  min-width: 112px;
   color: var(--text-main);
   font-weight: 600;
+}
+
+#color-correction-btn.is-active {
+  border-color: rgba(20, 216, 155, 0.45);
+  background: rgba(20, 216, 155, 0.14);
+  color: var(--accent-emerald);
+}
+
+.shader-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  z-index: 2;
+}
+
+.shader-overlay-canvas.is-active {
+  opacity: 1;
 }
 
 .gba-viewport.shader-grid-on::after,
@@ -1365,12 +1386,12 @@ select option {
   pointer-events: none;
   z-index: 5;
   background-image:
-    linear-gradient(to right, rgba(6, 6, 12, 0.16) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(6, 6, 12, 0.16) 1px, transparent 1px);
+    linear-gradient(to right, rgba(6, 6, 12, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(6, 6, 12, 0.14) 1px, transparent 1px);
   background-size: 3px 3px;
 }
 
-/* Shaders alteram apenas suavização dos pixels — nunca mudam a resolução/tamanho da tela */
+/* Shaders alteram apenas renderização dos pixels — nunca mudam a resolução/tamanho da tela */
 .gba-shell[data-shader="raw"] #gba-screen,
 .nds-shell[data-shader="raw"] #nds-screen-top,
 .nds-shell[data-shader="raw"] #nds-screen-bottom {
