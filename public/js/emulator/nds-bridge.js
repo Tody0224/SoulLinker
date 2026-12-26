@@ -335,7 +335,7 @@ function ensureNdsCoreScriptLoaded() {
 
   coreScriptPromise = new Promise((resolve, reject) => {
     const script = document.createElement('script');
-    script.src = '/vendor/nds/desmume-core.js';
+    script.src = '/vendor/nds/desmume-core.js?v=2';
     script.async = true;
     script.onload = () => {
       if (typeof window.createSoulinkerNdsCore === 'function') {
@@ -687,6 +687,7 @@ export class NdsBridge {
             resolve(readyMod);
           },
           onAbort: (reason) => {
+            this._lastAbortReason = String(reason || 'ABORT');
             if (!settled) {
               settled = true;
               clearTimeout(timeout);
@@ -746,7 +747,7 @@ export class NdsBridge {
       .join('');
   }
 
-  async loadRomFile(file, overrideSaveBytes = null, overrideRomBytes = null) {
+  async loadRomFile(file, overrideSaveBytes = null, overrideRomBytes = null, options = {}) {
     if (!file) throw new Error('Nenhum arquivo .nds selecionado.');
 
     const fileSize = overrideRomBytes instanceof Uint8Array ? overrideRomBytes.length : file.size;
@@ -771,11 +772,13 @@ export class NdsBridge {
 
     const sizeMb = Math.round(fileSize / (1024 * 1024));
     let romLen = fileSize;
+    this._lastAbortReason = '';
 
     try {
+      let romPtr = 0;
       if (overrideRomBytes instanceof Uint8Array) {
         romLen = overrideRomBytes.length;
-        const romPtr = mod._prepareRomBuffer(romLen);
+        romPtr = mod._prepareRomBuffer(romLen);
         if (!romPtr) {
           throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
         }
@@ -790,7 +793,7 @@ export class NdsBridge {
           this.onStatusChange(`Otimizando ROM (${sizeMb} MB → ${trimMb} MB sem espaço vazio)...`);
         }
 
-        const romPtr = mod._prepareRomBuffer(romLen);
+        romPtr = mod._prepareRomBuffer(romLen);
         if (!romPtr) {
           throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
         }
@@ -808,11 +811,25 @@ export class NdsBridge {
           }
         }
       }
+
+      // Permite aplicar patches (ex.: Randomizer) diretamente no heap WASM sem duplicar 512 MB em JS
+      if (typeof options?.onRomBufferReady === 'function') {
+        options.onRomBufferReady(mod.HEAPU8.subarray(romPtr, romPtr + romLen));
+      }
     } catch (err) {
       const msg = String(err?.message || err || '');
+      const romMb = Math.round(romLen / (1024 * 1024));
+      const heapMb = mod?.HEAPU8 ? Math.round(mod.HEAPU8.byteLength / (1024 * 1024)) : 0;
+      console.error('[NDS Load Error]', {
+        fileSize,
+        romLen,
+        heapMb,
+        abortReason: this._lastAbortReason,
+        msg
+      });
       if (err instanceof RangeError || /memory|enlarge|alloc|abort|oom/i.test(msg)) {
         throw new Error(
-          `Seu navegador não conseguiu alocar memória suficiente para esta ROM de ${sizeMb} MB. Feche outras abas e tente novamente.`
+          `Seu navegador não conseguiu alocar memória para esta ROM (${romMb} MB úteis, heap ${heapMb} MB). Recarregue a página e feche outras abas.`
         );
       }
       throw err;

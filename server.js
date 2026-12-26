@@ -12,7 +12,7 @@ const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const ROOM_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2h sem jogadores conectados -> libera RAM
 const PERSIST_DEBOUNCE_MS = 1500;
 const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.wasm']);
-const IMMUTABLE_EXTS = new Set(['.wasm', '.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ico']);
+const IMMUTABLE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ico']);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

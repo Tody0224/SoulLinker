@@ -114,7 +114,7 @@ function setupNdsCore() {
   let coreCode = raw.slice(startIdx);
   coreCode = coreCode.replace(
     'wasmBinaryFile="node_modules/desmond-emu/desmond.wasm"',
-    'wasmBinaryFile="/vendor/nds/desmond.wasm"'
+    'wasmBinaryFile="/vendor/nds/desmond.wasm?v=2"'
   );
 
   const oldResizeHeap = 'function _emscripten_resize_heap(e){HEAPU8.length;abortOnCannotGrowMemory(e>>>=0)}';
