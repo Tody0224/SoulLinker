@@ -282,6 +282,15 @@ test('Nintendo DS NitroFS/NARC binary randomizer patches BW/B2W2 encounter files
       assert.equal(r1.romBytes[slotOff + 3], 4);
     }
   }
+
+  // Modo inPlace evita duplicar ROM de 512MB na memória do navegador
+  const mutable = new Uint8Array(rom);
+  const inPlaceRes = randomizeNdsRom(mutable, { enabled: true, seed: 'UNV-TEST1', wildEncounters: true, banLegendaries: true }, { inPlace: true });
+  assert.equal(inPlaceRes.romBytes, mutable);
+  assert.equal(inPlaceRes.applied, true);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.match(pkg.scripts.start, /--max-old-space-size=320/);
 });
 
 test('Gen 5 Unova routes catalog randomizer is deterministic and seeded PRNG is repeatable', () => {

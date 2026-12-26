@@ -260,7 +260,8 @@ export class NdsBridge {
     this.romName = '';
     this.romHash = '';
     this.romHeader = null;
-    this._lastRomBytes = null;
+    this._lastRomFile = null;
+    this._lastRomSize = 0;
 
     this.paused = false;
     this.keyboardActive = false;
@@ -638,15 +639,20 @@ export class NdsBridge {
 
   async loadRomFile(file, overrideSaveBytes = null, overrideRomBytes = null) {
     if (!file) throw new Error('Nenhum arquivo .nds selecionado.');
-    const bytes = overrideRomBytes instanceof Uint8Array
-      ? overrideRomBytes
-      : new Uint8Array(await file.arrayBuffer());
-    if (bytes.length < 0x1000) {
+
+    const fileSize = overrideRomBytes instanceof Uint8Array ? overrideRomBytes.length : file.size;
+    if (fileSize < 0x1000) {
       throw new Error('Arquivo muito pequeno para ser uma ROM de Nintendo DS válida.');
     }
 
-    const header = parseNdsRomHeader(bytes);
-    const romHash = await this._computeRomHash(bytes);
+    // Lê apenas o 1º MB para validar cabeçalho e calcular hash antes de alocar a ROM inteira
+    const sampleBytes =
+      overrideRomBytes instanceof Uint8Array
+        ? overrideRomBytes.subarray(0, Math.min(overrideRomBytes.length, 1048576))
+        : new Uint8Array(await file.slice(0, Math.min(file.size, 1048576)).arrayBuffer());
+
+    const header = parseNdsRomHeader(sampleBytes);
+    const romHash = await this._computeRomHash(sampleBytes);
 
     await this._initAudio();
     const mod = await this._ensureWasmModule();
@@ -654,8 +660,31 @@ export class NdsBridge {
     this.stopLoop();
     this.onStatusChange('Carregando cartucho na memória...');
 
-    const romPtr = mod._prepareRomBuffer(bytes.length);
-    mod.HEAPU8.set(bytes, romPtr);
+    const sizeMb = Math.round(fileSize / (1024 * 1024));
+    let romLen = fileSize;
+
+    try {
+      let bytes = overrideRomBytes instanceof Uint8Array
+        ? overrideRomBytes
+        : new Uint8Array(await file.arrayBuffer());
+      romLen = bytes.length;
+
+      const romPtr = mod._prepareRomBuffer(romLen);
+      if (!romPtr) {
+        throw new RangeError('OUT_OF_MEMORY_ROM_BUFFER');
+      }
+      mod.HEAPU8.set(bytes, romPtr);
+      // Libera a referência JS imediatamente — o DeSmuME já possui a ROM dentro do heap WASM
+      bytes = null;
+    } catch (err) {
+      const msg = String(err?.message || err || '');
+      if (err instanceof RangeError || /memory|enlarge|alloc|abort|oom/i.test(msg)) {
+        throw new Error(
+          `Memória insuficiente no navegador para carregar esta ROM de ${sizeMb} MB. Feche outras abas ou use uma ROM .nds menor/recortada (trimmed).`
+        );
+      }
+      throw err;
+    }
 
     const savBytes = overrideSaveBytes || (await idbGetSave(romHash));
     if (savBytes && savBytes.length > 0) {
@@ -668,7 +697,7 @@ export class NdsBridge {
       }
     }
 
-    const ok = mod._loadROM(bytes.length);
+    const ok = mod._loadROM(romLen);
     if (ok !== 1) {
       throw new Error('Não foi possível iniciar esta ROM no emulador Nintendo DS.');
     }
@@ -678,7 +707,8 @@ export class NdsBridge {
     this.romName = file.name;
     this.romHash = romHash;
     this.romHeader = header;
-    this._lastRomBytes = bytes;
+    this._lastRomFile = file;
+    this._lastRomSize = romLen;
     this.paused = false;
     this._prevSaveFlag = 0;
     this._heapBufferRef = null;
@@ -796,7 +826,7 @@ export class NdsBridge {
   }
 
   async importSaveFile(file) {
-    if (!this.isReady() || !this._lastRomBytes || !file) return false;
+    if (!this.isReady() || !this._lastRomFile || !file) return false;
     try {
       const buf = await file.arrayBuffer();
       const savBytes = new Uint8Array(buf);
@@ -806,9 +836,8 @@ export class NdsBridge {
         await idbPutSave(this.romHash, savBytes);
       }
 
-      // Recarrega a ROM atual com o novo save aplicado
-      const fakeFile = new File([this._lastRomBytes], this.romName || 'game.nds');
-      await this.loadRomFile(fakeFile, savBytes);
+      // Recarrega a ROM atual direto do File handle (sem duplicar 512MB em RAM)
+      await this.loadRomFile(this._lastRomFile, savBytes);
       return true;
     } catch (err) {
       console.warn('[NDS Import Save] Falhou:', err?.message || err);
@@ -848,7 +877,8 @@ export class NdsBridge {
     this.romName = null;
     this.romHash = null;
     this.romHeader = null;
-    this._lastRomBytes = null;
+    this._lastRomFile = null;
+    this._lastRomSize = 0;
     this._topImageData = null;
     this._bottomImageData = null;
     this._audioInt16View = null;

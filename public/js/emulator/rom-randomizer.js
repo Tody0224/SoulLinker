@@ -368,7 +368,7 @@ function tryPatchGen5EncounterNarc(bytes, narcStart, narcSize, rng, pool, strong
  * Randomiza encontros selvagens no binário da ROM Nintendo DS (.nds) via varredura segura
  * dos arquivos NitroFS/NARC de Black, White, Black 2 e White 2.
  */
-export function randomizeNdsRom(romBytes, rawConfig = {}) {
+export function randomizeNdsRom(romBytes, rawConfig = {}, { inPlace = false } = {}) {
   const config = normalizeRandomizerConfig(rawConfig);
   if (!config.enabled || !config.wildEncounters || !romBytes || romBytes.length < 0x200) {
     return {
@@ -383,7 +383,7 @@ export function randomizeNdsRom(romBytes, rawConfig = {}) {
   }
 
   const seed = config.seed || generateRandomizerSeed('NDS');
-  const patched = new Uint8Array(romBytes);
+  const patched = inPlace ? romBytes : new Uint8Array(romBytes);
   const header = parseNdsRomHeader(patched);
 
   const pool = buildGen5Pool(config.banLegendaries, false);

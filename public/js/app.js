@@ -1185,12 +1185,12 @@ class SoulLinkApp {
           const randCfg = this.room?.randomizer;
           if (randCfg?.enabled && randCfg.wildEncounters) {
             const rawBytes = new Uint8Array(await file.arrayBuffer());
-            randResult = randomizeNdsRom(rawBytes, randCfg);
-            if (randResult.applied) {
-              overrideRomBytes = randResult.romBytes;
-            }
+            randResult = randomizeNdsRom(rawBytes, randCfg, { inPlace: true });
+            overrideRomBytes = rawBytes;
           }
           const info = await this.ndsBridge.loadRomFile(file, null, overrideRomBytes);
+          overrideRomBytes = null;
+          if (randResult) randResult.romBytes = null;
           info.randomizerResult = randResult;
           this.onNdsRomReady(info);
         } catch (err) {

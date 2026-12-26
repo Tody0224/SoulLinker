@@ -297,7 +297,7 @@ const server = http.createServer((req, res) => {
     });
 
     if (useGzip) {
-      const gzip = zlib.createGzip({ level: 6 });
+      const gzip = zlib.createGzip({ level: 4 });
       gzip.on('error', () => res.end());
       stream.pipe(gzip).pipe(res);
     } else {
