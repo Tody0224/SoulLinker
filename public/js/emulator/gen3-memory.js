@@ -198,6 +198,8 @@ export class Gen3MemoryMonitor {
     const boxed = [];
     for (let i = 0; i < totalSlots; i++) {
       const off = i * 80;
+      // Pré-filtro rápido O(1): ignora slots vazios sem alocar DataView/subarray
+      if ((rawStorage[off + 0x13] & 0x03) !== 0x02) continue;
       const slice = rawStorage.subarray(off, off + 80);
       const mon = this.parsePokemonStruct(slice, storagePtr + 4 + off);
       if (mon) {
@@ -392,9 +394,10 @@ export class Gen3MemoryMonitor {
       this.auditBattleItems(party, inBattle, callbacks.onViolation);
     }
 
-    // Varre o PC a cada 3 ticks (1.5s) para capturar envios diretos para a Box quando a party tem 6 Pokémon
-    this.pcScanCounter = (this.pcScanCounter + 1) % 3;
-    const boxedMons = this.pcScanCounter === 0 ? this.readPcBoxes() : [];
+    // Varre o PC a cada 5 ticks (~3.75s) para capturar envios à Box e Releases sem pesar no frame
+    this.pcScanCounter = (this.pcScanCounter + 1) % 5;
+    const shouldScanPc = this.pcScanCounter === 0 && (party.length >= 6 || this.pendingReleasePids.size > 0);
+    const boxedMons = shouldScanPc ? this.readPcBoxes() : [];
 
     const activePids = new Set();
 
@@ -452,9 +455,8 @@ export class Gen3MemoryMonitor {
       }
     }
 
-    // Verifica Release apenas quando temos a leitura tanto da Party quanto do PC (pcScanCounter === 0)
-    // para não confundir guardar no PC com fazer Release definitivo!
-    if (this.pcScanCounter === 0) {
+    // Verifica Release apenas quando temos a leitura tanto da Party quanto do PC
+    if (shouldScanPc) {
       for (const deadPid of Array.from(this.pendingReleasePids)) {
         if (!activePids.has(deadPid)) {
           const meta = this.knownPids.get(deadPid);

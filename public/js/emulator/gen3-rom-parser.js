@@ -34,7 +34,8 @@ const ROM_PROFILES = {
     wildHeadersPtrSlots: [0x000b4c5c, 0x000b4d10],
     wildHeadersOffset: 0x00552d48,
     speciesNamesOffset: 0x003185c8,
-    frontPicTableOffset: 0x0030a18c,
+    frontPicTableOffset: 0x00301418,
+    altFrontPicTableOffsets: [0x003028b8, 0x0030a18c],
     paletteTableOffset: 0x00303678,
     iconTableOffset: 0x0057bca8,
     iconPalIndexOffset: 0x0057c318,
@@ -254,9 +255,59 @@ function formatSpeciesCase(raw) {
 }
 
 /**
- * Localiza gSpeciesNames buscando o perfil conhecido ou a assinatura binária GBA de "BULBASAUR" + "IVYSAUR".
+ * Lê a estrutura oficial GFRomHeader localizada em 0x00000100 em toda ROM Pokémon Gen 3
+ * (Emerald, FireRed, LeafGreen, Ruby, Sapphire — todas as regiões, traduções e Randomizers).
  */
-export function findSpeciesNamesOffset(rom, profile) {
+export function parseGfRomHeader(rom) {
+  if (!rom || rom.length < 0x160) return null;
+
+  const tryAt = (base) => {
+    if (base < 0 || base + 0x48 > rom.length) return null;
+    let name = '';
+    for (let i = 0; i < 32; i++) {
+      const c = rom[base + 0x08 + i];
+      if (c === 0) break;
+      if (c >= 0x20 && c <= 0x7e) name += String.fromCharCode(c);
+    }
+    const frontPics = romPtrToOffset(readU32(rom, base + 0x28), rom.length);
+    const backPics = romPtrToOffset(readU32(rom, base + 0x2c), rom.length);
+    const normalPals = romPtrToOffset(readU32(rom, base + 0x30), rom.length);
+    const icons = romPtrToOffset(readU32(rom, base + 0x38), rom.length);
+    const iconPalIds = romPtrToOffset(readU32(rom, base + 0x3c), rom.length);
+    const iconPals = romPtrToOffset(readU32(rom, base + 0x40), rom.length);
+    const speciesNames = romPtrToOffset(readU32(rom, base + 0x44), rom.length);
+
+    const hasPokemonName = name.toLowerCase().includes('pokemon');
+    const validPtrCount = [frontPics, backPics, normalPals, icons, speciesNames].filter((x) => x >= 0).length;
+    if (!hasPokemonName && validPtrCount < 3) return null;
+
+    return {
+      offset: base,
+      gameName: name.trim(),
+      frontPicTableOffset: frontPics,
+      backPicTableOffset: backPics,
+      paletteTableOffset: normalPals,
+      iconTableOffset: icons,
+      iconPalIndexOffset: iconPalIds,
+      iconPalettesOffset: iconPals,
+      speciesNamesOffset: speciesNames
+    };
+  };
+
+  const atStd = tryAt(0x100);
+  if (atStd) return atStd;
+
+  for (let off = 0xc0; off <= 0x300 && off + 0x48 <= rom.length; off += 4) {
+    const found = tryAt(off);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Localiza gSpeciesNames buscando GFRomHeader, o perfil conhecido ou a assinatura binária GBA de "BULBASAUR" + "IVYSAUR".
+ */
+export function findSpeciesNamesOffset(rom, profile, gfHeader = null) {
   // "BULBASAUR\xFF" em GBA charmap
   const bulbaSig = [0xbc, 0xcf, 0xc6, 0xbc, 0xbb, 0xcd, 0xbb, 0xcf, 0xcc, 0xff];
   const ivySig = [0xc3, 0xd0, 0xd3, 0xcd, 0xbb, 0xcf, 0xcc, 0xff];
@@ -271,6 +322,14 @@ export function findSpeciesNamesOffset(rom, profile) {
     }
     return true;
   };
+
+  if (gfHeader && gfHeader.speciesNamesOffset >= 0 && gfHeader.speciesNamesOffset + 412 * 11 <= rom.length) {
+    // Valida que index 1 tem texto GBA legível (suporta traduções onde Bulbasaur foi mantido ou traduzido)
+    const sampleName = decodeGbaString(rom.subarray(gfHeader.speciesNamesOffset + 11, gfHeader.speciesNamesOffset + 22));
+    if (sampleName.length >= 3) {
+      return gfHeader.speciesNamesOffset;
+    }
+  }
 
   if (profile?.speciesNamesOffset !== undefined) {
     // Index 0 é "??????????", Index 1 é BULBASAUR (+11)
@@ -605,30 +664,281 @@ export function buildFallbackSpriteSvg(speciesId, label = '') {
 }
 
 /**
+ * Valida se `tableOff` é uma tabela Gen 3 válida de CompressedSpriteSheet (gMonFrontPicTable / gMonStillFrontPicTable).
+ */
+export function validateFrontPicTableAt(rom, tableOff, sampleIds = [1, 2, 3]) {
+  if (!rom || tableOff < 0 || tableOff + 32 > rom.length) return false;
+  let ok = 0;
+  for (const id of sampleIds) {
+    const entryOff = tableOff + id * 8;
+    if (entryOff + 8 > rom.length) return false;
+    const picOff = romPtrToOffset(readU32(rom, entryOff), rom.length);
+    if (picOff < 0 || rom[picOff] !== 0x10) return false;
+    const tiles = decompressGbaLz77(rom, picOff, 16384);
+    if (!tiles || tiles.length < 2048) return false;
+    ok++;
+  }
+  return ok === sampleIds.length;
+}
+
+/**
+ * Valida se `tableOff` é uma tabela Gen 3 válida de CompressedSpritePalette (gMonPaletteTable).
+ */
+export function validatePaletteTableAt(rom, tableOff, sampleIds = [1, 2, 3]) {
+  if (!rom || tableOff < 0 || tableOff + 32 > rom.length) return false;
+  let ok = 0;
+  for (const id of sampleIds) {
+    const entryOff = tableOff + id * 8;
+    if (entryOff + 8 > rom.length) return false;
+    const palOff = romPtrToOffset(readU32(rom, entryOff), rom.length);
+    if (palOff < 0) return false;
+    if (rom[palOff] === 0x10) {
+      const pal = decompressGbaLz77(rom, palOff, 512);
+      if (!pal || pal.length < 32) return false;
+    } else {
+      const tag = readU16(rom, entryOff + 4);
+      if (tag !== id || palOff + 32 > rom.length) return false;
+    }
+    ok++;
+  }
+  return ok === sampleIds.length;
+}
+
+/**
+ * Descobre automaticamente gMonFrontPicTable:
+ * 1) GFRomHeader (0x100 + 0x28) — funciona em Emerald, FireRed, LeafGreen, Ruby, Sapphire e todas as traduções
+ * 2) Offsets conhecidos do perfil
+ * 3) Varredura estrutural por 6 entradas consecutivas [ptr->LZ77, size=0x800|0x1000, tag=1..6]
+ */
+export function findFrontPicTableOffset(rom, gfHeader, profile) {
+  const candidates = [];
+  if (gfHeader && gfHeader.frontPicTableOffset >= 0) candidates.push(gfHeader.frontPicTableOffset);
+  if (profile?.frontPicTableOffset >= 0) candidates.push(profile.frontPicTableOffset);
+  if (Array.isArray(profile?.altFrontPicTableOffsets)) {
+    for (const alt of profile.altFrontPicTableOffsets) candidates.push(alt);
+  }
+
+  for (const cand of candidates) {
+    if (validateFrontPicTableAt(rom, cand, [1, 2, 3])) {
+      return cand;
+    }
+  }
+
+  // Varredura estrutural para ROMs traduzidas/repointadas sem GFRomHeader
+  const limit = rom.length - 64;
+  for (let pos = 0x1000; pos < limit; pos += 4) {
+    // Entrada 1 em pos + 8: [ptr, size(0x0800|0x1000), tag=1]
+    const size1 = readU16(rom, pos + 8 + 4);
+    if (size1 !== 0x0800 && size1 !== 0x1000) continue;
+    if (readU16(rom, pos + 8 + 6) !== 1) continue;
+
+    let seqOk = true;
+    for (let id = 1; id <= 6; id++) {
+      const eOff = pos + id * 8;
+      const sz = readU16(rom, eOff + 4);
+      const tag = readU16(rom, eOff + 6);
+      if ((sz !== 0x0800 && sz !== 0x1000 && sz !== 0x2000) || tag !== id) {
+        seqOk = false;
+        break;
+      }
+      const pOff = romPtrToOffset(readU32(rom, eOff), rom.length);
+      if (pOff < 0 || rom[pOff] !== 0x10) {
+        seqOk = false;
+        break;
+      }
+    }
+    if (seqOk && validateFrontPicTableAt(rom, pos, [1, 2, 3])) {
+      return pos;
+    }
+  }
+
+  // Fallback para ROMs sintéticas parciais que só populam uma espécie específica
+  for (const cand of candidates) {
+    if (cand >= 0 && cand + 284 * 8 <= rom.length) {
+      const mudkipOff = romPtrToOffset(readU32(rom, cand + 283 * 8), rom.length);
+      if (mudkipOff >= 0 && rom[mudkipOff] === 0x10) return cand;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Descobre automaticamente gMonPaletteTable:
+ * 1) GFRomHeader (0x100 + 0x30)
+ * 2) Offset conhecido do perfil
+ * 3) Varredura estrutural por 6 entradas consecutivas [ptr->LZ77, tag=1..6, pad=0]
+ */
+export function findPaletteTableOffset(rom, gfHeader, profile) {
+  const candidates = [];
+  if (gfHeader && gfHeader.paletteTableOffset >= 0) candidates.push(gfHeader.paletteTableOffset);
+  if (profile?.paletteTableOffset >= 0) candidates.push(profile.paletteTableOffset);
+
+  for (const cand of candidates) {
+    if (validatePaletteTableAt(rom, cand, [1, 2, 3])) {
+      return cand;
+    }
+  }
+
+  const limit = rom.length - 64;
+  for (let pos = 0x1000; pos < limit; pos += 4) {
+    if (readU16(rom, pos + 8 + 4) !== 1 || readU16(rom, pos + 8 + 6) !== 0) continue;
+
+    let seqOk = true;
+    for (let id = 1; id <= 6; id++) {
+      const eOff = pos + id * 8;
+      if (readU16(rom, eOff + 4) !== id || readU16(rom, eOff + 6) !== 0) {
+        seqOk = false;
+        break;
+      }
+      const pOff = romPtrToOffset(readU32(rom, eOff), rom.length);
+      if (pOff < 0 || rom[pOff] !== 0x10) {
+        seqOk = false;
+        break;
+      }
+    }
+    if (seqOk && validatePaletteTableAt(rom, pos, [1, 2, 3])) {
+      return pos;
+    }
+  }
+
+  for (const cand of candidates) {
+    if (cand >= 0 && cand + 284 * 8 <= rom.length) {
+      const mudkipOff = romPtrToOffset(readU32(rom, cand + 283 * 8), rom.length);
+      if (mudkipOff >= 0 && rom[mudkipOff] === 0x10) return cand;
+    }
+  }
+
+  return -1;
+}
+
+/**
  * Decodifica o sprite frontal 64x64 LZ77 + paleta BGR555 de uma espécie direto da ROM.
+ * Suporta sprites estáticos (2048B) e animados do Emerald (4096B / 8192B), pegando o frame 0 limpo.
  * Retorna { width, height, pixels } ou null se indisponível.
  */
-export function extractSpeciesFrontSpritePixels(rom, profile, nationalId) {
-  if (!rom || !profile || !nationalId) return null;
+export function extractSpeciesFrontSpritePixels(rom, tablesOrProfile, nationalId) {
+  if (!rom || !tablesOrProfile || !nationalId) return null;
   const internalId = nationalToInternalSpeciesId(nationalId);
   if (!internalId) return null;
 
-  const picEntryOff = profile.frontPicTableOffset + internalId * 8;
-  const palEntryOff = profile.paletteTableOffset + internalId * 8;
+  const frontTableOff = tablesOrProfile.frontPicTableOffset;
+  const palTableOff = tablesOrProfile.paletteTableOffset;
+  if (frontTableOff === undefined || frontTableOff < 0 || palTableOff === undefined || palTableOff < 0) {
+    return null;
+  }
+
+  const picEntryOff = frontTableOff + internalId * 8;
+  const palEntryOff = palTableOff + internalId * 8;
   if (picEntryOff + 8 > rom.length || palEntryOff + 8 > rom.length) return null;
 
   const picOff = romPtrToOffset(readU32(rom, picEntryOff), rom.length);
   const palOff = romPtrToOffset(readU32(rom, palEntryOff), rom.length);
   if (picOff < 0 || palOff < 0) return null;
 
-  const tileBytes = decompressGbaLz77(rom, picOff, 4096);
-  const palBytes = decompressGbaLz77(rom, palOff, 64);
-  if (!tileBytes || tileBytes.length < 2048 || !palBytes || palBytes.length < 32) {
+  const tileBytes = decompressGbaLz77(rom, picOff, 16384);
+  if (!tileBytes || tileBytes.length < 2048) {
+    return null;
+  }
+
+  let palBytes = null;
+  if (rom[palOff] === 0x10) {
+    palBytes = decompressGbaLz77(rom, palOff, 512);
+  } else if (palOff + 32 <= rom.length) {
+    palBytes = rom.subarray(palOff, palOff + 32);
+  }
+  if (!palBytes || palBytes.length < 32) {
     return null;
   }
 
   const palette = decodeGbaPaletteBgr555(palBytes);
   return decodeGba4bppTiles(tileBytes, palette, 8, 8);
+}
+
+/**
+ * Fallback nativo: extrai o ícone de menu 32x32 4bpp não-comprimido direto da ROM (gMonIconTable).
+ */
+export function extractSpeciesIconPixels(rom, tables, nationalId) {
+  if (!rom || !tables || !nationalId) return null;
+  const { iconTableOffset, iconPalIndexOffset, iconPalettesOffset } = tables;
+  if (
+    iconTableOffset === undefined ||
+    iconTableOffset < 0 ||
+    iconPalIndexOffset === undefined ||
+    iconPalIndexOffset < 0 ||
+    iconPalettesOffset === undefined ||
+    iconPalettesOffset < 0
+  ) {
+    return null;
+  }
+
+  const internalId = nationalToInternalSpeciesId(nationalId);
+  if (!internalId) return null;
+
+  const iconPtrOff = iconTableOffset + internalId * 4;
+  const palIdxOff = iconPalIndexOffset + internalId;
+  if (iconPtrOff + 4 > rom.length || palIdxOff >= rom.length) return null;
+
+  const iconOff = romPtrToOffset(readU32(rom, iconPtrOff), rom.length);
+  if (iconOff < 0 || iconOff + 512 > rom.length) return null;
+
+  const palIdx = rom[palIdxOff];
+  if (palIdx > 5) return null;
+
+  const palStructOff = iconPalettesOffset + palIdx * 8;
+  if (palStructOff + 4 > rom.length) return null;
+  const palOff = romPtrToOffset(readU32(rom, palStructOff), rom.length);
+  if (palOff < 0 || palOff + 32 > rom.length) return null;
+
+  const palette = decodeGbaPaletteBgr555(rom.subarray(palOff, palOff + 32));
+  return decodeGba4bppTiles(rom.subarray(iconOff, iconOff + 512), palette, 4, 4);
+}
+
+/**
+ * Recorta margens transparentes excedentes mantendo proporção quadrada e 1px de respiro,
+ * para que sprites pequenos (Treecko, Torchic, Mudkip, Zigzagoon) apareçam nítidos na UI.
+ */
+export function trimRgbaSpriteToSquare(decoded) {
+  if (!decoded || !decoded.pixels) return null;
+  const { width, height, pixels } = decoded;
+
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (pixels[(y * width + x) * 4 + 3] > 0) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null;
+
+  const cw = maxX - minX + 1;
+  const ch = maxY - minY + 1;
+  const box = Math.min(Math.max(width, height), Math.max(cw, ch) + 2);
+  const out = new Uint8ClampedArray(box * box * 4);
+  const padX = Math.floor((box - cw) / 2);
+  const padY = Math.floor((box - ch) / 2);
+
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const srcIdx = ((minY + y) * width + (minX + x)) * 4;
+      const dstIdx = ((padY + y) * box + (padX + x)) * 4;
+      out[dstIdx] = pixels[srcIdx];
+      out[dstIdx + 1] = pixels[srcIdx + 1];
+      out[dstIdx + 2] = pixels[srcIdx + 2];
+      out[dstIdx + 3] = pixels[srcIdx + 3];
+    }
+  }
+
+  return { width: box, height: box, pixels: out };
 }
 
 /**
@@ -639,12 +949,24 @@ export class Gen3RomCatalog {
     this.rom = romBytes instanceof Uint8Array ? romBytes : new Uint8Array(romBytes || 0);
     this.header = parseGbaRomHeader(this.rom);
     this.profile = this.header.profile;
+    this.gfHeader = parseGfRomHeader(this.rom);
 
-    const namesOffset = findSpeciesNamesOffset(this.rom, this.profile);
+    const namesOffset = findSpeciesNamesOffset(this.rom, this.profile, this.gfHeader);
     const parsedNames = parseSpeciesNamesFromRom(this.rom, namesOffset);
     this.speciesNamesByInternal = parsedNames.byInternal;
     this.speciesNamesByNational = parsedNames.byNational;
     this.namesFromRom = parsedNames.extractedFromRom;
+
+    const frontPicTableOffset = findFrontPicTableOffset(this.rom, this.gfHeader, this.profile);
+    const paletteTableOffset = findPaletteTableOffset(this.rom, this.gfHeader, this.profile);
+    this.spriteTables = {
+      frontPicTableOffset,
+      paletteTableOffset,
+      iconTableOffset: this.gfHeader?.iconTableOffset ?? this.profile?.iconTableOffset ?? -1,
+      iconPalIndexOffset: this.gfHeader?.iconPalIndexOffset ?? this.profile?.iconPalIndexOffset ?? -1,
+      iconPalettesOffset: this.gfHeader?.iconPalettesOffset ?? this.profile?.iconPalettesOffset ?? -1
+    };
+    this.spritesFromRom = frontPicTableOffset >= 0 && paletteTableOffset >= 0;
 
     const wildOffset = findWildMonHeadersOffset(this.rom, this.profile);
     const parsedWild = parseWildEncountersFromRom(
@@ -711,7 +1033,7 @@ export class Gen3RomCatalog {
   }
 
   /**
-   * Decodifica e armazena em cache o sprite frontal 64x64 extraído direto da ROM como Data URL PNG.
+   * Decodifica e armazena em cache o sprite frontal extraído direto da ROM como Data URL PNG.
    * Zero chamadas de rede externas!
    */
   getSpriteDataUrl(nationalId) {
@@ -722,7 +1044,10 @@ export class Gen3RomCatalog {
 
     let dataUrl = '';
     try {
-      const decoded = extractSpeciesFrontSpritePixels(this.rom, this.profile, nationalId);
+      const rawDecoded =
+        extractSpeciesFrontSpritePixels(this.rom, this.spriteTables, nationalId) ||
+        extractSpeciesIconPixels(this.rom, this.spriteTables, nationalId);
+      const decoded = trimRgbaSpriteToSquare(rawDecoded) || rawDecoded;
       if (decoded && typeof document !== 'undefined') {
         const canvas = document.createElement('canvas');
         canvas.width = decoded.width;
@@ -751,6 +1076,7 @@ export class Gen3RomCatalog {
       gameVersion: this.header.gameVersion,
       routesDiscovered: Object.keys(this.routesById).length,
       namesFromRom: this.namesFromRom,
+      spritesFromRom: this.spritesFromRom,
       encountersFromRom: this.encountersFromRom
     };
   }

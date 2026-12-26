@@ -19,9 +19,15 @@ import {
   decodeGba4bppTiles,
   extractSpeciesFrontSpritePixels,
   Gen3RomCatalog,
-  nationalToInternalSpeciesId
+  nationalToInternalSpeciesId,
+  parseGfRomHeader,
+  trimRgbaSpriteToSquare
 } from '../public/js/emulator/gen3-rom-parser.js';
 import { computePartnerScreenPosition } from '../public/js/emulator/coop-overlay.js';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const serverApi = require('../server.js');
 
 const SUBSTRUCTURE_ORDERS = [
   'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
@@ -369,7 +375,7 @@ function buildSyntheticEmeraldRom({ repointWildTo = null } = {}) {
   const picOff = dataCursor;
   rom.set(lzTiles, picOff);
 
-  writeU32(0x0030a18c + 283 * 8, 0x08000000 + picOff);
+  writeU32(0x00301418 + 283 * 8, 0x08000000 + picOff);
   writeU32(0x00303678 + 283 * 8, 0x08000000 + palOff);
 
   return rom;
@@ -520,4 +526,70 @@ test('computePartnerScreenPosition projects same-map partner, edge indicators, a
   assert.equal(otherMap.sameMap, false);
   assert.equal(otherMap.visible, false);
 });
+
+test('parseGfRomHeader discovers sprite tables for any Gen 3 ROM and trimRgbaSpriteToSquare trims margins', () => {
+  const rom = buildSyntheticEmeraldRom();
+  const view = new DataView(rom.buffer);
+  const gfName = 'pokemon emerald version';
+  for (let i = 0; i < gfName.length; i++) rom[0x108 + i] = gfName.charCodeAt(i);
+  view.setUint32(0x128, 0x08301418, true);
+  view.setUint32(0x130, 0x08303678, true);
+  view.setUint32(0x144, 0x083185c8, true);
+
+  const gf = parseGfRomHeader(rom);
+  assert.ok(gf);
+  assert.equal(gf.frontPicTableOffset, 0x00301418);
+  assert.equal(gf.paletteTableOffset, 0x00303678);
+  assert.equal(gf.speciesNamesOffset, 0x003185c8);
+
+  const sprite = new Uint8ClampedArray(64 * 64 * 4);
+  for (let y = 20; y < 36; y++) {
+    for (let x = 22; x < 34; x++) {
+      const idx = (y * 64 + x) * 4;
+      sprite[idx] = 40;
+      sprite[idx + 1] = 220;
+      sprite[idx + 2] = 160;
+      sprite[idx + 3] = 255;
+    }
+  }
+  const trimmed = trimRgbaSpriteToSquare({ width: 64, height: 64, pixels: sprite });
+  assert.ok(trimmed);
+  assert.equal(trimmed.width, 18); // 16px content + 2px padding
+  assert.equal(trimmed.height, 18);
+});
+
+test('Co-op backend rooms remove team structures completely while competitive rooms keep teams', () => {
+  const coopRoom = serverApi.getOrCreateRoom('unit-coop-no-teams', { format: 'coop2_story', gameVersion: 'emerald' });
+  assert.equal(serverApi.isCoopRoom(coopRoom), true);
+  assert.equal(coopRoom.teamRoutes, null);
+  assert.deepEqual(coopRoom.routes, {});
+  assert.equal(serverApi.pickAvailableTeam(coopRoom, 'A'), null);
+
+  coopRoom.players.push({
+    id: 'p1',
+    name: 'Ash',
+    isHost: true,
+    connected: true,
+    romHash: null,
+    romTitle: null,
+    badges: 0,
+    pose: null,
+    party: []
+  });
+  const serializedCoop = serverApi.serializeRoom(coopRoom);
+  assert.equal(serializedCoop.isCoop, true);
+  assert.equal('teamRoutes' in serializedCoop, false);
+  assert.deepEqual(serializedCoop.routes, {});
+  assert.equal('team' in serializedCoop.players[0], false);
+
+  const vsRoom = serverApi.getOrCreateRoom('unit-2v2-teams', { format: '2v2', gameVersion: 'emerald' });
+  assert.equal(serverApi.isCoopRoom(vsRoom), false);
+  assert.equal(serverApi.pickAvailableTeam(vsRoom, 'B'), 'B');
+  const serializedVs = serverApi.serializeRoom(vsRoom);
+  assert.equal(serializedVs.isCoop, false);
+  assert.equal('routes' in serializedVs, false);
+  assert.ok(serializedVs.teamRoutes.A);
+  assert.ok(serializedVs.teamRoutes.B);
+});
+
 

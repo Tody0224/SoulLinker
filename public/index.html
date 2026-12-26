@@ -11,7 +11,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="toggle-left-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
+      <button id="toggle-left-btn" class="toolbar-btn hidden" type="button" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
         Rotas
       </button>
 
@@ -26,8 +26,8 @@
         <span id="header-room-title" class="meta-primary">Sem Sala</span>
         <span class="meta-sep" aria-hidden="true">·</span>
         <span id="header-format-badge" class="meta-secondary">História Co-op em Dupla</span>
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <span id="header-team-badge" class="meta-secondary">Time -</span>
+        <span id="header-team-sep" class="meta-sep hidden" aria-hidden="true">·</span>
+        <span id="header-team-badge" class="meta-secondary hidden">Time -</span>
       </div>
     </div>
 
@@ -38,24 +38,24 @@
         <span class="conn-label">Conectando...</span>
       </span>
       <button id="open-lobby-btn" class="btn-primary" type="button">Sala</button>
-      <button id="toggle-right-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel lateral" aria-label="Alternar painel de times">
+      <button id="toggle-right-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
         Painel
       </button>
     </div>
   </header>
 
-  <main id="workspace" class="workspace">
-    <!-- Painel Esquerdo: Monitor de Rotas & Encontros Nativos da ROM -->
+  <main id="workspace" class="workspace left-collapsed">
+    <!-- Painel Esquerdo: Monitor de Rotas & Encontros Nativos da ROM (exibido somente após carregar a ROM) -->
     <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
-      <div class="panel-header">
+      <div id="routes-panel-header" class="panel-header hidden">
         <div class="panel-header-top">
           <h3>Rotas &amp; Encontros</h3>
           <span id="rom-source-caption" class="source-caption">Aguardando ROM</span>
         </div>
-        <span id="route-stats-summary" class="sub-caption">Entre em uma sala para iniciar o monitoramento</span>
+        <span id="route-stats-summary" class="sub-caption">Carregue uma ROM para iniciar o monitoramento</span>
       </div>
 
-      <div class="route-controls">
+      <div id="routes-panel-controls" class="route-controls hidden">
         <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." aria-label="Filtrar rota" />
         <div class="filter-tabs" role="tablist" aria-label="Filtro de status das rotas">
           <button class="filter-btn active" type="button" data-route-filter="ALL">Todas</button>
@@ -66,7 +66,7 @@
         <button id="toggle-expand-routes-btn" class="btn-ghost full-width" type="button">Ver Todas as Rotas</button>
       </div>
 
-      <div id="routes-list" class="scroll-area"></div>
+      <div id="routes-list" class="scroll-area hidden"></div>
     </aside>
 
     <!-- Centro: Console GBA Indigo Clássico + Barra de Ações -->
@@ -149,14 +149,31 @@
           <button id="toggle-coop-overlay-btn" class="btn-xs btn-coop-toggle active" type="button" title="Exibir ou ocultar o parceiro sobre o mapa">
             Parceiro: Visível
           </button>
+
+          <div class="volume-control-group" title="Volume do emulador">
+            <button id="volume-mute-btn" class="volume-mute-btn" type="button" aria-label="Silenciar ou ativar som" title="Silenciar / Ativar som">
+              <svg id="volume-icon-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <svg id="volume-icon-off" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <line x1="23" y1="9" x2="17" y2="15"></line>
+                <line x1="17" y1="9" x2="23" y2="15"></line>
+              </svg>
+            </button>
+            <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" step="1" value="60" aria-label="Volume do emulador" />
+            <span id="volume-value" class="volume-value mono">60%</span>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- Painel Direito: Times / Co-op, Regras e Histórico -->
-    <aside class="sidebar sidebar-right" aria-label="Times e Regras">
+    <!-- Painel Direito: Co-op / Times, Regras e Histórico -->
+    <aside class="sidebar sidebar-right" aria-label="Sala e Regras">
       <div class="tab-bar" role="tablist">
-        <button class="tab-btn active" type="button" data-right-tab="teams">Times &amp; Co-op</button>
+        <button id="right-tab-group-btn" class="tab-btn active" type="button" data-right-tab="teams">Co-op</button>
         <button class="tab-btn" type="button" data-right-tab="rules">Regras</button>
         <button class="tab-btn" type="button" data-right-tab="audit">Histórico</button>
       </div>
@@ -207,14 +224,14 @@
             <option value="coop4">Co-op Clássico (4P)</option>
           </select>
         </label>
-        <label>
+        <label id="lobby-cartridge-field" class="full-span">
           Cartucho Base
           <select id="input-game-version">
             <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
             <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
           </select>
         </label>
-        <label>
+        <label id="lobby-team-field" class="hidden">
           Seu Time
           <select id="input-team">
             <option value="A">Time A</option>

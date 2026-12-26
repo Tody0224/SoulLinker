@@ -38,6 +38,8 @@ export const GBA_BUTTON_LIST = [
 
 const STORAGE_KEYMAP_KEY = 'sl_gba_keymap_v1';
 const STORAGE_FF_MODE_KEY = 'sl_gba_ff_mode_v1'; // 'toggle' | 'hold'
+const STORAGE_VOLUME_KEY = 'sl_gba_volume_v1';
+const STORAGE_MUTED_KEY = 'sl_gba_muted_v1';
 
 export function formatKeyLabel(code, key = '') {
   if (!code) return '-';
@@ -250,7 +252,8 @@ export class MgbaBridge {
     this.detectedLayout = null;
     this.preferredGameVersion = null;
     this.lastScanAt = 0;
-    this.lastDeepScanAt = 0;
+    this._ewramDeepCursor = 0;
+    this._iwramDeepCursor = 0;
 
     // Fast Forward state
     this.fastForwardSpeed = 1; // 1, 2, 3, 4
@@ -260,12 +263,62 @@ export class MgbaBridge {
     this._activePressedButtons = new Set();
     this.onFastForwardChange = options.onFastForwardChange || (() => {});
     this.onKeymapChange = options.onKeymapChange || (() => {});
+    this.onVolumeChange = options.onVolumeChange || (() => {});
+
+    // Volume state (0.0 .. 1.0)
+    const savedVol = parseFloat(localStorage.getItem(STORAGE_VOLUME_KEY));
+    this.volume = Number.isFinite(savedVol) ? Math.max(0, Math.min(1, savedVol)) : 0.6;
+    this.muted = localStorage.getItem(STORAGE_MUTED_KEY) === '1';
 
     // Controles customizados
     this.keymap = this.loadKeymap();
     this.isRemapping = false;
 
     this._installGlobalKeyboardInterceptor();
+  }
+
+  getEffectiveVolume() {
+    return this.muted ? 0 : this.volume;
+  }
+
+  _applyModuleVolume() {
+    if (this.mode === 'WASM' && this.module) {
+      try {
+        if (typeof this.module.setVolume === 'function') {
+          this.module.setVolume(this.getEffectiveVolume());
+        }
+      } catch {}
+    }
+  }
+
+  setVolume(level) {
+    const clamped = Math.max(0, Math.min(1, Number(level)));
+    if (!Number.isFinite(clamped)) return this.getEffectiveVolume();
+    this.volume = clamped;
+    this.muted = clamped === 0;
+    try {
+      localStorage.setItem(STORAGE_VOLUME_KEY, String(this.volume));
+      localStorage.setItem(STORAGE_MUTED_KEY, this.muted ? '1' : '0');
+    } catch {}
+    this._applyModuleVolume();
+    this.onVolumeChange(this.volume, this.muted);
+    return this.getEffectiveVolume();
+  }
+
+  toggleMute() {
+    if (this.muted) {
+      this.muted = false;
+      if (this.volume <= 0) this.volume = 0.6;
+    } else {
+      this.muted = true;
+    }
+    try {
+      localStorage.setItem(STORAGE_VOLUME_KEY, String(this.volume));
+      localStorage.setItem(STORAGE_MUTED_KEY, this.muted ? '1' : '0');
+    } catch {}
+    this._applyModuleVolume();
+    this.onVolumeChange(this.volume, this.muted);
+    return this.getEffectiveVolume();
   }
 
   loadKeymap() {
@@ -653,7 +706,7 @@ export class MgbaBridge {
         }
 
         if (typeof this.module.setVolume === 'function') {
-          this.module.setVolume(0.6);
+          this.module.setVolume(this.getEffectiveVolume());
         }
 
         this.mode = 'WASM';
@@ -796,6 +849,101 @@ export class MgbaBridge {
     return isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff);
   }
 
+  /**
+   * Varredura incremental com orçamento máximo de 2.5ms por ciclo para nunca travar
+   * o frame de 16.6ms (60fps) nem causar engasgos de áudio no mGBA WASM.
+   */
+  _scanEwramChunkBudgeted(heap, budgetMs = 2.5) {
+    if (!heap || heap.length < 0x40000) return null;
+    const maxBase = heap.length - 0x40000;
+    const layouts = this.preferredGameVersion
+      ? [
+          ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version === this.preferredGameVersion),
+          ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version !== this.preferredGameVersion)
+        ]
+      : GEN3_EWRAM_LAYOUTS;
+
+    const t0 = performance.now();
+    let base = this._ewramDeepCursor;
+    if (base > maxBase) base = 0;
+
+    let steps = 0;
+    while (base <= maxBase) {
+      if ((base & 0xfff) !== 0) {
+        for (let li = 0; li < layouts.length; li++) {
+          const layout = layouts[li];
+          const count = heap[base + layout.countOff];
+          if (count < 1 || count > 6) continue;
+          const slot0 = base + layout.partyOff;
+          if ((heap[slot0 + 0x13] & 0x03) !== 0x02) continue;
+          if (!isValidGen3PokemonAt(heap, slot0)) continue;
+          if (count >= 2 && !isValidGen3PokemonAt(heap, slot0 + 100)) continue;
+          if (count < 6 && readU32LE(heap, slot0 + count * 100) !== 0) continue;
+          this._ewramDeepCursor = 0;
+          return { base, layout };
+        }
+      }
+      base += 8;
+      steps++;
+      if ((steps & 4095) === 0 && performance.now() - t0 >= budgetMs) {
+        this._ewramDeepCursor = base;
+        return null;
+      }
+    }
+
+    this._ewramDeepCursor = 0;
+    return null;
+  }
+
+  _scanIwramChunkBudgeted(heap, ewramBase, layout, budgetMs = 2.5) {
+    if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
+    const maxBase = heap.length - 0x8000;
+    const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
+    const partyOtId = readU32LE(heap, ewramBase + partyOff + 0x04);
+    const isEwramPtr = (p) => p >= 0x02000000 && p <= 0x0203f800 && (p & 0x3) === 0;
+
+    const t0 = performance.now();
+    let base = this._iwramDeepCursor;
+    if (base > maxBase) base = 0;
+
+    let steps = 0;
+    while (base <= maxBase) {
+      if ((base & 0xfff) !== 0) {
+        const sb1 = readU32LE(heap, base + sb1PtrOff);
+        if (isEwramPtr(sb1)) {
+          const sb2 = readU32LE(heap, base + sb2PtrOff);
+          if (isEwramPtr(sb2) && sb2 !== sb1) {
+            const storage = readU32LE(heap, base + storagePtrOff);
+            if (isEwramPtr(storage) && storage !== sb1 && storage !== sb2) {
+              const sb2Local = ewramBase + (sb2 & 0x03ffff);
+              const storageLocal = ewramBase + (storage & 0x03ffff);
+              if (sb2Local + 0x20 <= heap.length && storageLocal + 4 <= heap.length) {
+                const gender = heap[sb2Local + 0x08];
+                const currentBox = readU32LE(heap, storageLocal);
+                if (gender <= 1 && currentBox <= 13) {
+                  const trainerId = readU32LE(heap, sb2Local + 0x0a);
+                  if (partyOtId === 0 || trainerId === partyOtId) {
+                    this._iwramDeepCursor = 0;
+                    return base;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+      base += 8;
+      steps++;
+      if ((steps & 4095) === 0 && performance.now() - t0 >= budgetMs) {
+        this._iwramDeepCursor = base;
+        return null;
+      }
+    }
+
+    this._iwramDeepCursor = 0;
+    return null;
+  }
+
   scanHeapRegions() {
     const heap = this.getHeapU8();
     if (!heap) return;
@@ -804,29 +952,36 @@ export class MgbaBridge {
       return;
     }
 
-    const now = Date.now();
-    if (now - this.lastScanAt < 800) return;
+    const now = performance.now();
+    if (now - this.lastScanAt < 1200) return;
     this.lastScanAt = now;
-
-    const allowDeep = now - this.lastDeepScanAt >= 4000;
-    if (allowDeep) {
-      this.lastDeepScanAt = now;
-    }
 
     if (!this.isCachedEwramValid(heap)) {
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
       this.detectedLayout = null;
 
-      const found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: allowDeep });
+      // 1) Varredura alinhada 64KB/4KB (< 0.3ms)
+      let found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: false });
+      // 2) Se não estiver alinhada a 4KB, avança fatia de no máximo 2.5ms sem engasgar o emulador
+      if (!found) {
+        found = this._scanEwramChunkBudgeted(heap, 2.5);
+      }
       if (found) {
         this.cachedEwramBase = found.base;
         this.detectedLayout = found.layout;
+        this._iwramDeepCursor = 0;
       }
     }
 
     if (this.cachedEwramBase !== null && this.cachedIwramBase === null && this.detectedLayout) {
-      this.cachedIwramBase = scanIwramInHeap(heap, this.cachedEwramBase, this.detectedLayout, { deep: true });
+      let foundIwram = scanIwramInHeap(heap, this.cachedEwramBase, this.detectedLayout, { deep: false });
+      if (foundIwram === null) {
+        foundIwram = this._scanIwramChunkBudgeted(heap, this.cachedEwramBase, this.detectedLayout, 2.5);
+      }
+      if (foundIwram !== null) {
+        this.cachedIwramBase = foundIwram;
+      }
     }
   }
 
@@ -840,7 +995,9 @@ export class MgbaBridge {
       if (typeof this.module._getEwramPtr === 'function') {
         return this.module._getEwramPtr() + offset;
       }
-      if (!this.isCachedEwramValid(heap)) this.scanHeapRegions();
+      if (this.cachedEwramBase === null || !this.isCachedEwramValid(heap)) {
+        this.scanHeapRegions();
+      }
       if (this.cachedEwramBase !== null) return this.cachedEwramBase + offset;
     }
 
@@ -860,11 +1017,13 @@ export class MgbaBridge {
     if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);
       if (ptr > 0 && ptr + length <= heap.length) {
-        return heap.slice(ptr, ptr + length);
+        // Zero-copy view: evita milhares de alocações/GC por segundo durante a emulação
+        return heap.subarray(ptr, ptr + length);
       }
+      return null;
     }
     const offset = gbaAddress & 0x00FFFFFF;
-    return this.virtualRam.slice(offset, offset + length);
+    return this.virtualRam.subarray(offset, offset + length);
   }
 
   writeBytes(gbaAddress, data) {

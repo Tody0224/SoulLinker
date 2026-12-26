@@ -5,13 +5,19 @@ import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-pars
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
+const COOP_FORMATS = new Set(['coop2_story', 'coop2', 'coop3', 'coop4']);
+
+function isCoopFormatId(fmt) {
+  return COOP_FORMATS.has(fmt);
+}
+
 const RULE_LABELS = [
   { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Mantém o estilo de batalha em SET automaticamente.' },
   { key: 'noItemsInBattle', title: 'Proibir Itens em Batalha', desc: 'Monitora uso de cura e itens em combate (Pokébolas liberadas).' },
   { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
-  { key: 'syncNicknames', title: 'Apelidos Sincronizados', desc: 'Replica automaticamente o apelido entre parceiros do mesmo time.' },
-  { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.' },
-  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.' }
+  { key: 'syncNicknames', title: 'Apelidos Sincronizados', desc: 'Replica automaticamente o apelido entre parceiros vinculados.', coopDesc: 'Replica automaticamente o apelido entre os jogadores da sala.' },
+  { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.', coopDesc: 'Falhar na captura bloqueia a rota para toda a dupla.' },
+  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.', coopDesc: 'Sinaliza espécies repetidas dentro da sala.' }
 ];
 
 function escapeHtml(text) {
@@ -41,6 +47,7 @@ class SoulLinkApp {
     this.listeningButtonId = null;
 
     this.romCatalog = null;
+    this.romLoaded = false;
     this.localPose = null;
     this.partnerStates = new Map();
     this.routeMethodTabs = new Map();
@@ -69,6 +76,7 @@ class SoulLinkApp {
 
     this.bridge = new MgbaBridge(this.canvas, {
       onFastForwardChange: (speed) => this.updateFastForwardUi(speed),
+      onVolumeChange: (volume, muted) => this.updateVolumeUi(volume, muted),
       onKeymapChange: () => {}
     });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
@@ -83,16 +91,19 @@ class SoulLinkApp {
           const g = localStorage.getItem('sl_game_version') || 'emerald';
           const t = localStorage.getItem('sl_last_team') || 'A';
           if (r) {
-            this.socket.send({
+            const joinPayload = {
               type: 'JOIN_ROOM',
               playerId: this.playerId,
               playerName: n,
               roomId: r,
               format: f,
               gameVersion: g,
-              team: t,
               rules: {}
-            });
+            };
+            if (!isCoopFormatId(f)) {
+              joinPayload.team = t;
+            }
+            this.socket.send(joinPayload);
             document.getElementById('lobby-modal').classList.add('hidden');
           }
         }
@@ -106,11 +117,59 @@ class SoulLinkApp {
     });
 
     this.bindUiEvents();
+    this.updateLobbyFormatVisibility();
+    this.updateRoutePanelVisibility(false);
     this.updateFastForwardUi(1);
+    this.updateVolumeUi(this.bridge.volume, this.bridge.muted);
+    this.cachedBadges = 0;
+    this.lastSoloPosePollAt = 0;
     this.socket.connect();
 
-    setInterval(() => this.pollRam(), 500);
-    setInterval(() => this.pollCoopPose(), 50);
+    setInterval(() => this.pollRam(), 750);
+    setInterval(() => this.pollCoopPose(), 100);
+  }
+
+  isRoomCoop() {
+    return Boolean(this.room?.isCoop || this.room?.formatMeta?.isCoop || isCoopFormatId(this.room?.format));
+  }
+
+  getActiveRouteBag() {
+    if (!this.room) return {};
+    if (this.isRoomCoop()) {
+      return this.room.routes || {};
+    }
+    const me = this.getMe();
+    const myTeam = me?.team || this.room.formatMeta?.teams?.[0] || 'A';
+    return this.room.teamRoutes?.[myTeam] || {};
+  }
+
+  updateLobbyFormatVisibility() {
+    const formatSelect = document.getElementById('input-format');
+    const teamField = document.getElementById('lobby-team-field');
+    const cartridgeField = document.getElementById('lobby-cartridge-field');
+    if (!formatSelect || !teamField) return;
+
+    const isCoop = isCoopFormatId(formatSelect.value);
+    teamField.classList.toggle('hidden', isCoop);
+    if (cartridgeField) {
+      cartridgeField.classList.toggle('full-span', isCoop);
+    }
+  }
+
+  updateRoutePanelVisibility(show, expandSidebar = false) {
+    const ids = ['routes-panel-header', 'routes-panel-controls', 'routes-list'];
+    for (const id of ids) {
+      document.getElementById(id)?.classList.toggle('hidden', !show);
+    }
+    document.getElementById('toggle-left-btn')?.classList.toggle('hidden', !show);
+
+    const workspace = document.getElementById('workspace');
+    if (!workspace) return;
+    if (!show) {
+      workspace.classList.add('left-collapsed');
+    } else if (expandSidebar) {
+      workspace.classList.remove('left-collapsed');
+    }
   }
 
   getMe() {
@@ -141,10 +200,15 @@ class SoulLinkApp {
 
   bindUiEvents() {
     document.getElementById('toggle-left-btn').addEventListener('click', () => {
+      if (!this.romLoaded) return;
       document.getElementById('workspace').classList.toggle('left-collapsed');
     });
     document.getElementById('toggle-right-btn').addEventListener('click', () => {
       document.getElementById('workspace').classList.toggle('right-collapsed');
+    });
+
+    document.getElementById('input-format').addEventListener('change', () => {
+      this.updateLobbyFormatVisibility();
     });
 
     const closeLobbyBtn = document.getElementById('close-lobby-btn');
@@ -162,6 +226,7 @@ class SoulLinkApp {
       } else if (closeLobbyBtn) {
         closeLobbyBtn.classList.add('hidden');
       }
+      this.updateLobbyFormatVisibility();
       document.getElementById('lobby-modal').classList.remove('hidden');
     });
 
@@ -184,6 +249,26 @@ class SoulLinkApp {
         this.coopOverlay.setEnabled(!this.coopOverlay.enabled);
         coopToggleBtn.classList.toggle('active', this.coopOverlay.enabled);
         coopToggleBtn.textContent = this.coopOverlay.enabled ? 'Parceiro: Visível' : 'Parceiro: Oculto';
+        this.bridge.canvas?.focus();
+      });
+    }
+
+    const volumeMuteBtn = document.getElementById('volume-mute-btn');
+    const volumeSlider = document.getElementById('volume-slider');
+    if (volumeMuteBtn) {
+      volumeMuteBtn.addEventListener('click', () => {
+        this.bridge.toggleMute();
+        this.bridge.canvas?.focus();
+      });
+    }
+    if (volumeSlider) {
+      volumeSlider.addEventListener('input', (e) => {
+        const pct = Number(e.target.value);
+        if (Number.isFinite(pct)) {
+          this.bridge.setVolume(pct / 100);
+        }
+      });
+      volumeSlider.addEventListener('change', () => {
         this.bridge.canvas?.focus();
       });
     }
@@ -323,15 +408,18 @@ class SoulLinkApp {
       const password = document.getElementById('input-room-password').value;
       const format = document.getElementById('input-format').value;
       const gameVersion = document.getElementById('input-game-version').value;
+      const isCoop = isCoopFormatId(format);
       const team = document.getElementById('input-team').value;
 
       localStorage.setItem('sl_player_name', playerName);
       localStorage.setItem('sl_last_room', roomId);
       localStorage.setItem('sl_last_format', format);
       localStorage.setItem('sl_game_version', gameVersion);
-      localStorage.setItem('sl_last_team', team);
+      if (!isCoop) {
+        localStorage.setItem('sl_last_team', team);
+      }
 
-      this.socket.send({
+      const joinPayload = {
         type: 'JOIN_ROOM',
         playerId: this.playerId,
         playerName,
@@ -339,10 +427,13 @@ class SoulLinkApp {
         password,
         format,
         gameVersion,
-        team,
         rules
-      });
+      };
+      if (!isCoop) {
+        joinPayload.team = team;
+      }
 
+      this.socket.send(joinPayload);
       document.getElementById('lobby-modal').classList.add('hidden');
     });
 
@@ -440,6 +531,26 @@ class SoulLinkApp {
     }
   }
 
+  updateVolumeUi(volume, muted) {
+    const effective = muted ? 0 : Math.max(0, Math.min(1, Number(volume) || 0));
+    const pct = Math.round(effective * 100);
+
+    const slider = document.getElementById('volume-slider');
+    const label = document.getElementById('volume-value');
+    const muteBtn = document.getElementById('volume-mute-btn');
+    const iconOn = document.getElementById('volume-icon-on');
+    const iconOff = document.getElementById('volume-icon-off');
+
+    if (slider) {
+      slider.value = String(pct);
+      slider.style.background = `linear-gradient(90deg, var(--emerald) ${pct}%, rgba(139, 132, 232, 0.28) ${pct}%)`;
+    }
+    if (label) label.textContent = `${pct}%`;
+    if (muteBtn) muteBtn.classList.toggle('muted', pct === 0);
+    if (iconOn) iconOn.classList.toggle('hidden', pct === 0);
+    if (iconOff) iconOff.classList.toggle('hidden', pct > 0);
+  }
+
   renderKeymapModal() {
     const grid = document.getElementById('keymap-grid');
     if (!grid) return;
@@ -481,7 +592,10 @@ class SoulLinkApp {
   }
 
   onRomReady(info) {
+    this.romLoaded = true;
     document.getElementById('rom-overlay').classList.add('hidden');
+    this.updateRoutePanelVisibility(true, true);
+
     const powerLed = document.getElementById('power-led');
     if (powerLed) powerLed.classList.toggle('active', info.mode === 'WASM');
 
@@ -570,6 +684,15 @@ class SoulLinkApp {
 
   pollCoopPose() {
     if (!this.room || !this.bridge.isReady()) return;
+    // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose para evitar scans extras
+    if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null) return;
+
+    const hasOtherPlayers = (this.room.players?.length || 0) > 1;
+    const now = Date.now();
+    // Quando jogando sozinho na sala, reduz leitura de posição para 2Hz (economia total de CPU)
+    if (!hasOtherPlayers && now - this.lastSoloPosePollAt < 500) return;
+    this.lastSoloPosePollAt = now;
+
     const pose = this.monitor.readPlayerPose();
     if (!pose) return;
 
@@ -581,20 +704,23 @@ class SoulLinkApp {
       this.renderRouteMonitor();
     }
 
-    const badges = this.monitor.readBadgeCount();
-    const sig = `${pose.mapGroup}:${pose.mapNum}:${pose.x}:${pose.y}:${pose.facing}:${pose.moving ? 1 : 0}:${pose.inBattle ? 1 : 0}:${pose.gender}:${badges}`;
-    const now = Date.now();
-    if (sig !== this.lastPoseSignature || now - this.lastPoseSentAt > 2000) {
-      this.lastPoseSignature = sig;
-      this.lastPoseSentAt = now;
-      this.socket.send({
-        type: 'PLAYER_POS',
-        pose,
-        badges
-      });
+    if (hasOtherPlayers) {
+      const badges = this.cachedBadges || 0;
+      const sig = `${pose.mapGroup}:${pose.mapNum}:${pose.x}:${pose.y}:${pose.facing}:${pose.moving ? 1 : 0}:${pose.inBattle ? 1 : 0}:${pose.gender}:${badges}`;
+      if (sig !== this.lastPoseSignature || now - this.lastPoseSentAt > 2500) {
+        this.lastPoseSignature = sig;
+        this.lastPoseSentAt = now;
+        this.socket.send({
+          type: 'PLAYER_POS',
+          pose,
+          badges
+        });
+      }
     }
 
-    this.updateCoopHudStatus();
+    if (this.partnerStates.size > 0) {
+      this.updateCoopHudStatus();
+    }
   }
 
   handlePartnerPos(msg) {
@@ -723,6 +849,7 @@ class SoulLinkApp {
         this.renderRouteMonitor();
       }
       if (this.bridge.mode === 'WASM') {
+        this.cachedBadges = this.monitor.readBadgeCount();
         this.syncPartyIfChanged(state.party);
       }
     }
@@ -754,10 +881,24 @@ class SoulLinkApp {
       }
     }
 
+    const isCoop = this.isRoomCoop();
     document.getElementById('header-room-title').textContent = room.displayName || room.id;
     document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} (${room.gameVersion === 'firered' ? 'FireRed' : 'Emerald'})`;
-    if (me) {
-      document.getElementById('header-team-badge').textContent = `Time ${me.team} · ${me.name}`;
+
+    const teamBadge = document.getElementById('header-team-badge');
+    const teamSep = document.getElementById('header-team-sep');
+    if (isCoop || !me || !me.team) {
+      teamBadge?.classList.add('hidden');
+      teamSep?.classList.add('hidden');
+    } else {
+      teamBadge.textContent = `Time ${me.team} · ${me.name}`;
+      teamBadge.classList.remove('hidden');
+      teamSep?.classList.remove('hidden');
+    }
+
+    const rightGroupTab = document.getElementById('right-tab-group-btn');
+    if (rightGroupTab) {
+      rightGroupTab.textContent = isCoop ? 'Co-op' : 'Times';
     }
 
     if (evt?.type === 'VIOLATION_ALERT') {
@@ -911,11 +1052,12 @@ class SoulLinkApp {
 
   renderRouteMonitor() {
     const container = document.getElementById('routes-list');
-    if (!this.room) return;
+    if (!this.room || !this.romLoaded) return;
 
+    const isCoop = this.isRoomCoop();
     const me = this.getMe();
-    const myTeam = me?.team || this.room.formatMeta.teams[0];
-    const teamRoutes = this.room.teamRoutes[myTeam] || {};
+    const myTeam = !isCoop ? (me?.team || this.room.formatMeta?.teams?.[0] || 'A') : null;
+    const teamRoutes = this.getActiveRouteBag();
     const allRoutes = getRoutesForGame(this.getActiveGameVersion());
 
     let availableCount = 0;
@@ -948,8 +1090,9 @@ class SoulLinkApp {
       return true;
     });
 
+    const summaryPrefix = !isCoop && myTeam ? `Time ${myTeam} · ` : '';
     document.getElementById('route-stats-summary').textContent =
-      `Time ${myTeam} · ${availableCount} livres · ${linkedCount} ativas · ${deadCount} mortas`;
+      `${summaryPrefix}${availableCount} livres · ${linkedCount} ativas · ${deadCount} mortas`;
 
     let listToRender;
     if (this.expandAllRoutes || this.routeSearch || this.routeFilter !== 'ALL') {
@@ -1036,145 +1179,166 @@ class SoulLinkApp {
     const container = document.getElementById('right-panel-content');
     if (!this.room) return;
 
+    const isCoop = this.isRoomCoop();
+
     if (this.activeRightTab === 'teams') {
       const me = this.getMe();
-      const teamsHtml = this.room.formatMeta.teams
-        .map((teamId) => {
-          const members = this.room.players.filter((p) => p.team === teamId);
-          const teamRoutes = Object.values(this.room.teamRoutes[teamId] || {});
-          const activeLinks = teamRoutes.filter((r) => r.linkStatus === 'LINKED' || r.linkStatus === 'PARTIAL');
-          const pendingReleases = teamRoutes.filter((r) => r.linkStatus === 'DEAD_PENDING_RELEASE');
-          const canSwitch = me && me.team !== teamId && this.room.formatMeta.teams.length > 1;
+      const renderPlayerCard = (m) => {
+        const isMe = m.id === this.playerId;
+        const livePartner = !isMe ? this.partnerStates.get(m.id) : null;
+        const effectivePose = isMe ? this.localPose : (livePartner?.pose || m.pose);
+        const sameMapAsMe =
+          !isMe &&
+          this.localPose &&
+          effectivePose &&
+          this.localPose.mapGroup === effectivePose.mapGroup &&
+          this.localPose.mapNum === effectivePose.mapNum;
 
-          return `
-            <section class="team-box">
-              <div class="team-box-header">
-                <h4>
-                  ${this.room.formatMeta.isStoryCoop ? 'Dupla Co-op' : `Time ${teamId}`}
-                  <span class="team-count">(${members.length}/${this.room.formatMeta.perTeam})</span>
-                </h4>
-                ${canSwitch ? `<button class="btn-xs" type="button" data-join-team="${teamId}">Entrar</button>` : ''}
-              </div>
-
-              ${
-                members.length
-                  ? members
-                      .map((m) => {
-                        const isMe = m.id === this.playerId;
-                        const livePartner = !isMe ? this.partnerStates.get(m.id) : null;
-                        const effectivePose = isMe ? this.localPose : (livePartner?.pose || m.pose);
-                        const sameMapAsMe =
-                          !isMe &&
-                          this.localPose &&
-                          effectivePose &&
-                          this.localPose.mapGroup === effectivePose.mapGroup &&
-                          this.localPose.mapNum === effectivePose.mapNum;
-
-                        const badgeCount = livePartner?.badges ?? m.badges ?? 0;
-                        let presenceHtml = '';
-                        if (effectivePose) {
-                          const locName = escapeHtml(this.getRouteNameById(effectivePose.routeId));
-                          const stateClass = effectivePose.inBattle
-                            ? 'presence-battle'
-                            : sameMapAsMe
-                              ? 'presence-same-map'
-                              : '';
-                          const statePrefix = effectivePose.inBattle
-                            ? 'Em batalha'
-                            : sameMapAsMe
-                              ? 'Mesmo mapa'
-                              : 'Explorando';
-                          presenceHtml = `
-                            <div class="player-presence-line">
-                              <span class="${stateClass}">${statePrefix} · ${locName}</span>
-                              ${m.romTitle ? `<span class="mono" style="font-size:10px; color:var(--text-muted);">${escapeHtml(m.romTitle.replace(/^Pokémon\s+/i, ''))}</span>` : ''}
-                            </div>
-                          `;
-                        } else if (m.romTitle) {
-                          presenceHtml = `
-                            <div class="player-presence-line">
-                              <span>Cartucho: ${escapeHtml(m.romTitle)}</span>
-                            </div>
-                          `;
-                        }
-
-                        const partyHtml =
-                          Array.isArray(m.party) && m.party.length
-                            ? `<div class="party-grid">${m.party
-                                .map((p) => {
-                                  const ratio = p.maxHp > 0 ? Math.max(0, Math.min(1, p.hp / p.maxHp)) : 0;
-                                  const hpCls = ratio > 0.5 ? 'hp-high' : ratio > 0.2 ? 'hp-mid' : 'hp-low';
-                                  const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
-                                  return `
-                                    <div class="party-mon-card ${p.hp === 0 ? 'fainted' : ''}">
-                                      <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
-                                      <div class="party-mon-info">
-                                        <div class="party-mon-top">
-                                          <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>
-                                          <span class="party-mon-meta">Lv.${p.level} · ${p.hp}/${p.maxHp}</span>
-                                        </div>
-                                        <div class="hp-track">
-                                          <div class="hp-fill ${hpCls}" style="transform:scaleX(${ratio.toFixed(3)})"></div>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  `;
-                                })
-                                .join('')}</div>`
-                            : '<div class="muted">Aguardando equipe do cartucho...</div>';
-
-                        return `
-                          <div class="player-card ${sameMapAsMe ? 'is-partner-nearby' : ''}">
-                            <div class="player-card-top">
-                              <span class="player-identity">
-                                <span class="status-dot-sm ${m.connected ? 'online' : 'offline'}" aria-hidden="true"></span>
-                                <span>${escapeHtml(m.name)}</span>
-                                ${m.isHost ? '<span class="player-role">Host</span>' : ''}
-                              </span>
-                              <span class="player-badges-meta">${badgeCount}/8 Insígnias</span>
-                            </div>
-                            ${presenceHtml}
-                            ${partyHtml}
-                          </div>
-                        `;
-                      })
-                      .join('')
-                  : '<div class="muted">Aguardando jogadores neste time.</div>'
-              }
-
-              ${
-                pendingReleases.length
-                  ? `<div class="release-warning">Atenção: ${pendingReleases.length} rota(s) aguardando Release obrigatório.</div>`
-                  : ''
-              }
-
-              <div class="team-links-preview">
-                <div class="sub-label">Vínculos Ativos (${activeLinks.length})</div>
-                ${
-                  activeLinks.length
-                    ? activeLinks
-                        .map(
-                          (lk) => `
-                            <div class="link-row">
-                              <strong>${escapeHtml(lk.routeName)}</strong>${lk.syncedNickname ? ` · "${escapeHtml(lk.syncedNickname)}"` : ''}
-                            </div>
-                          `
-                        )
-                        .join('')
-                    : '<div class="muted">Nenhum vínculo formado ainda.</div>'
-                }
-              </div>
-            </section>
+        const badgeCount = livePartner?.badges ?? m.badges ?? 0;
+        let presenceHtml = '';
+        if (effectivePose) {
+          const locName = escapeHtml(this.getRouteNameById(effectivePose.routeId));
+          const stateClass = effectivePose.inBattle
+            ? 'presence-battle'
+            : sameMapAsMe
+              ? 'presence-same-map'
+              : '';
+          const statePrefix = effectivePose.inBattle
+            ? 'Em batalha'
+            : sameMapAsMe
+              ? 'Mesmo mapa'
+              : 'Explorando';
+          presenceHtml = `
+            <div class="player-presence-line">
+              <span class="${stateClass}">${statePrefix} · ${locName}</span>
+              ${m.romTitle ? `<span class="mono" style="font-size:10px; color:var(--text-muted);">${escapeHtml(m.romTitle.replace(/^Pokémon\s+/i, ''))}</span>` : ''}
+            </div>
           `;
-        })
-        .join('');
+        } else if (m.romTitle) {
+          presenceHtml = `
+            <div class="player-presence-line">
+              <span>Cartucho: ${escapeHtml(m.romTitle)}</span>
+            </div>
+          `;
+        }
 
-      container.innerHTML = teamsHtml;
-      container.querySelectorAll('[data-join-team]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.socket.send({ type: 'SWITCH_TEAM', team: btn.dataset.joinTeam });
+        const partyHtml =
+          Array.isArray(m.party) && m.party.length
+            ? `<div class="party-grid">${m.party
+                .map((p) => {
+                  const ratio = p.maxHp > 0 ? Math.max(0, Math.min(1, p.hp / p.maxHp)) : 0;
+                  const hpCls = ratio > 0.5 ? 'hp-high' : ratio > 0.2 ? 'hp-mid' : 'hp-low';
+                  const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
+                  return `
+                    <div class="party-mon-card ${p.hp === 0 ? 'fainted' : ''}">
+                      <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
+                      <div class="party-mon-info">
+                        <div class="party-mon-top">
+                          <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>
+                          <span class="party-mon-meta">Lv.${p.level} · ${p.hp}/${p.maxHp}</span>
+                        </div>
+                        <div class="hp-track">
+                          <div class="hp-fill ${hpCls}" style="transform:scaleX(${ratio.toFixed(3)})"></div>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}</div>`
+            : '<div class="muted">Aguardando equipe do cartucho...</div>';
+
+        return `
+          <div class="player-card ${sameMapAsMe ? 'is-partner-nearby' : ''}">
+            <div class="player-card-top">
+              <span class="player-identity">
+                <span class="status-dot-sm ${m.connected ? 'online' : 'offline'}" aria-hidden="true"></span>
+                <span>${escapeHtml(m.name)}</span>
+                ${m.isHost ? '<span class="player-role">Host</span>' : ''}
+              </span>
+              <span class="player-badges-meta">${badgeCount}/8 Insígnias</span>
+            </div>
+            ${presenceHtml}
+            ${partyHtml}
+          </div>
+        `;
+      };
+
+      const renderGroupBox = ({ title, members, maxCount, routesObj, switchTeamId = null, emptyMsg }) => {
+        const routeList = Object.values(routesObj || {});
+        const activeLinks = routeList.filter((r) => r.linkStatus === 'LINKED' || r.linkStatus === 'PARTIAL');
+        const pendingReleases = routeList.filter((r) => r.linkStatus === 'DEAD_PENDING_RELEASE');
+
+        return `
+          <section class="team-box">
+            <div class="team-box-header">
+              <h4>
+                ${escapeHtml(title)}
+                <span class="team-count">(${members.length}/${maxCount})</span>
+              </h4>
+              ${switchTeamId ? `<button class="btn-xs" type="button" data-join-team="${switchTeamId}">Entrar</button>` : ''}
+            </div>
+
+            ${members.length ? members.map(renderPlayerCard).join('') : `<div class="muted">${escapeHtml(emptyMsg)}</div>`}
+
+            ${
+              pendingReleases.length
+                ? `<div class="release-warning">Atenção: ${pendingReleases.length} rota(s) aguardando Release obrigatório.</div>`
+                : ''
+            }
+
+            <div class="team-links-preview">
+              <div class="sub-label">Vínculos Ativos (${activeLinks.length})</div>
+              ${
+                activeLinks.length
+                  ? activeLinks
+                      .map(
+                        (lk) => `
+                          <div class="link-row">
+                            <strong>${escapeHtml(lk.routeName)}</strong>${lk.syncedNickname ? ` · "${escapeHtml(lk.syncedNickname)}"` : ''}
+                          </div>
+                        `
+                      )
+                      .join('')
+                  : '<div class="muted">Nenhum vínculo formado ainda.</div>'
+              }
+            </div>
+          </section>
+        `;
+      };
+
+      if (isCoop) {
+        const maxPlayers = this.room.formatMeta?.maxPlayers || 2;
+        const coopTitle = maxPlayers === 2 ? 'Dupla Co-op' : 'Grupo Co-op';
+        container.innerHTML = renderGroupBox({
+          title: coopTitle,
+          members: this.room.players,
+          maxCount: maxPlayers,
+          routesObj: this.room.routes || {},
+          emptyMsg: 'Aguardando jogadores na sala.'
         });
-      });
+      } else {
+        const teamsHtml = (this.room.formatMeta?.teams || [])
+          .map((teamId) => {
+            const members = this.room.players.filter((p) => p.team === teamId);
+            const canSwitch = me && me.team !== teamId && (this.room.formatMeta?.teams?.length || 0) > 1;
+            return renderGroupBox({
+              title: `Time ${teamId}`,
+              members,
+              maxCount: this.room.formatMeta.perTeam,
+              routesObj: this.room.teamRoutes?.[teamId] || {},
+              switchTeamId: canSwitch ? teamId : null,
+              emptyMsg: 'Aguardando jogadores neste time.'
+            });
+          })
+          .join('');
+
+        container.innerHTML = teamsHtml;
+        container.querySelectorAll('[data-join-team]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.socket.send({ type: 'SWITCH_TEAM', team: btn.dataset.joinTeam });
+          });
+        });
+      }
     } else if (this.activeRightTab === 'rules') {
       const me = this.getMe();
       const isHost = Boolean(me?.isHost);
@@ -1191,7 +1355,7 @@ class SoulLinkApp {
               <label class="rule-toggle-card">
                 <div class="rule-info">
                   <strong>${r.title}</strong>
-                  <span class="muted">${r.desc}</span>
+                  <span class="muted">${isCoop && r.coopDesc ? r.coopDesc : r.desc}</span>
                 </div>
                 <input type="checkbox" data-live-rule="${r.key}" ${this.room.rules[r.key] ? 'checked' : ''} ${
                   isHost ? '' : 'disabled'

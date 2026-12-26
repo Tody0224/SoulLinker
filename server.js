@@ -26,14 +26,29 @@ const MIME_TYPES = {
 };
 
 const FORMAT_META = {
-  'coop2_story': { label: 'História Co-op em Dupla (2 Jogadores)', teams: ['A'], perTeam: 2, isStoryCoop: true },
-  '2v2': { label: '2v2 (2 Duplas)', teams: ['A', 'B'], perTeam: 2 },
-  '2v2v2': { label: '2v2v2 (3 Duplas)', teams: ['A', 'B', 'C'], perTeam: 2 },
-  '3v3': { label: '3v3 (2 Trios)', teams: ['A', 'B'], perTeam: 3 },
-  'coop2': { label: 'Cooperativo 2 Jogadores', teams: ['A'], perTeam: 2 },
-  'coop3': { label: 'Cooperativo 3 Jogadores', teams: ['A'], perTeam: 3 },
-  'coop4': { label: 'Cooperativo 4 Jogadores (Sem Competição)', teams: ['A'], perTeam: 4 }
+  'coop2_story': { label: 'História Co-op em Dupla (2 Jogadores)', isCoop: true, isStoryCoop: true, maxPlayers: 2, teams: [] },
+  '2v2': { label: '2v2 (2 Duplas)', isCoop: false, teams: ['A', 'B'], perTeam: 2, maxPlayers: 4 },
+  '2v2v2': { label: '2v2v2 (3 Duplas)', isCoop: false, teams: ['A', 'B', 'C'], perTeam: 2, maxPlayers: 6 },
+  '3v3': { label: '3v3 (2 Trios)', isCoop: false, teams: ['A', 'B'], perTeam: 3, maxPlayers: 6 },
+  'coop2': { label: 'Cooperativo 2 Jogadores', isCoop: true, maxPlayers: 2, teams: [] },
+  'coop3': { label: 'Cooperativo 3 Jogadores', isCoop: true, maxPlayers: 3, teams: [] },
+  'coop4': { label: 'Cooperativo 4 Jogadores', isCoop: true, maxPlayers: 4, teams: [] }
 };
+
+function isCoopRoom(room) {
+  return Boolean(room?.formatMeta?.isCoop);
+}
+
+function getRouteBag(room, player) {
+  if (!room) return null;
+  if (isCoopRoom(room)) return room.routes;
+  return room.teamRoutes?.[player?.team] || null;
+}
+
+function isSameGroup(room, playerA, playerB) {
+  if (isCoopRoom(room)) return true;
+  return Boolean(playerA?.team && playerA.team === playerB?.team);
+}
 
 const DEFAULT_RULES = {
   forceSetMode: true,
@@ -143,14 +158,21 @@ function getOrCreateRoom(roomId, options = {}) {
     return r;
   }
 
-  const format = FORMAT_META[options.format] ? options.format : 'coop4';
+  const format = FORMAT_META[options.format] ? options.format : 'coop2_story';
   const formatMeta = FORMAT_META[format];
+  const isCoop = Boolean(formatMeta.isCoop);
   const gameVersion = options.gameVersion === 'firered' ? 'firered' : 'emerald';
   const passwordHash = options.password ? crypto.createHash('sha256').update(String(options.password)).digest('hex') : null;
 
-  const teamRoutes = {};
-  for (const t of formatMeta.teams) {
-    teamRoutes[t] = {};
+  let teamRoutes = null;
+  let routes = null;
+  if (isCoop) {
+    routes = {};
+  } else {
+    teamRoutes = {};
+    for (const t of formatMeta.teams) {
+      teamRoutes[t] = {};
+    }
   }
 
   const room = {
@@ -158,10 +180,12 @@ function getOrCreateRoom(roomId, options = {}) {
     displayName: rawId,
     format,
     formatMeta,
+    isCoop,
     gameVersion,
     passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
     players: [],
+    routes,
     teamRoutes,
     auditLog: []
   };
@@ -182,33 +206,40 @@ function addAudit(room, severity, message) {
 }
 
 function serializeRoom(room) {
+  const isCoop = isCoopRoom(room);
   return {
     id: room.id,
     displayName: room.displayName || room.id,
     format: room.format,
     formatMeta: room.formatMeta,
+    isCoop,
     gameVersion: room.gameVersion,
     rules: room.rules,
-    players: room.players.map((p) => ({
-      id: p.id,
-      name: p.name,
-      team: p.team,
-      isHost: p.isHost,
-      connected: p.connected,
-      romHash: p.romHash,
-      romTitle: p.romTitle || null,
-      badges: p.badges || 0,
-      pose: p.pose
-        ? {
-            mapGroup: p.pose.mapGroup,
-            mapNum: p.pose.mapNum,
-            routeId: p.pose.routeId,
-            inBattle: Boolean(p.pose.inBattle)
-          }
-        : null,
-      party: p.party
-    })),
-    teamRoutes: room.teamRoutes,
+    players: room.players.map((p) => {
+      const base = {
+        id: p.id,
+        name: p.name,
+        isHost: p.isHost,
+        connected: p.connected,
+        romHash: p.romHash,
+        romTitle: p.romTitle || null,
+        badges: p.badges || 0,
+        pose: p.pose
+          ? {
+              mapGroup: p.pose.mapGroup,
+              mapNum: p.pose.mapNum,
+              routeId: p.pose.routeId,
+              inBattle: Boolean(p.pose.inBattle)
+            }
+          : null,
+        party: p.party
+      };
+      if (!isCoop) {
+        base.team = p.team;
+      }
+      return base;
+    }),
+    ...(isCoop ? { routes: room.routes } : { teamRoutes: room.teamRoutes }),
     auditLog: room.auditLog
   };
 }
@@ -234,6 +265,7 @@ function broadcastRoom(room, event = null) {
 }
 
 function pickAvailableTeam(room, requestedTeam) {
+  if (isCoopRoom(room)) return null;
   const validTeams = room.formatMeta.teams;
   const maxPerTeam = room.formatMeta.perTeam;
 
@@ -290,15 +322,26 @@ wss.on('connection', (ws) => {
         player.connected = true;
         player.ws = ws;
       } else {
-        const chosenTeam = pickAvailableTeam(room, msg.team);
-        if (!chosenTeam) {
-          sendJson(ws, { type: 'ERROR', message: 'Esta sala já atingiu o limite máximo de jogadores.' });
-          return;
+        const isCoop = isCoopRoom(room);
+        let chosenTeam = null;
+
+        if (isCoop) {
+          if (room.players.length >= room.formatMeta.maxPlayers) {
+            sendJson(ws, { type: 'ERROR', message: 'Esta sala já atingiu o limite máximo de jogadores.' });
+            return;
+          }
+        } else {
+          chosenTeam = pickAvailableTeam(room, msg.team);
+          if (!chosenTeam) {
+            sendJson(ws, { type: 'ERROR', message: 'Esta sala já atingiu o limite máximo de jogadores.' });
+            return;
+          }
         }
+
         player = {
           id: playerId,
           name: playerName,
-          team: chosenTeam,
+          ...(isCoop ? {} : { team: chosenTeam }),
           isHost: room.players.length === 0,
           connected: true,
           romHash: null,
@@ -309,7 +352,11 @@ wss.on('connection', (ws) => {
           ws
         };
         room.players.push(player);
-        addAudit(room, 'INFO', `${player.name} entrou na sala no Time ${player.team}.`);
+        addAudit(
+          room,
+          'INFO',
+          isCoop ? `${player.name} entrou na sala.` : `${player.name} entrou na sala no Time ${player.team}.`
+        );
       }
 
       currentRoom = room;
@@ -323,6 +370,7 @@ wss.on('connection', (ws) => {
     const player = currentPlayer;
 
     if (msg.type === 'SWITCH_TEAM') {
+      if (isCoopRoom(room)) return;
       const targetTeam = msg.team;
       if (!room.formatMeta.teams.includes(targetTeam) || targetTeam === player.team) return;
 
@@ -412,18 +460,22 @@ wss.on('connection', (ws) => {
         }
       }
 
-      const relayPayload = JSON.stringify({
+      const isCoop = isCoopRoom(room);
+      const relayObj = {
         type: 'PARTNER_POS',
         playerId: player.id,
         playerName: player.name,
-        team: player.team,
         pose: sanitizedPose,
         badges: player.badges || 0
-      });
+      };
+      if (!isCoop) {
+        relayObj.team = player.team;
+      }
+      const relayPayload = JSON.stringify(relayObj);
 
-      for (const teammate of room.players) {
-        if (teammate.team === player.team && teammate.id !== player.id && teammate.ws && teammate.ws.readyState === 1) {
-          teammate.ws.send(relayPayload);
+      for (const peer of room.players) {
+        if (isSameGroup(room, peer, player) && peer.id !== player.id && peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(relayPayload);
         }
       }
 
@@ -434,12 +486,13 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'ROUTE_ENCOUNTER') {
+      const isCoop = isCoopRoom(room);
       const routeId = Number(msg.routeId);
       const routeName = String(msg.routeName || `Rota #${routeId}`);
-      const teamBag = room.teamRoutes[player.team];
-      if (!teamBag) return;
+      const routeBag = getRouteBag(room, player);
+      if (!routeBag) return;
 
-      let record = teamBag[routeId];
+      let record = routeBag[routeId];
 
       if (
         room.rules.firstEncounterOnly &&
@@ -451,20 +504,24 @@ wss.on('connection', (ws) => {
       ) {
         sendJson(ws, {
           type: 'ERROR',
-          message: `1º Encontro: ${routeName} já foi utilizada ou bloqueada para o Time ${player.team}.`
+          message: isCoop
+            ? `1º Encontro: ${routeName} já foi utilizada ou bloqueada nesta sala.`
+            : `1º Encontro: ${routeName} já foi utilizada ou bloqueada para o Time ${player.team}.`
         });
         return;
       }
 
       if (msg.status === 'CAPTURED' && msg.pokemon && room.rules.dupesClause) {
-        const isDupe = Object.values(teamBag).some(
+        const isDupe = Object.values(routeBag).some(
           (r) =>
             r.routeId !== routeId &&
             r.linkStatus !== 'RELEASED' &&
             Object.values(r.members).some((m) => m.pokemon && m.pokemon.speciesId === msg.pokemon.speciesId)
         );
         if (isDupe) {
-          const detail = `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName} (Time ${player.team}).`;
+          const detail = isCoop
+            ? `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName}.`
+            : `Dupes Clause: ${msg.pokemon.speciesName} repetido na ${routeName} (Time ${player.team}).`;
           addAudit(room, 'VIOLATION', `${player.name}: ${detail}`);
           broadcastRoom(room, { type: 'VIOLATION_ALERT', player: player.name, detail });
           return;
@@ -479,7 +536,7 @@ wss.on('connection', (ws) => {
           syncedNickname: null,
           members: {}
         };
-        teamBag[routeId] = record;
+        routeBag[routeId] = record;
       }
 
       record.members[player.id] = {
@@ -491,7 +548,13 @@ wss.on('connection', (ws) => {
 
       if (msg.status === 'FAILED') {
         record.linkStatus = 'FAILED';
-        addAudit(room, 'DEATH', `${player.name} falhou o encontro em ${routeName} (Time ${player.team}).`);
+        addAudit(
+          room,
+          'DEATH',
+          isCoop
+            ? `${player.name} falhou o encontro em ${routeName}.`
+            : `${player.name} falhou o encontro em ${routeName} (Time ${player.team}).`
+        );
         broadcastRoom(room);
         return;
       }
@@ -513,17 +576,18 @@ wss.on('connection', (ws) => {
           });
         }
 
-        const teamPlayers = room.players.filter((p) => p.team === player.team);
-        const targetCount = Math.max(2, teamPlayers.length);
+        const groupPlayers = room.players.filter((p) => isSameGroup(room, p, player));
+        const targetCount = Math.max(2, groupPlayers.length);
         const capturedCount = Object.values(record.members).filter((m) => m.status === 'CAPTURED').length;
 
         record.linkStatus = capturedCount >= targetCount ? 'LINKED' : 'PARTIAL';
 
+        const linkSuffix = isCoop ? '' : ` (Time ${player.team})`;
         addAudit(
           room,
           record.linkStatus === 'LINKED' ? 'LINK' : 'CAPTURE',
           record.linkStatus === 'LINKED'
-            ? `Soul Link formado em ${routeName} (Time ${player.team}) — "${record.syncedNickname}"!`
+            ? `Soul Link formado em ${routeName}${linkSuffix} — "${record.syncedNickname}"!`
             : `${player.name} capturou ${msg.pokemon.nickname || msg.pokemon.speciesName} em ${routeName}.`
         );
         broadcastRoom(room);
@@ -533,7 +597,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'NICKNAME_SET') {
       const routeId = Number(msg.routeId);
-      const record = room.teamRoutes[player.team]?.[routeId];
+      const record = getRouteBag(room, player)?.[routeId];
       if (!record || !msg.nickname) return;
 
       record.syncedNickname = msg.nickname;
@@ -542,9 +606,9 @@ wss.on('connection', (ws) => {
       }
 
       if (room.rules.syncNicknames) {
-        for (const teammate of room.players) {
-          if (teammate.team === player.team && teammate.id !== player.id) {
-            sendJson(teammate.ws, {
+        for (const peer of room.players) {
+          if (isSameGroup(room, peer, player) && peer.id !== player.id) {
+            sendJson(peer.ws, {
               type: 'ENFORCE_NICKNAME',
               routeId,
               pid: null,
@@ -560,8 +624,9 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'POKEMON_FAINTED') {
+      const isCoop = isCoopRoom(room);
       const routeId = Number(msg.routeId);
-      const record = room.teamRoutes[player.team]?.[routeId];
+      const record = getRouteBag(room, player)?.[routeId];
       const victimName = msg.nickname || msg.speciesName || 'Pokémon';
 
       if (record) {
@@ -570,9 +635,9 @@ wss.on('connection', (ws) => {
         }
         if (room.rules.permadeathSyncRelease) {
           record.linkStatus = 'DEAD_PENDING_RELEASE';
-          for (const teammate of room.players) {
-            if (teammate.team === player.team) {
-              sendJson(teammate.ws, {
+          for (const peer of room.players) {
+            if (isSameGroup(room, peer, player)) {
+              sendJson(peer.ws, {
                 type: 'MANDATORY_RELEASE',
                 routeId,
                 routeName: record.routeName,
@@ -587,7 +652,9 @@ wss.on('connection', (ws) => {
       addAudit(
         room,
         'DEATH',
-        `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!`
+        isCoop
+          ? `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}!`
+          : `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!`
       );
       broadcastRoom(room);
       return;
@@ -595,7 +662,7 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'POKEMON_RELEASED') {
       const routeId = Number(msg.routeId);
-      const record = room.teamRoutes[player.team]?.[routeId];
+      const record = getRouteBag(room, player)?.[routeId];
       if (record && record.members[player.id]) {
         record.members[player.id].released = true;
         const capturedMembers = Object.values(record.members).filter((m) => m.status === 'CAPTURED');
@@ -632,9 +699,9 @@ wss.on('connection', (ws) => {
         type: 'PARTNER_LEFT',
         playerId: currentPlayer.id
       });
-      for (const teammate of currentRoom.players) {
-        if (teammate.team === currentPlayer.team && teammate.id !== currentPlayer.id && teammate.ws && teammate.ws.readyState === 1) {
-          teammate.ws.send(leftPayload);
+      for (const peer of currentRoom.players) {
+        if (isSameGroup(currentRoom, peer, currentPlayer) && peer.id !== currentPlayer.id && peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(leftPayload);
         }
       }
       broadcastRoom(currentRoom);
@@ -642,6 +709,21 @@ wss.on('connection', (ws) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[Emerald Soul Link] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
-});
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Soulinker] Web Server rodando na porta ${PORT} (WASM Ready: ${checkWasmCoreAvailable()})`);
+  });
+}
+
+module.exports = {
+  server,
+  wss,
+  rooms,
+  FORMAT_META,
+  isCoopRoom,
+  getRouteBag,
+  isSameGroup,
+  getOrCreateRoom,
+  serializeRoom,
+  pickAvailableTeam
+};
