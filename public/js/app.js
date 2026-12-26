@@ -146,6 +146,7 @@ class SoulLinkApp {
       document.getElementById('nds-screen-top'),
       document.getElementById('nds-screen-bottom'),
       {
+        onFastForwardChange: (speed) => this.updateFastForwardUi(speed),
         onVolumeChange: (volume, muted) => this.updateVolumeUi(volume, muted),
         onKeymapChange: () => {},
         onPauseChange: (paused) => this.updateNdsPauseUi(paused),
@@ -386,6 +387,9 @@ class SoulLinkApp {
     }
     if (this.ndsBridge) {
       this.ndsBridge.keyboardActive = isNds;
+      if (!isNds && this.ndsBridge.fastForwardSpeed > 1) {
+        this.ndsBridge.setFastForward(1);
+      }
     }
 
     document.getElementById('gba-shell')?.classList.toggle('hidden', isNds);
@@ -393,7 +397,7 @@ class SoulLinkApp {
     document.getElementById('touch-gamepad')?.setAttribute('data-console', isNds ? 'nds' : 'gba');
     this.touchGamepad?.releaseAll();
 
-    document.getElementById('ff-control-group')?.classList.toggle('hidden', isNds);
+    document.getElementById('ff-control-group')?.classList.remove('hidden');
     document.getElementById('toggle-coop-overlay-btn')?.classList.toggle('hidden', isNds);
     document.getElementById('nds-layout-btn')?.classList.toggle('hidden', !isNds);
     document.getElementById('nds-pause-btn')?.classList.toggle('hidden', !isNds);
@@ -877,22 +881,26 @@ class SoulLinkApp {
     const ffSpeedSelect = document.getElementById('ff-speed-select');
 
     ffToggleBtn.addEventListener('click', () => {
-      if (this.bridge.fastForwardSpeed > 1) {
-        this.bridge.setFastForward(1);
+      const activeBridge = this.getActiveBridge();
+      if (!activeBridge) return;
+      if (activeBridge.fastForwardSpeed > 1) {
+        activeBridge.setFastForward(1);
       } else {
         const chosen = Number(ffSpeedSelect.value) || 3;
-        this.bridge.setFastForward(chosen);
+        activeBridge.setFastForward(chosen);
       }
-      this.bridge.canvas?.focus();
+      activeBridge.canvas?.focus();
     });
 
     ffSpeedSelect.addEventListener('change', () => {
+      const activeBridge = this.getActiveBridge();
+      if (!activeBridge) return;
       const chosen = Number(ffSpeedSelect.value) || 3;
-      this.bridge.preferredFastForwardSpeed = chosen;
-      if (this.bridge.fastForwardSpeed > 1) {
-        this.bridge.setFastForward(chosen);
+      activeBridge.preferredFastForwardSpeed = chosen;
+      if (activeBridge.fastForwardSpeed > 1) {
+        activeBridge.setFastForward(chosen);
       }
-      this.bridge.canvas?.focus();
+      activeBridge.canvas?.focus();
     });
 
     const shaderSelect = document.getElementById('shader-select');

@@ -10,6 +10,7 @@
  */
 
 import { formatKeyLabel } from './mgba-bridge.js';
+import { notifyDisplayShaderFrame } from './display-shader.js';
 
 export const NDS_SCREEN_WIDTH = 256;
 export const NDS_SCREEN_HEIGHT = 192;
@@ -399,11 +400,16 @@ export class NdsBridge {
     this.gainNode = null;
 
     // Callbacks
+    this.onFastForwardChange = options.onFastForwardChange || (() => {});
     this.onVolumeChange = options.onVolumeChange || (() => {});
     this.onKeymapChange = options.onKeymapChange || (() => {});
     this.onPauseChange = options.onPauseChange || (() => {});
     this.onTouchRipple = options.onTouchRipple || (() => {});
     this.onStatusChange = options.onStatusChange || (() => {});
+
+    // Velocidade / Fast-Forward (1x = normal, 2x/3x/4x = turbo com skip de render intermediário)
+    this.fastForwardSpeed = 1;
+    this.preferredFastForwardSpeed = 3;
 
     // Volume compartilhado com o controle global
     const savedVol = parseFloat(localStorage.getItem(STORAGE_VOLUME_KEY));
@@ -876,6 +882,20 @@ export class NdsBridge {
     };
   }
 
+  setFastForward(speed) {
+    const num = Math.max(1, Math.min(4, Math.round(Number(speed) || 1)));
+    this.fastForwardSpeed = num;
+    if (num > 1) {
+      this.preferredFastForwardSpeed = num;
+      this.workletNode?.port.postMessage('clear');
+    } else {
+      this._lastFrameTime = performance.now();
+      this._frameAccumulator = 0;
+    }
+    this.onFastForwardChange(this.fastForwardSpeed);
+    return this.fastForwardSpeed;
+  }
+
   startLoop() {
     this.stopLoop();
     this._lastFrameTime = performance.now();
@@ -889,16 +909,39 @@ export class NdsBridge {
         return;
       }
 
-      const elapsed = Math.min(50, Math.max(0, now - this._lastFrameTime));
+      const elapsed = Math.min(80, Math.max(0, now - this._lastFrameTime));
       this._lastFrameTime = now;
       this._frameAccumulator += elapsed;
 
-      if (this._frameAccumulator < FRAME_MS * 0.85) return;
-      this._frameAccumulator = Math.min(this._frameAccumulator - FRAME_MS, FRAME_MS);
+      const ff = this.fastForwardSpeed || 1;
+      if (ff === 1) {
+        if (this._frameAccumulator < FRAME_MS * 0.85) return;
+      }
 
       try {
         const keyMask = buildKeyMaskFromSet(this._activePressedButtons);
-        this.module._runFrame(1, keyMask, this._touched ? 1 : 0, this._touchX, this._touchY);
+        const touchFlag = this._touched ? 1 : 0;
+
+        if (ff > 1) {
+          // Modo Fast-Forward: pula renderização nos frames intermediários para máximo ganho de velocidade
+          for (let i = 0; i < ff - 1; i++) {
+            this.module._runFrame(0, keyMask, touchFlag, this._touchX, this._touchY);
+          }
+          this.module._runFrame(1, keyMask, touchFlag, this._touchX, this._touchY);
+          this._frameAccumulator = 0;
+          this._frameCounter += ff;
+        } else {
+          // Frameskip leve (máx. 1 frame lógico pulado) mantém tempo real mesmo em celulares mais modestos
+          const behind = this._frameAccumulator >= FRAME_MS * 1.9;
+          if (behind) {
+            this.module._runFrame(0, keyMask, touchFlag, this._touchX, this._touchY);
+            this._frameAccumulator -= FRAME_MS;
+            this._frameCounter++;
+          }
+          this.module._runFrame(1, keyMask, touchFlag, this._touchX, this._touchY);
+          this._frameAccumulator = Math.min(this._frameAccumulator - FRAME_MS, FRAME_MS);
+          this._frameCounter++;
+        }
 
         this._refreshHeapViews();
         if (this.topCtx && this._topImageData) {
@@ -907,15 +950,18 @@ export class NdsBridge {
         if (this.bottomCtx && this._bottomImageData) {
           this.bottomCtx.putImageData(this._bottomImageData, 0, 0);
         }
+        notifyDisplayShaderFrame();
 
-        const samples = this.module._fillAudioBuffer(4096);
-        if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
-          const chunk = this._audioInt16View.slice(0, samples * 2);
-          this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+        // Em 1x envia áudio normal; em FF pula o buffer para evitar chiado e poupar CPU
+        if (ff === 1) {
+          const samples = this.module._fillAudioBuffer(4096);
+          if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
+            const chunk = this._audioInt16View.slice(0, samples * 2);
+            this.workletNode.port.postMessage(chunk, [chunk.buffer]);
+          }
         }
 
         // Auto-save silencioso quando o jogo grava no cartucho
-        this._frameCounter++;
         if ((this._frameCounter & 15) === 0) {
           const flag = this.module._savUpdateChangeFlag();
           if (flag === 0 && this._prevSaveFlag === 1) {
@@ -1023,6 +1069,8 @@ export class NdsBridge {
     this.stopSafely();
     this.romLoaded = false;
     this.paused = false;
+    this.fastForwardSpeed = 1;
+    this.onFastForwardChange(1);
     this.romName = null;
     this.romHash = null;
     this.romHeader = null;

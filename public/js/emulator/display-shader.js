@@ -478,13 +478,23 @@ class SingleCanvasShaderPass {
       return false;
     }
 
-    const rect = srcCanvas.getBoundingClientRect();
+    // Cache de tamanho evita forced reflow (getBoundingClientRect) a cada frame no celular
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!this._cachedRect || now - (this._rectStamp || 0) > 600) {
+      this._cachedRect = srcCanvas.getBoundingClientRect();
+      this._rectStamp = now;
+    }
+    const rect = this._cachedRect;
     if (rect.width < 4 || rect.height < 4) {
       this.hide();
       return false;
     }
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMobileNds =
+      typeof window !== 'undefined' &&
+      window.innerWidth <= 900 &&
+      (this.targetId === 'nds-screen-top' || this.targetId === 'nds-screen-bottom');
+    const dpr = isMobileNds ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     const outW = Math.max(1, Math.round(rect.width * dpr));
     const outH = Math.max(1, Math.round(rect.height * dpr));
     if (this.overlay.width !== outW || this.overlay.height !== outH) {
@@ -516,6 +526,11 @@ class SingleCanvasShaderPass {
     return true;
   }
 
+  invalidateRect() {
+    this._cachedRect = null;
+    this._rectStamp = 0;
+  }
+
   dispose() {
     if (this.gl) {
       if (this.texture) this.gl.deleteTexture(this.texture);
@@ -542,6 +557,18 @@ class ShaderPipelineManager {
     this.colorStrength = 1.0;
     this.activeConsole = 'gba';
     this.running = false;
+    if (typeof window !== 'undefined') {
+      this._boundInvalidate = () => {
+        this.passes.gba.invalidateRect();
+        this.passes.ndsTop.invalidateRect();
+        this.passes.ndsBottom.invalidateRect();
+        if (this.mode !== 0 || this.colorStrength > 0.001) {
+          this.renderFrame();
+        }
+      };
+      window.addEventListener('resize', this._boundInvalidate, { passive: true });
+      window.addEventListener('orientationchange', this._boundInvalidate, { passive: true });
+    }
   }
 
   update({ mode, colorCorrection, consoleMode }) {
@@ -549,10 +576,21 @@ class ShaderPipelineManager {
     this.activeConsole = consoleMode === 'nds' ? 'nds' : 'gba';
     this.colorStrength = colorCorrection ? (this.activeConsole === 'nds' ? 0.45 : 1.0) : 0.0;
 
-    const needsLoop = this.mode !== 0 || this.colorStrength > 0.001;
-    if (!needsLoop) {
+    this.passes.gba.invalidateRect();
+    this.passes.ndsTop.invalidateRect();
+    this.passes.ndsBottom.invalidateRect();
+
+    const needsShader = this.mode !== 0 || this.colorStrength > 0.001;
+    if (!needsShader) {
       this.stop();
       this.hideAll();
+      return;
+    }
+
+    // No Nintendo DS o loop do emulador já chama notifyDisplayShaderFrame() a cada frame real
+    if (this.activeConsole === 'nds') {
+      this.stop();
+      this.renderFrame();
       return;
     }
 
@@ -581,6 +619,13 @@ class ShaderPipelineManager {
     }
   }
 
+  notifyFrame() {
+    if (this.mode === 0 && this.colorStrength <= 0.001) return;
+    if (this.activeConsole === 'nds') {
+      this.renderFrame();
+    }
+  }
+
   start() {
     if (this.running || typeof requestAnimationFrame === 'undefined') return;
     this.running = true;
@@ -602,6 +647,10 @@ class ShaderPipelineManager {
 
   dispose() {
     this.stop();
+    if (typeof window !== 'undefined' && this._boundInvalidate) {
+      window.removeEventListener('resize', this._boundInvalidate);
+      window.removeEventListener('orientationchange', this._boundInvalidate);
+    }
     this.passes.gba.dispose();
     this.passes.ndsTop.dispose();
     this.passes.ndsBottom.dispose();
@@ -614,6 +663,15 @@ function getPipeline() {
     _sharedPipeline = new ShaderPipelineManager();
   }
   return _sharedPipeline;
+}
+
+/**
+ * Redesenha o overlay WebGL apenas quando o emulador entrega um novo frame real.
+ */
+export function notifyDisplayShaderFrame() {
+  if (_sharedPipeline) {
+    _sharedPipeline.notifyFrame();
+  }
 }
 
 /**

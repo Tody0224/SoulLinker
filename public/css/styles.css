@@ -3120,22 +3120,32 @@ select option {
     align-items: center;
   }
 
-  /* Barra de ferramentas do emulador também retrátil na parte inferior */
+  /* Barra de ferramentas do emulador centralizada no overlay do menu mobile */
   .emu-toolbar {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: 50%;
+    top: 50%;
+    right: auto;
+    bottom: auto;
+    width: min(360px, calc(100vw - 28px));
+    max-height: calc(100dvh - 140px);
     height: auto;
-    min-height: 52px;
-    padding: 8px 10px max(8px, env(safe-area-inset-bottom));
+    min-height: 0;
+    padding: 18px 14px;
+    border-radius: 18px;
+    border: 1px solid var(--border-strong);
+    background: rgba(14, 16, 36, 0.9);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
     z-index: 75;
-    justify-content: flex-start;
-    overflow-x: auto;
-    scrollbar-width: none;
-    transform: translateY(115%);
-    transition: transform 0.22s var(--ease-out);
-    box-shadow: 0 -12px 30px rgba(3, 3, 14, 0.72);
+    justify-content: center;
+    overflow-y: auto;
+    overflow-x: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, -46%) scale(0.96);
+    transition: opacity 0.2s var(--ease-out), transform 0.22s var(--ease-out);
+    box-shadow: 0 24px 60px rgba(3, 3, 14, 0.72);
   }
 
   .emu-toolbar::-webkit-scrollbar {
@@ -3143,20 +3153,35 @@ select option {
   }
 
   body.mobile-chrome-open .emu-toolbar {
-    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+    transform: translate(-50%, -50%) scale(1);
   }
 
   .emu-toolbar-group {
     margin: 0 auto;
-    gap: 6px;
-    flex-wrap: nowrap;
+    width: 100%;
+    gap: 10px 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .emu-toolbar .volume-control-group {
+    width: 100%;
+    justify-content: center;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .dropdown-menu {
     position: fixed;
-    bottom: 62px;
-    right: 12px;
-    z-index: 90;
+    left: 50%;
+    top: calc(50% + 92px);
+    right: auto;
+    bottom: auto;
+    transform: translateX(-50%);
+    z-index: 95;
   }
 
   /* Palco do console em modo retrato (tela maximizada no topo + pad embaixo) */
