@@ -123,14 +123,16 @@
             <div class="gba-viewport">
               <canvas id="gba-screen" width="240" height="160" tabindex="0" data-testid="gba-screen"></canvas>
               <canvas id="coop-overlay" width="240" height="160" data-testid="coop-overlay" aria-hidden="true"></canvas>
+              <canvas id="coop-battle-screen" width="240" height="160" class="coop-battle-screen hidden" data-testid="coop-battle-screen"></canvas>
+              <div id="coop-battle-turn-banner" class="coop-battle-turn-banner hidden" role="status" aria-live="polite"></div>
 
               <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward ativo">FF 3x</div>
 
               <div id="rom-overlay" class="rom-overlay">
                 <div class="rom-card">
                   <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-                  <h2>Carregar ROM de Pokémon (.gba)</h2>
-                  <p>Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.</p>
+                  <h2 id="gba-rom-overlay-title">Carregar ROM de Pokémon (.gba)</h2>
+                  <p id="gba-rom-overlay-desc">Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.</p>
                   <input id="rom-file-input" type="file" accept=".gba" hidden />
                   <input id="sav-file-input" type="file" accept=".sav" hidden />
                   <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
@@ -175,6 +177,7 @@
               </div>
               <div class="nds-lens-footer">
                 <span class="nds-wordmark">NINTENDO <em>DS</em></span>
+                <span id="nds-coop-hud-status" class="coop-hud-status hidden"></span>
               </div>
             </div>
 
@@ -239,8 +242,8 @@
           <div id="nds-rom-overlay" class="rom-overlay nds-rom-overlay">
             <div class="rom-card">
               <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-              <h2>Carregar ROM de Pokémon (.nds)</h2>
-              <p>Escolha seu arquivo .nds (Black, White, Black 2 ou White 2) para jogar com duas telas e toque.</p>
+              <h2 id="nds-rom-overlay-title">Carregar ROM de Pokémon (.nds)</h2>
+              <p id="nds-rom-overlay-desc">Escolha seu arquivo .nds (Black, White, Black 2 ou White 2) para jogar com duas telas e toque.</p>
               <input id="nds-rom-file-input" type="file" accept=".nds" hidden />
               <input id="nds-sav-file-input" type="file" accept=".sav,.dsv" hidden />
               <p id="nds-randomizer-note" class="rom-randomizer-note hidden"></p>
@@ -321,6 +324,10 @@
 
           <button id="toggle-coop-overlay-btn" class="btn-xs btn-coop-toggle active" type="button" title="Exibir ou ocultar o parceiro sobre o mapa">
             Parceiro: Visível
+          </button>
+
+          <button id="coop-arm-battle-btn" class="btn-xs btn-coop-arm hidden" type="button" title="Juntar seu time com o do parceiro para a próxima Batalha em Dupla (F2)">
+            Batalha em Dupla
           </button>
 
           <div class="volume-control-group" title="Volume">

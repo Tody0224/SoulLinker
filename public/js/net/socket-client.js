@@ -42,6 +42,32 @@ export class SoulLinkSocketClient {
           this.handlers.onRoomDeleted(msg);
         } else if (msg.type === 'MY_ROOMS_LIST' && this.handlers.onMyRoomsList) {
           this.handlers.onMyRoomsList(Array.isArray(msg.rooms) ? msg.rooms : []);
+        } else if (msg.type === 'COOP_FRAME' && this.handlers.onCoopFrame) {
+          this.handlers.onCoopFrame(msg);
+        } else if (msg.type === 'COOP_STREAM_ENDED' && this.handlers.onCoopStreamEnded) {
+          this.handlers.onCoopStreamEnded(msg);
+        } else if (msg.type === 'COOP_REMOTE_INPUT' && this.handlers.onCoopRemoteInput) {
+          this.handlers.onCoopRemoteInput(msg);
+        } else if (msg.type === 'COOP_REMOTE_TOUCH' && this.handlers.onCoopRemoteTouch) {
+          this.handlers.onCoopRemoteTouch(msg);
+        } else if (msg.type === 'COOP_RELEASE_ALL' && this.handlers.onCoopReleaseAll) {
+          this.handlers.onCoopReleaseAll(msg);
+        } else if (msg.type === 'PARTNER_PARTY_SYNC' && this.handlers.onPartnerPartySync) {
+          this.handlers.onPartnerPartySync(msg);
+        } else if (msg.type === 'COOP_STORY_PROGRESS' && this.handlers.onCoopStoryProgress) {
+          this.handlers.onCoopStoryProgress(msg);
+        } else if (msg.type === 'COOP_BATTLE_ARMED' && this.handlers.onCoopBattleArmed) {
+          this.handlers.onCoopBattleArmed(msg);
+        } else if (msg.type === 'COOP_BATTLE_STARTED' && this.handlers.onCoopBattleStarted) {
+          this.handlers.onCoopBattleStarted(msg);
+        } else if (msg.type === 'COOP_BATTLE_TURN_UPDATE' && this.handlers.onCoopBattleTurnUpdate) {
+          this.handlers.onCoopBattleTurnUpdate(msg);
+        } else if (msg.type === 'COOP_BATTLE_FRAME' && this.handlers.onCoopBattleFrame) {
+          this.handlers.onCoopBattleFrame(msg);
+        } else if (msg.type === 'COOP_BATTLE_REMOTE_INPUT' && this.handlers.onCoopBattleRemoteInput) {
+          this.handlers.onCoopBattleRemoteInput(msg);
+        } else if (msg.type === 'COOP_BATTLE_SYNC_BACK' && this.handlers.onCoopBattleSyncBack) {
+          this.handlers.onCoopBattleSyncBack(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
             this.lastJoinPayload = null;

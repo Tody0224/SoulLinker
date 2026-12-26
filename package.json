@@ -6,7 +6,7 @@
   "scripts": {
     "postinstall": "node scripts/setup-mgba.js",
     "build": "node scripts/setup-mgba.js",
-    "lint": "node -c server.js && node -c db.js && node -c auth.js && node -c scripts/setup-mgba.js && node -c public/js/app.js && node -c public/js/emulator/mgba-bridge.js && node -c public/js/emulator/nds-bridge.js && node -c public/js/emulator/touch-gamepad.js && node -c public/js/emulator/display-shader.js && node -c public/js/emulator/rom-randomizer.js && node -c public/js/emulator/gen3-memory.js && node -c public/js/emulator/gen3-rom-parser.js && node -c public/js/emulator/coop-overlay.js && node -c public/js/net/socket-client.js",
+    "lint": "node -c server.js && node -c db.js && node -c auth.js && node -c scripts/setup-mgba.js && node -c public/js/app.js && node -c public/js/emulator/mgba-bridge.js && node -c public/js/emulator/nds-bridge.js && node -c public/js/emulator/touch-gamepad.js && node -c public/js/emulator/display-shader.js && node -c public/js/emulator/rom-randomizer.js && node -c public/js/emulator/double-battle-patcher.js && node -c public/js/emulator/gen3-coop-battle.js && node -c public/js/emulator/gen3-memory.js && node -c public/js/emulator/gen3-rom-parser.js && node -c public/js/emulator/gen5-memory.js && node -c public/js/emulator/coop-overlay.js && node -c public/js/net/socket-client.js",
     "test": "node --test scripts/gen3-memory.test.mjs test/*.test.js test/*.test.mjs",
     "start": "node --max-old-space-size=320 server.js",
     "dev": "node --watch server.js"

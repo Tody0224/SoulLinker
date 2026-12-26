@@ -6,6 +6,14 @@ import {
   mapCoordsToRouteId
 } from '../data/routes-gen3.js';
 
+import {
+  GEN3_MAX_PARTY,
+  GEN3_PARTY_SLOT_SIZE,
+  base64ToBytes,
+  bytesToBase64,
+  detectDoubleBattleControllerTurn
+} from './gen3-coop-battle.js';
+
 export const GEN3_OFFSETS = {
   emerald: {
     partyCount: 0x020244E9,
@@ -15,9 +23,14 @@ export const GEN3_OFFSETS = {
     saveBlock1Ptr: 0x03005D8C,
     saveBlock2Ptr: 0x03005D90,
     pokemonStoragePtr: 0x03005D94,
+    optionsTextSpeedOffset: 0x14, // Bits 0..2 (0x07): 0 = SLOW, 1 = MID, 2 = FAST
+    optionsTextSpeedMask: 0x07,
+    optionsTextSpeedFast: 0x02,
     optionsBattleOffset: 0x15,    // Bit 1 (0x02): 0 = SHIFT, 1 = SET
     optionsBattleSetMask: 0x02,
     flagsOffset: 0x1270,          // SaveBlock1.flags
+    trainerFlagsOffset: 0x1310,   // SaveBlock1.flags + (0x500 >> 3): 864 treinadores (108 bytes)
+    trainerFlagsLength: 108,
     badgeFlagStart: 0x867         // FLAG_BADGE01_GET..08
   },
   firered: {
@@ -28,9 +41,14 @@ export const GEN3_OFFSETS = {
     saveBlock1Ptr: 0x03005008,
     saveBlock2Ptr: 0x0300500C,
     pokemonStoragePtr: 0x03005010,
+    optionsTextSpeedOffset: 0x14, // Bits 0..2 (0x07): 0 = SLOW, 1 = MID, 2 = FAST
+    optionsTextSpeedMask: 0x07,
+    optionsTextSpeedFast: 0x02,
     optionsBattleOffset: 0x15,    // Bit 1 (0x02): 0 = SHIFT, 1 = SET
     optionsBattleSetMask: 0x02,
     flagsOffset: 0x0EE0,          // SaveBlock1.flags
+    trainerFlagsOffset: 0x0F80,   // SaveBlock1.flags + (0x500 >> 3): 768 treinadores (96 bytes)
+    trainerFlagsLength: 96,
     badgeFlagStart: 0x820         // FLAG_BADGE01_GET..08
   }
 };
@@ -76,6 +94,7 @@ export class Gen3MemoryMonitor {
     this.pcScanCounter = 0;
     this.romCatalog = null;
     this._lastPoseCoords = null;
+    this.injectedPartnerPids = new Set();
     this._decBuf = new Uint8Array(48);
     this._decView = new DataView(this._decBuf.buffer);
   }
@@ -89,6 +108,10 @@ export class Gen3MemoryMonitor {
     this.romCatalog = catalog || null;
   }
 
+  setInjectedPartnerPids(pids = []) {
+    this.injectedPartnerPids = new Set(Array.from(pids || []).map((p) => (Number(p) || 0) >>> 0).filter(Boolean));
+  }
+
   resetTracking() {
     this.knownPids.clear();
     this.lastBattleState = false;
@@ -96,6 +119,7 @@ export class Gen3MemoryMonitor {
     this.battleDefeatTriggered = false;
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids.clear();
+    this.injectedPartnerPids.clear();
     this._lastPoseCoords = null;
   }
 
@@ -351,6 +375,197 @@ export class Gen3MemoryMonitor {
     return count;
   }
 
+  readPlayerTrainerId() {
+    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return 0;
+    return this.readU32(sb2Addr + 0x0A);
+  }
+
+  /**
+   * Lê os slots brutos de 100 bytes da Party atual (para formar Batalhas em Dupla Co-op).
+   */
+  readRawParty() {
+    if (!this.bridge.isReady()) return { count: 0, trainerId: 0, slots: [] };
+    const rawCount = this.readU8(this.offsets.partyCount);
+    if (rawCount === 0 || rawCount > GEN3_MAX_PARTY) {
+      return { count: 0, trainerId: this.readPlayerTrainerId(), slots: [] };
+    }
+
+    const slots = [];
+    for (let i = 0; i < rawCount; i++) {
+      const addr = this.offsets.partyBase + i * GEN3_PARTY_SLOT_SIZE;
+      const raw = this.bridge.readBytes(addr, GEN3_PARTY_SLOT_SIZE);
+      if (!raw || raw.length < GEN3_PARTY_SLOT_SIZE) continue;
+      const copy = new Uint8Array(raw);
+      const parsed = this.parsePokemonStruct(copy, addr);
+      if (!parsed) continue;
+      slots.push({
+        originalIndex: i,
+        pid: parsed.pid,
+        otId: parsed.otId,
+        speciesId: parsed.speciesId,
+        speciesName: parsed.speciesName,
+        nickname: parsed.nickname,
+        level: parsed.level,
+        hp: parsed.hp,
+        maxHp: parsed.maxHp,
+        rawBytes: copy,
+        rawBase64: bytesToBase64(copy)
+      });
+    }
+
+    return {
+      count: slots.length,
+      trainerId: this.readPlayerTrainerId(),
+      slots
+    };
+  }
+
+  /**
+   * Escreve uma Party completa (até 6 slots x 100 bytes) e atualiza gPlayerPartyCount na EWRAM.
+   */
+  writeRawParty(partyBytes600, count) {
+    if (!this.bridge.isReady()) return false;
+    const safeCount = Math.max(1, Math.min(GEN3_MAX_PARTY, Number(count) || 0));
+    if (!partyBytes600 || partyBytes600.length < safeCount * GEN3_PARTY_SLOT_SIZE) return false;
+
+    const fullBuf = new Uint8Array(GEN3_MAX_PARTY * GEN3_PARTY_SLOT_SIZE);
+    fullBuf.set(partyBytes600.subarray(0, Math.min(fullBuf.length, partyBytes600.length)), 0);
+    this.bridge.writeBytes(this.offsets.partyBase, fullBuf);
+    this.bridge.writeBytes(this.offsets.partyCount, new Uint8Array([safeCount]));
+    return true;
+  }
+
+  /**
+   * Aplica no emulador do Parceiro os Pokémon atualizados pós-batalha (EXP, HP, nível, golpes, status).
+   */
+  applyPartnerBattleUpdates(partnerUpdates = []) {
+    if (!this.bridge.isReady() || !Array.isArray(partnerUpdates) || partnerUpdates.length === 0) {
+      return 0;
+    }
+    const rawCount = this.readU8(this.offsets.partyCount);
+    if (rawCount === 0 || rawCount > GEN3_MAX_PARTY) return 0;
+
+    const currentParty = this.readRawParty();
+    let applied = 0;
+
+    for (const upd of partnerUpdates) {
+      const bytes = upd?.rawBytes instanceof Uint8Array
+        ? upd.rawBytes
+        : base64ToBytes(upd?.rawBase64 || '');
+      if (!bytes || bytes.length < GEN3_PARTY_SLOT_SIZE) continue;
+      // Garante integridade matemática do checksum Gen 3 antes de gravar na RAM
+      const validated = this.parsePokemonStruct(bytes, 0);
+      if (!validated) continue;
+
+      let targetSlot = currentParty.slots.find((s) => s.pid === validated.pid);
+      if (!targetSlot && Number.isInteger(upd.originalIndex) && upd.originalIndex >= 0 && upd.originalIndex < rawCount) {
+        targetSlot = currentParty.slots.find((s) => s.originalIndex === upd.originalIndex);
+      }
+      if (!targetSlot) continue;
+
+      const destAddr = this.offsets.partyBase + targetSlot.originalIndex * GEN3_PARTY_SLOT_SIZE;
+      this.bridge.writeBytes(destAddr, bytes.subarray(0, GEN3_PARTY_SLOT_SIZE));
+      applied++;
+    }
+    return applied;
+  }
+
+  /**
+   * Lê as flags de treinadores derrotados e a máscara de 8 insígnias da SaveBlock1.
+   */
+  readStoryProgressFlags() {
+    if (!this.bridge.isReady()) return null;
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
+
+    const tRaw = this.bridge.readBytes(sb1Addr + this.offsets.trainerFlagsOffset, this.offsets.trainerFlagsLength);
+    if (!tRaw || tRaw.length < this.offsets.trainerFlagsLength) return null;
+
+    const startFlag = this.offsets.badgeFlagStart;
+    const baseByte = this.offsets.flagsOffset + (startFlag >> 3);
+    const bRaw = this.bridge.readBytes(sb1Addr + baseByte, 2);
+    if (!bRaw || bRaw.length < 2) return null;
+
+    const bits = bRaw[0] | (bRaw[1] << 8);
+    const shift = startFlag & 7;
+    const badgeMask = (bits >>> shift) & 0xff;
+
+    return {
+      trainerFlags: new Uint8Array(tRaw),
+      badgeMask
+    };
+  }
+
+  /**
+   * Grava flags mescladas (bitwise OR) de treinadores derrotados e insígnias na SaveBlock1.
+   * Só grava fora de batalha para nunca interferir em scripts de batalha ativos.
+   */
+  writeStoryProgressFlags(trainerFlags, badgeMask) {
+    if (!this.bridge.isReady()) return false;
+    if (this.readU32(this.offsets.battleTypeFlags) !== 0) return false;
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return false;
+
+    const expectedLen = this.offsets.trainerFlagsLength;
+    if (trainerFlags && trainerFlags.length >= expectedLen) {
+      const cur = this.bridge.readBytes(sb1Addr + this.offsets.trainerFlagsOffset, expectedLen);
+      if (cur && cur.length === expectedLen) {
+        const merged = new Uint8Array(expectedLen);
+        let dirty = false;
+        for (let i = 0; i < expectedLen; i++) {
+          merged[i] = (cur[i] | trainerFlags[i]) & 0xff;
+          if (merged[i] !== cur[i]) dirty = true;
+        }
+        if (dirty) {
+          this.bridge.writeBytes(sb1Addr + this.offsets.trainerFlagsOffset, merged);
+        }
+      }
+    }
+
+    const mask = (Number(badgeMask) || 0) & 0xff;
+    if (mask > 0) {
+      const startFlag = this.offsets.badgeFlagStart;
+      const baseByte = this.offsets.flagsOffset + (startFlag >> 3);
+      const bRaw = this.bridge.readBytes(sb1Addr + baseByte, 2);
+      if (bRaw && bRaw.length >= 2) {
+        const shift = startFlag & 7;
+        const curBits = bRaw[0] | (bRaw[1] << 8);
+        const nextBits = (curBits | (mask << shift)) & 0xffff;
+        if (nextBits !== curBits) {
+          this.bridge.writeBytes(sb1Addr + baseByte, new Uint8Array([nextBits & 0xff, (nextBits >>> 8) & 0xff]));
+        }
+      }
+    }
+
+    return true;
+  }
+
+  detectDoubleBattleTurn(trackerState) {
+    if (!this.bridge.isReady()) return { detected: false, slot: -1 };
+    const battleFlags = this.readU32(this.offsets.battleTypeFlags);
+    if ((battleFlags & 0x0001) === 0) return { detected: false, slot: -1 };
+    return detectDoubleBattleControllerTurn((addr) => this.readU32(addr), this.gameVersion, trackerState);
+  }
+
+  enforceFastText() {
+    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return false;
+
+    const textOptAddr = sb2Addr + this.offsets.optionsTextSpeedOffset;
+    const currentOpt = this.readU8(textOptAddr);
+    const mask = this.offsets.optionsTextSpeedMask;
+    const fast = this.offsets.optionsTextSpeedFast;
+    const speed = currentOpt & mask;
+
+    if (speed <= fast && speed !== fast) {
+      const patched = (currentOpt & ~mask) | fast;
+      this.bridge.writeBytes(textOptAddr, new Uint8Array([patched]));
+      return true;
+    }
+    return false;
+  }
+
   enforceSetMode(onViolation) {
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return;
@@ -456,17 +671,21 @@ export class Gen3MemoryMonitor {
   tick(activeRules, callbacks) {
     if (!this.bridge.isReady()) return null;
 
+    this.enforceFastText();
+
     if (activeRules.forceSetMode) {
       this.enforceSetMode(callbacks.onViolation);
     }
 
-    const inBattle = this.readU32(this.offsets.battleTypeFlags) !== 0;
+    const battleFlags = this.readU32(this.offsets.battleTypeFlags);
+    const inBattle = battleFlags !== 0;
+    const isDoubleBattle = (battleFlags & 0x0001) !== 0;
     const party = this.readParty();
     const currentRouteId = this.readCurrentRouteId();
 
     // Se a party está vazia (tela título / transição), apenas aguarda
     if (party.length === 0) {
-      return { inBattle, party: [], currentRouteId };
+      return { inBattle, isDoubleBattle, party: [], currentRouteId };
     }
 
     if (activeRules.noItemsInBattle) {
@@ -497,6 +716,10 @@ export class Gen3MemoryMonitor {
     const activePids = new Set();
 
     for (const mon of party) {
+      // Ignora Pokémon temporários do parceiro injetados para Batalha em Dupla Co-op
+      if (this.injectedPartnerPids.has(mon.pid)) {
+        continue;
+      }
       activePids.add(mon.pid);
       const prev = this.knownPids.get(mon.pid);
 
@@ -565,6 +788,7 @@ export class Gen3MemoryMonitor {
 
     return {
       inBattle,
+      isDoubleBattle,
       party,
       currentRouteId
     };

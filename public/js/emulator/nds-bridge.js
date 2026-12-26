@@ -23,12 +23,12 @@ export const DEFAULT_NDS_KEYMAP = {
   Right: { code: 'ArrowRight', label: '→' },
   A: { code: 'KeyZ', label: 'Z' },
   B: { code: 'KeyX', label: 'X' },
-  X: { code: 'KeyA', label: 'A' },
-  Y: { code: 'KeyS', label: 'S' },
+  X: { code: 'KeyC', label: 'C' },
+  Y: { code: 'KeyV', label: 'V' },
   L: { code: 'KeyQ', label: 'Q' },
   R: { code: 'KeyW', label: 'W' },
-  Start: { code: 'KeyC', label: 'C' },
-  Select: { code: 'KeyV', label: 'V' }
+  Start: { code: 'Enter', label: 'Enter' },
+  Select: { code: 'Backspace', label: 'Backspace' }
 };
 
 export const NDS_BUTTON_LIST = [
@@ -62,7 +62,7 @@ export const NDS_KEY_BITS = {
   R: 11
 };
 
-const STORAGE_NDS_KEYMAP_KEY = 'sl_nds_keymap_v2';
+const STORAGE_NDS_KEYMAP_KEY = 'sl_nds_keymap_v3';
 const STORAGE_VOLUME_KEY = 'sl_gba_volume_v1';
 const STORAGE_MUTED_KEY = 'sl_gba_muted_v1';
 const IDB_NAME = 'soulinker_nds_saves';
@@ -451,6 +451,8 @@ export class NdsBridge {
     this._lastRomFile = null;
     this._lastRomSize = 0;
     this._lastLoadOptions = {};
+    this._romBufferPtr = -1;
+    this._romBufferLen = 0;
 
     this.paused = false;
     this.keyboardActive = false;
@@ -489,6 +491,8 @@ export class NdsBridge {
     this.onPauseChange = options.onPauseChange || (() => {});
     this.onTouchRipple = options.onTouchRipple || (() => {});
     this.onStatusChange = options.onStatusChange || (() => {});
+    this.onInputOverride = options.onInputOverride || null;
+    this.onTouchOverride = options.onTouchOverride || null;
 
     // Velocidade / Fast-Forward (1x = normal, 2x/3x/4x = turbo com skip de render intermediário)
     this.fastForwardSpeed = 1;
@@ -631,6 +635,13 @@ export class NdsBridge {
 
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (typeof this.onInputOverride === 'function') {
+      if (!this._activePressedButtons.has(matchedBtn)) {
+        this._activePressedButtons.add(matchedBtn);
+        this.onInputOverride(matchedBtn, 'down');
+      }
+      return;
+    }
     this._activePressedButtons.add(matchedBtn);
     this._resumeAudioIfNeeded();
   }
@@ -642,20 +653,70 @@ export class NdsBridge {
 
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (typeof this.onInputOverride === 'function') {
+      if (this._activePressedButtons.has(matchedBtn)) {
+        this._activePressedButtons.delete(matchedBtn);
+        this.onInputOverride(matchedBtn, 'up');
+      }
+      return;
+    }
     this._activePressedButtons.delete(matchedBtn);
   }
 
-  pressButton(btnId) {
+  pressButton(btnId, { bypassOverride = false } = {}) {
     if (NDS_KEY_BITS[btnId] === undefined) return;
+    if (!bypassOverride && typeof this.onInputOverride === 'function') {
+      this._activePressedButtons.add(btnId);
+      this.onInputOverride(btnId, 'down');
+      return;
+    }
     this._activePressedButtons.add(btnId);
     this._resumeAudioIfNeeded();
   }
 
-  releaseButton(btnId) {
+  releaseButton(btnId, { bypassOverride = false } = {}) {
+    if (!bypassOverride && typeof this.onInputOverride === 'function') {
+      this._activePressedButtons.delete(btnId);
+      this.onInputOverride(btnId, 'up');
+      return;
+    }
     this._activePressedButtons.delete(btnId);
   }
 
+  setRemoteTouch(action, x, y) {
+    if (!this.isReady() || this.paused) return;
+    const clampedX = Math.max(0, Math.min(NDS_SCREEN_WIDTH - 1, Math.round(Number(x) || 0)));
+    const clampedY = Math.max(0, Math.min(NDS_SCREEN_HEIGHT - 1, Math.round(Number(y) || 0)));
+    if (action === 'up') {
+      this._touched = false;
+      return;
+    }
+    this._touched = true;
+    this._touchX = clampedX;
+    this._touchY = clampedY;
+    if (action === 'down') {
+      this.onTouchRipple((clampedX / NDS_SCREEN_WIDTH) * 100, (clampedY / NDS_SCREEN_HEIGHT) * 100);
+    }
+  }
+
+  getRamHeapInfo() {
+    if (!this.isReady() || !this.module?.HEAPU8) return null;
+    return {
+      heap: this.module.HEAPU8,
+      romStart: this._romBufferPtr,
+      romEnd: this._romBufferPtr >= 0 ? this._romBufferPtr + this._romBufferLen : -1
+    };
+  }
+
   _handleWindowBlur() {
+    if (typeof this.onInputOverride === 'function') {
+      for (const btn of Array.from(this._activePressedButtons)) {
+        this.onInputOverride(btn, 'up');
+      }
+    }
+    if (this._touched && typeof this.onTouchOverride === 'function') {
+      this.onTouchOverride('up', this._touchX, this._touchY);
+    }
     this._activePressedButtons.clear();
     this._touched = false;
     this._activePointerId = null;
@@ -673,10 +734,10 @@ export class NdsBridge {
   }
 
   _handlePointerDown(e) {
-    if (!this.isReady() || this.paused) return;
+    const hasTouchOverride = typeof this.onTouchOverride === 'function';
+    if (!hasTouchOverride && (!this.isReady() || this.paused)) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
-    this._resumeAudioIfNeeded();
     this._activePointerId = e.pointerId;
     try {
       this.bottomCanvas.setPointerCapture(e.pointerId);
@@ -686,6 +747,11 @@ export class NdsBridge {
     this._touchX = pos.x;
     this._touchY = pos.y;
     this.onTouchRipple(pos.pctX, pos.pctY);
+    if (hasTouchOverride) {
+      this.onTouchOverride('down', pos.x, pos.y);
+      return;
+    }
+    this._resumeAudioIfNeeded();
   }
 
   _handlePointerMove(e) {
@@ -693,10 +759,14 @@ export class NdsBridge {
     const pos = mapPointerToNdsTouch(e.clientX, e.clientY, this.bottomCanvas.getBoundingClientRect());
     this._touchX = pos.x;
     this._touchY = pos.y;
+    if (typeof this.onTouchOverride === 'function') {
+      this.onTouchOverride('move', pos.x, pos.y);
+    }
   }
 
   _handlePointerUp(e) {
     if (this._activePointerId !== null && e.pointerId !== this._activePointerId) return;
+    const wasTouched = this._touched;
     this._touched = false;
     if (this._activePointerId !== null) {
       try {
@@ -704,6 +774,9 @@ export class NdsBridge {
       } catch {}
     }
     this._activePointerId = null;
+    if (wasTouched && typeof this.onTouchOverride === 'function') {
+      this.onTouchOverride('up', this._touchX, this._touchY);
+    }
   }
 
   async _initAudio() {
@@ -902,7 +975,9 @@ export class NdsBridge {
         }
       }
 
-      // Permite aplicar patches (ex.: Randomizer) diretamente no heap WASM sem duplicar 512 MB em JS
+      // Permite aplicar patches (ex.: Randomizer, Batalhas em Dupla) diretamente no heap WASM
+      this._romBufferPtr = romPtr;
+      this._romBufferLen = romLen;
       if (typeof options?.onRomBufferReady === 'function') {
         options.onRomBufferReady(mod.HEAPU8.subarray(romPtr, romPtr + romLen));
       }

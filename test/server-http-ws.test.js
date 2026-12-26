@@ -718,3 +718,95 @@ test('WebSocket Minhas Salas: LIST_MY_ROOMS lists only creator rooms and DELETE_
   }
 });
 
+test('WebSocket Story Co-op (coop2_story): shared-save stream relay, remote input/touch, control handoff, and double battle state', async () => {
+  const host = await connectWs();
+  const guest = await connectWs();
+
+  try {
+    host.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'sc-host',
+      playerName: 'Lucas',
+      console: 'nds',
+      gameVersion: 'b2w2',
+      format: 'coop2_story'
+    });
+    const created = await host.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(created.room.storyCoop.sharedSave, true);
+    assert.equal(created.room.storyCoop.controlMode, 'shared');
+    assert.equal(created.room.storyCoop.activeControllerId, 'sc-host');
+    const code = created.room.roomCode;
+
+    guest.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'sc-guest',
+      playerName: 'Dawn',
+      roomId: code
+    });
+    await guest.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    // 1. Host streams a frame -> Guest receives COOP_FRAME
+    host.sendJson({
+      type: 'COOP_STREAM_FRAME',
+      console: 'nds',
+      frame: 'data:image/jpeg;base64,AAAA',
+      bottomFrame: 'data:image/jpeg;base64,BBBB',
+      seq: 1
+    });
+    const frameMsg = await guest.nextMessage((m) => m.type === 'COOP_FRAME');
+    assert.equal(frameMsg.frame, 'data:image/jpeg;base64,AAAA');
+    assert.equal(frameMsg.bottomFrame, 'data:image/jpeg;base64,BBBB');
+    assert.equal(frameMsg.console, 'nds');
+
+    // 2. Shared mode: Guest input and clamped DS touch relay to Host
+    guest.sendJson({ type: 'COOP_INPUT', button: 'A', state: 'down' });
+    const remoteIn = await host.nextMessage((m) => m.type === 'COOP_REMOTE_INPUT');
+    assert.equal(remoteIn.button, 'A');
+    assert.equal(remoteIn.state, 'down');
+    assert.equal(remoteIn.fromPlayerId, 'sc-guest');
+
+    guest.sendJson({ type: 'COOP_TOUCH', action: 'down', x: 999, y: -15 });
+    const remoteTouch = await host.nextMessage((m) => m.type === 'COOP_REMOTE_TOUCH');
+    assert.equal(remoteTouch.action, 'down');
+    assert.equal(remoteTouch.x, 255);
+    assert.equal(remoteTouch.y, 0);
+
+    // 3. Turn mode with Host active: Host gets COOP_RELEASE_ALL and Guest inputs are blocked
+    host.sendJson({ type: 'COOP_SET_CONTROL', controlMode: 'turn', activeControllerId: 'sc-host' });
+    const relAll1 = await host.nextMessage((m) => m.type === 'COOP_RELEASE_ALL');
+    assert.equal(relAll1.type, 'COOP_RELEASE_ALL');
+    const turnStateHost = await guest.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.storyCoop?.controlMode === 'turn' && m.room.storyCoop?.activeControllerId === 'sc-host'
+    );
+    assert.equal(turnStateHost.room.storyCoop.controlMode, 'turn');
+
+    // Guest input while Host owns turn must be ignored; send COOP_BATTLE_STATE right after so we verify state update
+    guest.sendJson({ type: 'COOP_INPUT', button: 'B', state: 'down' });
+    host.sendJson({ type: 'COOP_BATTLE_STATE', doubleBattleActive: true, doubleBattlesPatched: 185 });
+    const battleState = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.storyCoop?.doubleBattleActive === true
+    );
+    assert.equal(battleState.room.storyCoop.doubleBattlesPatched, 185);
+
+    // 4. Host hands turn to Guest -> Guest input now relays cleanly
+    host.sendJson({ type: 'COOP_SET_CONTROL', controlMode: 'turn', activeControllerId: 'sc-guest' });
+    await guest.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.storyCoop?.activeControllerId === 'sc-guest'
+    );
+    guest.sendJson({ type: 'COOP_INPUT', button: 'Start', state: 'down' });
+    const remoteStart = await host.nextMessage((m) => m.type === 'COOP_REMOTE_INPUT' && m.button === 'Start');
+    assert.equal(remoteStart.state, 'down');
+
+    // 5. Host stops stream -> Guest receives COOP_STREAM_ENDED
+    host.sendJson({ type: 'COOP_STREAM_STOP' });
+    const ended = await guest.nextMessage((m) => m.type === 'COOP_STREAM_ENDED');
+    assert.equal(ended.type, 'COOP_STREAM_ENDED');
+  } finally {
+    host.close();
+    guest.close();
+  }
+});
+
+

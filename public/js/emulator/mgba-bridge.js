@@ -17,8 +17,8 @@ export const DEFAULT_KEYMAP = {
   B: { code: 'KeyX', label: 'X' },
   L: { code: 'KeyA', label: 'A' },
   R: { code: 'KeyS', label: 'S' },
-  Start: { code: 'KeyC', label: 'C' },
-  Select: { code: 'KeyV', label: 'V' },
+  Start: { code: 'Enter', label: 'Enter' },
+  Select: { code: 'Backspace', label: 'Backspace' },
   FastForward: { code: 'Tab', label: 'Tab' }
 };
 
@@ -36,7 +36,7 @@ export const GBA_BUTTON_LIST = [
   { id: 'FastForward', name: 'Fast Forward (Segurar/Alternar)' }
 ];
 
-const STORAGE_KEYMAP_KEY = 'sl_gba_keymap_v2';
+const STORAGE_KEYMAP_KEY = 'sl_gba_keymap_v3';
 const STORAGE_FF_MODE_KEY = 'sl_gba_ff_mode_v1'; // 'toggle' | 'hold'
 const STORAGE_VOLUME_KEY = 'sl_gba_volume_v1';
 const STORAGE_MUTED_KEY = 'sl_gba_muted_v1';
@@ -264,6 +264,7 @@ export class MgbaBridge {
     this.onFastForwardChange = options.onFastForwardChange || (() => {});
     this.onKeymapChange = options.onKeymapChange || (() => {});
     this.onVolumeChange = options.onVolumeChange || (() => {});
+    this.onInputOverride = options.onInputOverride || null;
 
     // Volume state (0.0 .. 1.0)
     const savedVol = parseFloat(localStorage.getItem(STORAGE_VOLUME_KEY));
@@ -400,7 +401,11 @@ export class MgbaBridge {
 
         if (!this._activePressedButtons.has(matchedBtn)) {
           this._activePressedButtons.add(matchedBtn);
-          this.pressGbaButton(matchedBtn);
+          if (typeof this.onInputOverride === 'function') {
+            this.onInputOverride(matchedBtn, 'down');
+          } else {
+            this.pressGbaButton(matchedBtn);
+          }
         }
       },
       true
@@ -425,7 +430,11 @@ export class MgbaBridge {
 
         if (this._activePressedButtons.has(matchedBtn)) {
           this._activePressedButtons.delete(matchedBtn);
-          this.releaseGbaButton(matchedBtn);
+          if (typeof this.onInputOverride === 'function') {
+            this.onInputOverride(matchedBtn, 'up');
+          } else {
+            this.releaseGbaButton(matchedBtn);
+          }
         }
       },
       true
@@ -433,7 +442,11 @@ export class MgbaBridge {
 
     window.addEventListener('blur', () => {
       for (const btn of Array.from(this._activePressedButtons)) {
-        this.releaseGbaButton(btn);
+        if (typeof this.onInputOverride === 'function') {
+          this.onInputOverride(btn, 'up');
+        } else {
+          this.releaseGbaButton(btn);
+        }
       }
       this._activePressedButtons.clear();
       if (this.fastForwardMode === 'hold' && this.fastForwardSpeed > 1) {
@@ -462,12 +475,40 @@ export class MgbaBridge {
     }
   }
 
-  pressButton(btnId) {
+  pressButton(btnId, { bypassOverride = false } = {}) {
+    if (!bypassOverride && typeof this.onInputOverride === 'function') {
+      this.onInputOverride(btnId, 'down');
+      return;
+    }
     this.pressGbaButton(btnId);
   }
 
-  releaseButton(btnId) {
+  releaseButton(btnId, { bypassOverride = false } = {}) {
+    if (!bypassOverride && typeof this.onInputOverride === 'function') {
+      this.onInputOverride(btnId, 'up');
+      return;
+    }
     this.releaseGbaButton(btnId);
+  }
+
+  pause() {
+    if (this.mode !== 'WASM' || !this.module) return;
+    for (const btn of Array.from(this._activePressedButtons)) {
+      this.releaseGbaButton(btn);
+    }
+    this._activePressedButtons.clear();
+    try {
+      this.module.pauseGame?.();
+    } catch {}
+    this.isPaused = true;
+  }
+
+  resume() {
+    if (this.mode !== 'WASM' || !this.module) return;
+    try {
+      this.module.resumeGame?.();
+    } catch {}
+    this.isPaused = false;
   }
 
   setFastForward(multiplier = 1) {

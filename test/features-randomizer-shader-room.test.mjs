@@ -1249,7 +1249,8 @@ test('Randomizer hides route/starter spoilers until encounter completion on both
   assert.ok(appSrc.includes('shouldHideRouteSpoilers('));
   assert.ok(appSrc.includes('shouldHideStarterSpoilers('));
   assert.ok(appSrc.includes('Oculto até o encontro desta rota ser concluído.'));
-  assert.ok(appSrc.includes('Selecione o Pokémon capturado...'));
+  assert.ok(appSrc.includes('Gen5MemoryMonitor'));
+  assert.equal(appSrc.includes('Selecione o Pokémon capturado...'), false);
 
   // Sprites via proxy /api/sprite/:id com fallback offline sem onerror inline
   assert.ok(appSrc.includes('/api/sprite/${id}'));

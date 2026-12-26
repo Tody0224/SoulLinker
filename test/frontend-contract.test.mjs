@@ -147,12 +147,14 @@ test('MgbaBridge and NdsBridge implement the unified ConsoleAdapter contract', (
 
   assert.equal(DEFAULT_KEYMAP.A.code, 'KeyZ');
   assert.equal(DEFAULT_KEYMAP.B.code, 'KeyX');
-  assert.equal(DEFAULT_KEYMAP.Start.code, 'KeyC');
-  assert.equal(DEFAULT_KEYMAP.Select.code, 'KeyV');
+  assert.equal(DEFAULT_KEYMAP.Start.code, 'Enter');
+  assert.equal(DEFAULT_KEYMAP.Select.code, 'Backspace');
   assert.equal(DEFAULT_NDS_KEYMAP.A.code, 'KeyZ');
   assert.equal(DEFAULT_NDS_KEYMAP.B.code, 'KeyX');
-  assert.equal(DEFAULT_NDS_KEYMAP.Start.code, 'KeyC');
-  assert.equal(DEFAULT_NDS_KEYMAP.Select.code, 'KeyV');
+  assert.equal(DEFAULT_NDS_KEYMAP.X.code, 'KeyC');
+  assert.equal(DEFAULT_NDS_KEYMAP.Y.code, 'KeyV');
+  assert.equal(DEFAULT_NDS_KEYMAP.Start.code, 'Enter');
+  assert.equal(DEFAULT_NDS_KEYMAP.Select.code, 'Backspace');
 
   assert.equal(typeof SoulLinkSocketClient, 'function');
 });

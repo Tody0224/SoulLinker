@@ -47,6 +47,121 @@ function isCoopRoom(room) {
   return Boolean(room?.formatMeta?.isCoop);
 }
 
+function isStoryCoopRoom(room) {
+  return Boolean(room?.formatMeta?.isStoryCoop);
+}
+
+const ALLOWED_COOP_BUTTONS = new Set([
+  'Up', 'Down', 'Left', 'Right', 'A', 'B', 'L', 'R', 'Start', 'Select', 'X', 'Y'
+]);
+const MAX_COOP_FRAME_BYTES = 180 * 1024;
+const MAX_COOP_RAW_PARTY_SLOTS = 6;
+const MAX_STORY_FLAGS_HEX_LEN = 256;
+
+function popcountByteServer(b) {
+  let x = b & 0xff;
+  let c = 0;
+  while (x) {
+    x &= x - 1;
+    c++;
+  }
+  return c;
+}
+
+function mergeStoryProgressHex(curHex, nextHex, curBadgeMask, nextBadgeMask) {
+  const cleanA = String(curHex || '').replace(/[^0-9a-f]/gi, '').slice(0, MAX_STORY_FLAGS_HEX_LEN);
+  const cleanB = String(nextHex || '').replace(/[^0-9a-f]/gi, '').slice(0, MAX_STORY_FLAGS_HEX_LEN);
+  const byteLen = Math.max(Math.floor(cleanA.length / 2), Math.floor(cleanB.length / 2));
+  let outHex = '';
+  let changed = false;
+  let defeatedTrainersCount = 0;
+
+  for (let i = 0; i < byteLen; i++) {
+    const a = i * 2 + 2 <= cleanA.length ? parseInt(cleanA.slice(i * 2, i * 2 + 2), 16) : 0;
+    const b = i * 2 + 2 <= cleanB.length ? parseInt(cleanB.slice(i * 2, i * 2 + 2), 16) : 0;
+    const m = (a | b) & 0xff;
+    if (m !== a) changed = true;
+    defeatedTrainersCount += popcountByteServer(m);
+    outHex += m.toString(16).padStart(2, '0');
+  }
+
+  const mA = (Number(curBadgeMask) || 0) & 0xff;
+  const mB = (Number(nextBadgeMask) || 0) & 0xff;
+  const badgeMask = (mA | mB) & 0xff;
+  if (badgeMask !== mA) changed = true;
+  const badgeCount = popcountByteServer(badgeMask);
+
+  return {
+    trainerFlagsHex: outHex,
+    badgeMask,
+    changed,
+    defeatedTrainersCount,
+    badgeCount
+  };
+}
+
+function sanitizeCoopRawPartySlots(rawSlots) {
+  if (!Array.isArray(rawSlots)) return [];
+  const out = [];
+  for (let i = 0; i < Math.min(MAX_COOP_RAW_PARTY_SLOTS, rawSlots.length); i++) {
+    const s = rawSlots[i];
+    if (!s || typeof s.rawBase64 !== 'string' || s.rawBase64.length < 100 || s.rawBase64.length > 260) {
+      continue;
+    }
+    out.push({
+      originalIndex: Number.isInteger(s.originalIndex) ? Math.max(0, Math.min(5, s.originalIndex)) : i,
+      pid: (Number(s.pid) || 0) >>> 0,
+      otId: (Number(s.otId) || 0) >>> 0,
+      speciesId: Math.max(0, Math.min(1000, Math.floor(Number(s.speciesId) || 0))),
+      speciesName: String(s.speciesName || 'Pokémon').slice(0, 24),
+      nickname: String(s.nickname || s.speciesName || 'Pokémon').slice(0, 20),
+      level: Math.max(1, Math.min(100, Math.floor(Number(s.level) || 1))),
+      hp: Math.max(0, Math.min(999, Math.floor(Number(s.hp) || 0))),
+      maxHp: Math.max(1, Math.min(999, Math.floor(Number(s.maxHp) || 1))),
+      rawBase64: s.rawBase64
+    });
+  }
+  return out;
+}
+
+function sanitizeCoopMonPreviewList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 6).map((m) => ({
+    pid: (Number(m?.pid) || 0) >>> 0,
+    speciesId: Math.max(0, Math.min(1000, Math.floor(Number(m?.speciesId) || 0))),
+    speciesName: String(m?.speciesName || 'Pokémon').slice(0, 24),
+    nickname: String(m?.nickname || m?.speciesName || 'Pokémon').slice(0, 20),
+    level: Math.max(1, Math.min(100, Math.floor(Number(m?.level) || 1))),
+    hp: Math.max(0, Math.min(999, Math.floor(Number(m?.hp) || 0))),
+    maxHp: Math.max(1, Math.min(999, Math.floor(Number(m?.maxHp) || 1)))
+  }));
+}
+
+function createInitialStoryCoopState(hostPlayerId = '', consoleType = 'gba') {
+  const isNds = consoleType === 'nds';
+  return {
+    mode: isNds ? 'shared_save' : 'dual_character',
+    sharedSave: isNds,
+    controlMode: 'shared', // NDS: 'shared' | 'turn'
+    activeControllerId: String(hostPlayerId || '').slice(0, 40),
+    hostStreaming: false,
+    doubleBattleActive: false,
+    doubleBattlesPatched: 0,
+    doubleBattlesExpanded: 0,
+    battleTurnSlot: -1,
+    battleControlMode: 'auto', // GBA 2P: 'auto' (P1 Esq / P2 Dir) | 'shared' (controle livre)
+    squadArmedBy: '',
+    squadLeaderName: '',
+    activeBattle: null,
+    progressSync: {
+      trainerFlagsHex: '',
+      badgeMask: 0,
+      defeatedTrainersCount: 0,
+      badgeCount: 0
+    }
+  };
+}
+
 function getRouteBag(room, player) {
   if (!room) return null;
   if (isCoopRoom(room)) return room.routes;
@@ -490,6 +605,7 @@ function getOrCreateRoom(roomId, options = {}) {
     passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
     randomizer: normalizeRandomizerConfig(options.randomizer, roomConsole, gameVersion),
+    storyCoop: formatMeta.isStoryCoop ? createInitialStoryCoopState(options.hostPlayerId, roomConsole) : null,
     players: [],
     routes,
     teamRoutes,
@@ -611,6 +727,9 @@ function serializeRoom(room) {
     hasPassword: Boolean(room.passwordHash),
     rules: room.rules,
     randomizer: room.randomizer || { ...DEFAULT_RANDOMIZER },
+    storyCoop: isStoryCoopRoom(room)
+      ? (room.storyCoop || createInitialStoryCoopState(room.hostPlayerId, room.console))
+      : null,
     players: room.players.map((p) => {
       const base = {
         id: p.id,
@@ -806,6 +925,13 @@ wss.on('connection', (ws) => {
         if (isFirstHost && !room.hostPlayerId) {
           room.hostPlayerId = playerId;
         }
+        if (isStoryCoopRoom(room)) {
+          if (!room.storyCoop) {
+            room.storyCoop = createInitialStoryCoopState(room.hostPlayerId || playerId, room.console);
+          } else if (isFirstHost && !room.storyCoop.activeControllerId) {
+            room.storyCoop.activeControllerId = playerId;
+          }
+        }
 
         player = {
           id: playerId,
@@ -818,6 +944,7 @@ wss.on('connection', (ws) => {
           badges: 0,
           pose: null,
           party: [],
+          rawParty: [],
           ws
         };
         room.players.push(player);
@@ -835,6 +962,27 @@ wss.on('connection', (ws) => {
         type: 'MY_ROOMS_LIST',
         rooms: listRoomsCreatedBy(playerId)
       });
+      if (isStoryCoopRoom(room) && room.console === 'gba') {
+        for (const peer of room.players) {
+          if (peer.id !== player.id && Array.isArray(peer.rawParty) && peer.rawParty.length > 0) {
+            sendJson(ws, {
+              type: 'PARTNER_PARTY_SYNC',
+              playerId: peer.id,
+              playerName: peer.name,
+              slots: peer.rawParty
+            });
+          }
+        }
+        if (room.storyCoop?.progressSync?.trainerFlagsHex || room.storyCoop?.progressSync?.badgeMask) {
+          sendJson(ws, {
+            type: 'COOP_STORY_PROGRESS',
+            trainerFlagsHex: room.storyCoop.progressSync.trainerFlagsHex,
+            badgeMask: room.storyCoop.progressSync.badgeMask,
+            defeatedTrainersCount: room.storyCoop.progressSync.defeatedTrainersCount,
+            badgeCount: room.storyCoop.progressSync.badgeCount
+          });
+        }
+      }
       return;
     }
 
@@ -1343,6 +1491,432 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'COOP_STREAM_FRAME') {
+      if (!isStoryCoopRoom(room) || !player.isHost) return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(player.id);
+
+      const frame = typeof msg.frame === 'string' ? msg.frame : '';
+      const bottomFrame = typeof msg.bottomFrame === 'string' ? msg.bottomFrame : null;
+      if (!frame.startsWith('data:image/') || frame.length > MAX_COOP_FRAME_BYTES) return;
+      if (bottomFrame && (!bottomFrame.startsWith('data:image/') || bottomFrame.length > MAX_COOP_FRAME_BYTES)) return;
+
+      const wasStreaming = Boolean(room.storyCoop.hostStreaming);
+      room.storyCoop.hostStreaming = true;
+      room.lastActivityAt = Date.now();
+
+      const relay = JSON.stringify({
+        type: 'COOP_FRAME',
+        hostPlayerId: player.id,
+        console: msg.console === 'nds' ? 'nds' : 'gba',
+        frame,
+        ...(bottomFrame ? { bottomFrame } : {}),
+        seq: Number(msg.seq) || 0
+      });
+
+      for (const peer of room.players) {
+        if (peer.id !== player.id && peer.ws && peer.ws.readyState === 1 && peer.ws.bufferedAmount < 256 * 1024) {
+          peer.ws.send(relay);
+        }
+      }
+
+      if (!wasStreaming) {
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_STREAM_STOP') {
+      if (!isStoryCoopRoom(room) || !player.isHost) return;
+      if (room.storyCoop) {
+        room.storyCoop.hostStreaming = false;
+      }
+      const stopPayload = JSON.stringify({ type: 'COOP_STREAM_ENDED', hostPlayerId: player.id });
+      for (const peer of room.players) {
+        if (peer.id !== player.id && peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(stopPayload);
+        }
+      }
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'COOP_INPUT') {
+      if (!isStoryCoopRoom(room) || player.isHost) return;
+      const button = String(msg.button || '');
+      const state = msg.state === 'down' ? 'down' : msg.state === 'up' ? 'up' : '';
+      if (!state || !ALLOWED_COOP_BUTTONS.has(button)) return;
+
+      const sc = room.storyCoop || createInitialStoryCoopState(room.hostPlayerId);
+      const allowed = state === 'up' || sc.controlMode === 'shared' || sc.activeControllerId === player.id;
+      if (!allowed) return;
+
+      const hostPeer = room.players.find((p) => p.isHost && p.ws && p.ws.readyState === 1);
+      if (hostPeer) {
+        sendJson(hostPeer.ws, {
+          type: 'COOP_REMOTE_INPUT',
+          fromPlayerId: player.id,
+          fromPlayerName: player.name,
+          button,
+          state
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_TOUCH') {
+      if (!isStoryCoopRoom(room) || player.isHost) return;
+      const action = msg.action === 'down' || msg.action === 'move' || msg.action === 'up' ? msg.action : '';
+      if (!action) return;
+
+      const sc = room.storyCoop || createInitialStoryCoopState(room.hostPlayerId);
+      const allowed = action === 'up' || sc.controlMode === 'shared' || sc.activeControllerId === player.id;
+      if (!allowed) return;
+
+      const x = Math.max(0, Math.min(255, Math.round(Number(msg.x) || 0)));
+      const y = Math.max(0, Math.min(191, Math.round(Number(msg.y) || 0)));
+
+      const hostPeer = room.players.find((p) => p.isHost && p.ws && p.ws.readyState === 1);
+      if (hostPeer) {
+        sendJson(hostPeer.ws, {
+          type: 'COOP_REMOTE_TOUCH',
+          fromPlayerId: player.id,
+          fromPlayerName: player.name,
+          action,
+          x,
+          y
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_SET_CONTROL') {
+      if (!isStoryCoopRoom(room)) return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId);
+      const sc = room.storyCoop;
+
+      const canManage =
+        player.isHost ||
+        sc.controlMode === 'shared' ||
+        sc.activeControllerId === player.id;
+
+      if (!canManage) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'NO_CONTROL',
+          message: 'Aguarde o parceiro passar o controle.'
+        });
+        return;
+      }
+
+      let changed = false;
+      if (player.isHost && (msg.controlMode === 'shared' || msg.controlMode === 'turn')) {
+        if (sc.controlMode !== msg.controlMode) {
+          sc.controlMode = msg.controlMode;
+          changed = true;
+        }
+      }
+
+      if (typeof msg.activeControllerId === 'string' && msg.activeControllerId.trim()) {
+        const target = room.players.find((p) => p.id === msg.activeControllerId.trim());
+        if (target && sc.activeControllerId !== target.id) {
+          sc.activeControllerId = target.id;
+          changed = true;
+        }
+      }
+
+      if (msg.battleTurnSlot === 0 || msg.battleTurnSlot === 1) {
+        if (sc.battleTurnSlot !== msg.battleTurnSlot) {
+          sc.battleTurnSlot = msg.battleTurnSlot;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        const hostPeer = room.players.find((p) => p.isHost && p.ws && p.ws.readyState === 1);
+        if (hostPeer) {
+          sendJson(hostPeer.ws, { type: 'COOP_RELEASE_ALL' });
+        }
+        broadcastRoom(room, { kind: 'COOP_CONTROL_UPDATED' });
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_STATE') {
+      if (!isStoryCoopRoom(room)) return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId, room.console);
+      let changed = false;
+      if (typeof msg.doubleBattleActive === 'boolean' && room.storyCoop.doubleBattleActive !== msg.doubleBattleActive) {
+        room.storyCoop.doubleBattleActive = msg.doubleBattleActive;
+        changed = true;
+      }
+      if (typeof msg.doubleBattlesPatched === 'number' && Number.isFinite(msg.doubleBattlesPatched)) {
+        const nextCount = Math.max(0, Math.min(2000, Math.floor(msg.doubleBattlesPatched)));
+        if (nextCount > (room.storyCoop.doubleBattlesPatched || 0) || player.isHost) {
+          if (room.storyCoop.doubleBattlesPatched !== nextCount) {
+            room.storyCoop.doubleBattlesPatched = nextCount;
+            changed = true;
+          }
+        }
+      }
+      if (typeof msg.doubleBattlesExpanded === 'number' && Number.isFinite(msg.doubleBattlesExpanded)) {
+        const nextExp = Math.max(0, Math.min(1000, Math.floor(msg.doubleBattlesExpanded)));
+        if (room.storyCoop.doubleBattlesExpanded !== nextExp) {
+          room.storyCoop.doubleBattlesExpanded = nextExp;
+          changed = true;
+        }
+      }
+      if (changed) {
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_PARTY_SYNC') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      const slots = sanitizeCoopRawPartySlots(msg.slots);
+      player.rawParty = slots;
+      const relay = JSON.stringify({
+        type: 'PARTNER_PARTY_SYNC',
+        playerId: player.id,
+        playerName: player.name,
+        slots
+      });
+      for (const peer of room.players) {
+        if (peer.id !== player.id && peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(relay);
+        }
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_STORY_PROGRESS') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId, room.console);
+      const cur = room.storyCoop.progressSync || {
+        trainerFlagsHex: '',
+        badgeMask: 0,
+        defeatedTrainersCount: 0,
+        badgeCount: 0
+      };
+      const merged = mergeStoryProgressHex(cur.trainerFlagsHex, msg.trainerFlagsHex, cur.badgeMask, msg.badgeMask);
+      if (merged.changed || (!cur.trainerFlagsHex && merged.trainerFlagsHex)) {
+        room.storyCoop.progressSync = {
+          trainerFlagsHex: merged.trainerFlagsHex,
+          badgeMask: merged.badgeMask,
+          defeatedTrainersCount: merged.defeatedTrainersCount,
+          badgeCount: merged.badgeCount
+        };
+        const relay = JSON.stringify({
+          type: 'COOP_STORY_PROGRESS',
+          fromPlayerId: player.id,
+          fromPlayerName: player.name,
+          trainerFlagsHex: merged.trainerFlagsHex,
+          badgeMask: merged.badgeMask,
+          defeatedTrainersCount: merged.defeatedTrainersCount,
+          badgeCount: merged.badgeCount
+        });
+        for (const peer of room.players) {
+          if (peer.id !== player.id && peer.ws && peer.ws.readyState === 1) {
+            peer.ws.send(relay);
+          }
+        }
+        broadcastRoom(room, null, true);
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_ARM') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId, room.console);
+      const armed = Boolean(msg.armed);
+      if (armed) {
+        room.storyCoop.squadArmedBy = player.id;
+        room.storyCoop.squadLeaderName = player.name;
+      } else if (room.storyCoop.squadArmedBy === player.id) {
+        room.storyCoop.squadArmedBy = '';
+        room.storyCoop.squadLeaderName = '';
+      }
+      const payload = JSON.stringify({
+        type: 'COOP_BATTLE_ARMED',
+        armed,
+        leaderId: player.id,
+        leaderName: player.name,
+        leaderMons: sanitizeCoopMonPreviewList(msg.leaderMons),
+        partnerMons: sanitizeCoopMonPreviewList(msg.partnerMons)
+      });
+      for (const peer of room.players) {
+        if (peer.id !== player.id && peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(payload);
+        }
+      }
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_START') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId, room.console);
+      const partner = room.players.find((p) => p.id !== player.id);
+      if (!partner) return;
+
+      const leaderMons = sanitizeCoopMonPreviewList(msg.leaderMons);
+      const partnerMons = sanitizeCoopMonPreviewList(msg.partnerMons);
+      room.storyCoop.doubleBattleActive = true;
+      room.storyCoop.battleTurnSlot = -1;
+      room.storyCoop.squadArmedBy = player.id;
+      room.storyCoop.squadLeaderName = player.name;
+      room.storyCoop.activeBattle = {
+        leaderId: player.id,
+        leaderName: player.name,
+        partnerId: partner.id,
+        partnerName: partner.name,
+        activeTurnSlot: -1,
+        startedAt: Date.now(),
+        leaderMons,
+        partnerMons
+      };
+
+      if (partner.ws && partner.ws.readyState === 1) {
+        sendJson(partner.ws, {
+          type: 'COOP_BATTLE_STARTED',
+          leaderId: player.id,
+          leaderName: player.name,
+          partnerId: partner.id,
+          partnerName: partner.name,
+          leaderMons,
+          partnerMons
+        });
+      }
+      addAudit(room, 'LINK', `${player.name} e ${partner.name} entraram em Batalha em Dupla Co-op!`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_TURN') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      const ab = room.storyCoop?.activeBattle;
+      if (!ab || ab.leaderId !== player.id) return;
+      const nextSlot = msg.slot === 0 || msg.slot === 1 ? msg.slot : -1;
+      if (ab.activeTurnSlot === nextSlot) return;
+      ab.activeTurnSlot = nextSlot;
+      room.storyCoop.battleTurnSlot = nextSlot;
+
+      const turnMsg = JSON.stringify({
+        type: 'COOP_BATTLE_TURN_UPDATE',
+        slot: nextSlot,
+        leaderId: ab.leaderId,
+        partnerId: ab.partnerId,
+        battleControlMode: room.storyCoop.battleControlMode || 'auto'
+      });
+      for (const peer of room.players) {
+        if (peer.ws && peer.ws.readyState === 1) {
+          peer.ws.send(turnMsg);
+        }
+      }
+      // Solta botões remotos ao trocar de turno para não vazar comandos entre P1 e P2
+      sendJson(ws, { type: 'COOP_RELEASE_ALL' });
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_CONTROL_MODE') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(room.hostPlayerId, room.console);
+      let changed = false;
+      if (msg.battleControlMode === 'auto' || msg.battleControlMode === 'shared') {
+        if (room.storyCoop.battleControlMode !== msg.battleControlMode) {
+          room.storyCoop.battleControlMode = msg.battleControlMode;
+          changed = true;
+        }
+      }
+      if (room.storyCoop.activeBattle && (msg.forceTurnSlot === 0 || msg.forceTurnSlot === 1 || msg.forceTurnSlot === -1)) {
+        room.storyCoop.activeBattle.activeTurnSlot = msg.forceTurnSlot;
+        room.storyCoop.battleTurnSlot = msg.forceTurnSlot;
+        changed = true;
+        const leaderPeer = room.players.find((p) => p.id === room.storyCoop.activeBattle.leaderId && p.ws?.readyState === 1);
+        if (leaderPeer) sendJson(leaderPeer.ws, { type: 'COOP_RELEASE_ALL' });
+      }
+      if (changed) {
+        broadcastRoom(room);
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_FRAME') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      const ab = room.storyCoop?.activeBattle;
+      if (!ab || ab.leaderId !== player.id) return;
+      const frame = typeof msg.frame === 'string' ? msg.frame : '';
+      if (!frame.startsWith('data:image/') || frame.length > MAX_COOP_FRAME_BYTES) return;
+      const partnerPeer = room.players.find((p) => p.id === ab.partnerId && p.ws && p.ws.readyState === 1);
+      if (partnerPeer && partnerPeer.ws.bufferedAmount < 256 * 1024) {
+        partnerPeer.ws.send(
+          JSON.stringify({
+            type: 'COOP_BATTLE_FRAME',
+            leaderId: player.id,
+            frame,
+            seq: Number(msg.seq) || 0,
+            activeTurnSlot: ab.activeTurnSlot
+          })
+        );
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_INPUT') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      const ab = room.storyCoop?.activeBattle;
+      if (!ab || ab.partnerId !== player.id) return;
+      const button = String(msg.button || '');
+      const state = msg.state === 'down' ? 'down' : msg.state === 'up' ? 'up' : '';
+      if (!state || !ALLOWED_COOP_BUTTONS.has(button)) return;
+
+      const mode = room.storyCoop.battleControlMode || 'auto';
+      const allowed = state === 'up' || mode === 'shared' || ab.activeTurnSlot === 1;
+      if (!allowed) return;
+
+      const leaderPeer = room.players.find((p) => p.id === ab.leaderId && p.ws && p.ws.readyState === 1);
+      if (leaderPeer) {
+        sendJson(leaderPeer.ws, {
+          type: 'COOP_BATTLE_REMOTE_INPUT',
+          fromPlayerId: player.id,
+          fromPlayerName: player.name,
+          button,
+          state
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'COOP_BATTLE_END') {
+      if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
+      if (!room.storyCoop) return;
+      const ab = room.storyCoop.activeBattle;
+      const partnerId = ab?.partnerId || '';
+      const partnerUpdates = sanitizeCoopRawPartySlots(msg.partnerUpdates);
+
+      room.storyCoop.activeBattle = null;
+      room.storyCoop.doubleBattleActive = false;
+      room.storyCoop.battleTurnSlot = -1;
+      if (room.storyCoop.squadArmedBy === player.id) {
+        room.storyCoop.squadArmedBy = '';
+        room.storyCoop.squadLeaderName = '';
+      }
+
+      if (partnerId) {
+        const partnerPeer = room.players.find((p) => p.id === partnerId && p.ws && p.ws.readyState === 1);
+        if (partnerPeer) {
+          sendJson(partnerPeer.ws, {
+            type: 'COOP_BATTLE_SYNC_BACK',
+            leaderId: player.id,
+            leaderName: player.name,
+            partnerUpdates
+          });
+        }
+      }
+      broadcastRoom(room);
+      return;
+    }
+
     if (msg.type === 'RULE_VIOLATION') {
       const detail = String(msg.detail || 'Infração de regra detectada.');
       addAudit(room, 'VIOLATION', `${player.name}: ${detail}`);
@@ -1373,6 +1947,50 @@ wss.on('connection', (ws) => {
           peer.ws.send(leftPayload);
         }
       }
+      if (isStoryCoopRoom(currentRoom)) {
+        const sc = currentRoom.storyCoop;
+        if (sc?.activeBattle && (sc.activeBattle.leaderId === currentPlayer.id || sc.activeBattle.partnerId === currentPlayer.id)) {
+          const otherId = sc.activeBattle.leaderId === currentPlayer.id
+            ? sc.activeBattle.partnerId
+            : sc.activeBattle.leaderId;
+          sc.activeBattle = null;
+          sc.doubleBattleActive = false;
+          sc.battleTurnSlot = -1;
+          if (sc.squadArmedBy === currentPlayer.id) {
+            sc.squadArmedBy = '';
+            sc.squadLeaderName = '';
+          }
+          const otherPeer = currentRoom.players.find((p) => p.id === otherId && p.ws && p.ws.readyState === 1);
+          if (otherPeer) {
+            sendJson(otherPeer.ws, {
+              type: 'COOP_BATTLE_SYNC_BACK',
+              leaderId: currentPlayer.id,
+              leaderName: currentPlayer.name,
+              partnerUpdates: [],
+              aborted: true
+            });
+            sendJson(otherPeer.ws, { type: 'COOP_RELEASE_ALL' });
+          }
+        } else if (sc?.squadArmedBy === currentPlayer.id) {
+          sc.squadArmedBy = '';
+          sc.squadLeaderName = '';
+        }
+
+        if (currentPlayer.isHost && sc) {
+          sc.hostStreaming = false;
+          const stopPayload = JSON.stringify({ type: 'COOP_STREAM_ENDED', hostPlayerId: currentPlayer.id });
+          for (const peer of currentRoom.players) {
+            if (peer.id !== currentPlayer.id && peer.ws && peer.ws.readyState === 1) {
+              peer.ws.send(stopPayload);
+            }
+          }
+        } else if (!currentPlayer.isHost) {
+          const hostPeer = currentRoom.players.find((p) => p.isHost && p.ws && p.ws.readyState === 1);
+          if (hostPeer) {
+            sendJson(hostPeer.ws, { type: 'COOP_RELEASE_ALL', fromPlayerId: currentPlayer.id });
+          }
+        }
+      }
       broadcastRoom(currentRoom);
     }
   });
@@ -1390,7 +2008,7 @@ async function hydrateRoomsFromDb() {
       if (rooms.has(cleanId)) continue;
       const resolved = resolveConsoleAndGame(null, r.gameVersion);
       const hydratedCode = !isHashLikeRoomId(r.id) ? r.id : generateFixedRoomCode(resolved.console, resolved.gameVersion);
-      const hydratedPlayers = (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null }));
+      const hydratedPlayers = (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null, rawParty: [] }));
       const hostPlayerId = r.hostUserId || hydratedPlayers.find((p) => p.isHost)?.id || '';
       rooms.set(cleanId, {
         id: cleanId,
@@ -1405,6 +2023,7 @@ async function hydrateRoomsFromDb() {
         passwordHash: r.passwordHash || null,
         rules: { ...DEFAULT_RULES, ...(r.rules || {}) },
         randomizer: normalizeRandomizerConfig(r.randomizer, resolved.console, resolved.gameVersion),
+        storyCoop: formatMeta.isStoryCoop ? createInitialStoryCoopState(hostPlayerId, resolved.console) : null,
         players: hydratedPlayers,
         routes: isCoop ? (r.routes || {}) : null,
         teamRoutes: isCoop ? null : (r.teamRoutes || {}),
