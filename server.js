@@ -644,17 +644,11 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'UPDATE_RANDOMIZER') {
-      if (!player.isHost || !msg.randomizer) return;
-      const next = normalizeRandomizerConfig(msg.randomizer, room.console, room.gameVersion);
-      room.randomizer = next;
-      addAudit(
-        room,
-        'INFO',
-        next.enabled
-          ? `${player.name} ativou o Randomizer (Seed: ${next.seed}).`
-          : `${player.name} desativou o Randomizer.`
-      );
-      broadcastRoom(room);
+      sendJson(ws, {
+        type: 'ERROR',
+        code: 'RANDOMIZER_LOCKED',
+        message: 'O Randomizer é definido apenas na criação da sala.'
+      });
       return;
     }
 
@@ -672,11 +666,6 @@ wss.on('connection', (ws) => {
           }
         }
         changes.push('regras');
-      }
-
-      if (msg.randomizer && typeof msg.randomizer === 'object') {
-        room.randomizer = normalizeRandomizerConfig(msg.randomizer, room.console, room.gameVersion);
-        changes.push(room.randomizer.enabled ? `randomizer (${room.randomizer.seed})` : 'randomizer desativado');
       }
 
       if (msg.removePassword === true) {

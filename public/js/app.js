@@ -609,22 +609,10 @@ class SoulLinkApp {
     }
 
     const rand = normalizeRandomizerConfig(room.randomizer);
-    const setRandChk = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) {
-        el.checked = Boolean(val);
-        el.disabled = !isHost;
-      }
-    };
-    setRandChk('edit-rand-cfg-enabled', rand.enabled);
-    setRandChk('edit-rand-cfg-wildEncounters', rand.wildEncounters);
-    setRandChk('edit-rand-cfg-powerScaled', rand.powerScaled);
-    setRandChk('edit-rand-cfg-banLegendaries', rand.banLegendaries);
-    const seedEl = document.getElementById('edit-rand-cfg-seed');
-    if (seedEl) {
-      seedEl.value = rand.seed || '';
-      seedEl.disabled = !isHost;
-    }
+    const randSummary = rand.enabled
+      ? `Ativo · Seed ${rand.seed || 'AUTO'}${rand.banLegendaries ? ' · Sem lendários' : ''}${rand.powerScaled ? ' · Força equilibrada' : ''}`
+      : 'Desativado';
+    setText('edit-room-randomizer', randSummary);
 
     document.getElementById('edit-readonly-note')?.classList.toggle('hidden', isHost);
     const saveBtn = document.getElementById('edit-save-btn');
@@ -1117,14 +1105,6 @@ class SoulLinkApp {
         rules[r.key] = el ? el.checked : Boolean(this.room.rules?.[r.key]);
       }
 
-      const randomizer = normalizeRandomizerConfig({
-        enabled: document.getElementById('edit-rand-cfg-enabled')?.checked,
-        seed: document.getElementById('edit-rand-cfg-seed')?.value || '',
-        wildEncounters: document.getElementById('edit-rand-cfg-wildEncounters')?.checked !== false,
-        powerScaled: document.getElementById('edit-rand-cfg-powerScaled')?.checked !== false,
-        banLegendaries: document.getElementById('edit-rand-cfg-banLegendaries')?.checked !== false
-      });
-
       const removePassword = Boolean(document.getElementById('edit-remove-password')?.checked);
       const newPassword = removePassword ? '' : (document.getElementById('edit-room-password')?.value || '').trim();
 
@@ -1132,7 +1112,6 @@ class SoulLinkApp {
       this.socket.send({
         type: 'UPDATE_ROOM',
         rules,
-        randomizer,
         newPassword,
         removePassword
       });
@@ -2584,18 +2563,11 @@ class SoulLinkApp {
               <strong>Randomizer (${this.isNdsMode() ? 'Nintendo DS' : 'GBA'})</strong>
               <span class="randomizer-seed-tag">${rand.enabled ? escapeHtml(rand.seed || 'AUTO') : 'Desativado'}</span>
             </div>
-            <label class="chk-row">
-              <input type="checkbox" data-live-rand="enabled" ${rand.enabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
-              <span><strong>Ativar</strong> encontros randomizados (aplicado ao carregar ROM)</span>
-            </label>
-            <label class="chk-row">
-              <input type="checkbox" data-live-rand="powerScaled" ${rand.powerScaled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
-              <span><strong>Equilibrar força</strong> por nível/estágio</span>
-            </label>
-            <label class="chk-row">
-              <input type="checkbox" data-live-rand="banLegendaries" ${rand.banLegendaries ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
-              <span><strong>Sem lendários</strong> selvagens</span>
-            </label>
+            <p class="muted">${
+              rand.enabled
+                ? `Fixado na criação da sala · ${rand.powerScaled ? 'Força equilibrada' : 'Pool livre'} · ${rand.banLegendaries ? 'Sem lendários' : 'Lendários liberados'}.`
+                : 'Desativado na criação desta sala. Para ativar o Randomizer, crie uma nova sala.'
+            }</p>
           </div>
         </div>
       `;
@@ -2606,20 +2578,6 @@ class SoulLinkApp {
             this.socket.send({
               type: 'UPDATE_RULES',
               rules: { [chk.dataset.liveRule]: chk.checked }
-            });
-          });
-        });
-
-        container.querySelectorAll('[data-live-rand]').forEach((chk) => {
-          chk.addEventListener('change', () => {
-            const key = chk.dataset.liveRand;
-            const nextRand = {
-              ...rand,
-              [key]: chk.checked
-            };
-            this.socket.send({
-              type: 'UPDATE_RANDOMIZER',
-              randomizer: nextRand
             });
           });
         });

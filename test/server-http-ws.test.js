@@ -428,7 +428,7 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     const missErr = await guest.nextMessage((m) => m.type === 'ERROR');
     assert.equal(missErr.code, 'ROOM_NOT_FOUND');
 
-    // 2. Create DS room with mode:'create' fixes console, cartridge, password, and generates code
+    // 2. Create DS room with mode:'create' fixes console, cartridge, password, randomizer, and generates code
     host.sendJson({
       type: 'JOIN_ROOM',
       mode: 'create',
@@ -438,13 +438,16 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
       console: 'nds',
       gameVersion: 'b2w2',
       format: 'coop2_story',
-      password: 'segredo'
+      password: 'segredo',
+      randomizer: { enabled: true, seed: 'B2W-INIT9', wildEncounters: true, banLegendaries: true }
     });
     const createdState = await host.nextMessage((m) => m.type === 'ROOM_STATE');
     const code = createdState.room.roomCode;
     assert.match(code, /^B2W-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal(createdState.room.console, 'nds');
     assert.equal(createdState.room.hasPassword, true);
+    assert.equal(createdState.room.randomizer.enabled, true);
+    assert.equal(createdState.room.randomizer.seed, 'B2W-INIT9');
 
     // 3. Guest joins using lowercase code and correct password (no console override allowed)
     guest.sendJson({
@@ -469,13 +472,21 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     const notHostErr = await guest.nextMessage((m) => m.type === 'ERROR');
     assert.equal(notHostErr.code, 'NOT_HOST');
 
-    // 5. Host UPDATE_ROOM updates rules, randomizer, and removes password while keeping console/code locked
+    // 5. UPDATE_RANDOMIZER is locked after room creation
+    host.sendJson({
+      type: 'UPDATE_RANDOMIZER',
+      randomizer: { enabled: false, seed: 'HACKED' }
+    });
+    const randLockedErr = await host.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(randLockedErr.code, 'RANDOMIZER_LOCKED');
+
+    // 6. Host UPDATE_ROOM updates rules and removes password while keeping console/code/randomizer locked
     host.sendJson({
       type: 'UPDATE_ROOM',
       console: 'gba',
       gameVersion: 'emerald',
       rules: { dupesClause: false },
-      randomizer: { enabled: true, seed: 'B2W-EDIT1', wildEncounters: true, banLegendaries: true },
+      randomizer: { enabled: false, seed: 'B2W-EDIT1' },
       removePassword: true
     });
     const edited = await host.nextMessage(
@@ -486,7 +497,7 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     assert.equal(edited.room.roomCode, code);
     assert.equal(edited.room.rules.dupesClause, false);
     assert.equal(edited.room.randomizer.enabled, true);
-    assert.equal(edited.room.randomizer.seed, 'B2W-EDIT1');
+    assert.equal(edited.room.randomizer.seed, 'B2W-INIT9');
     assert.equal(edited.room.hasPassword, false);
   } finally {
     host.close();

@@ -2508,6 +2508,12 @@ select option {
   border-bottom: 1px solid rgba(139, 132, 232, 0.14);
 }
 
+.identity-randomizer-item {
+  grid-column: 1 / -1;
+  padding-top: 6px;
+  border-top: 1px solid rgba(139, 132, 232, 0.14);
+}
+
 .identity-label {
   font-size: 9.5px;
   font-weight: 600;

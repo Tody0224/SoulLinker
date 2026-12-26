@@ -322,5 +322,7 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.ok(html.includes('id="edit-room-form"'));
   assert.ok(html.includes('id="edit-room-code"'));
   assert.ok(html.includes('id="edit-room-console"'));
+  assert.ok(html.includes('id="edit-room-randomizer"'));
+  assert.equal(html.includes('id="edit-rand-cfg-enabled"'), false, 'Randomizer não deve ser editável após a criação da sala');
   assert.ok(html.includes('id="lobby-error-banner"'));
 });
