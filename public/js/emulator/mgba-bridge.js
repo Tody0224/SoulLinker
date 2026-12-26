@@ -594,11 +594,11 @@ export class MgbaBridge {
     }
   }
 
-  async loadRomFile(file) {
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
+  async loadRomFile(file, romBytesOverride = null) {
+    const buffer = romBytesOverride ? null : await file.arrayBuffer();
+    const bytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : new Uint8Array(buffer);
     this.romName = file.name;
-    this.romHash = await this.computeSha1(buffer);
+    this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;

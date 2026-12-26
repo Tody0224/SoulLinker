@@ -66,6 +66,59 @@ const DEFAULT_RULES = {
   dupesClause: true
 };
 
+const DEFAULT_RANDOMIZER = {
+  enabled: false,
+  seed: '',
+  wildEncounters: true,
+  powerScaled: true,
+  banLegendaries: true
+};
+
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function randomFromAlphabet(length) {
+  const bytes = crypto.randomBytes(length);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function generateFixedRoomCode(consoleType, gameVersion) {
+  const prefixMap = {
+    emerald: 'EMR',
+    firered: 'FRD',
+    bw: 'UNV',
+    b2w2: 'B2W'
+  };
+  const prefix = prefixMap[gameVersion] || (consoleType === 'nds' ? 'NDS' : 'GBA');
+  return `${prefix}-${randomFromAlphabet(4)}-${randomFromAlphabet(4)}`;
+}
+
+function generateRandomizerSeed(consoleType, gameVersion) {
+  const prefix = gameVersion === 'b2w2' ? 'B2W' : gameVersion === 'bw' ? 'UNV' : gameVersion === 'firered' ? 'KNT' : consoleType === 'nds' ? 'NDS' : 'HNN';
+  return `${prefix}-${randomFromAlphabet(6)}`;
+}
+
+function isHashLikeRoomId(value) {
+  return /^[0-9a-f]{16}$/i.test(String(value || '').trim());
+}
+
+function normalizeRandomizerConfig(raw, consoleType, gameVersion) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const enabled = Boolean(src.enabled);
+  const rawSeed = String(src.seed || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+  const seed = enabled ? (rawSeed || generateRandomizerSeed(consoleType, gameVersion)) : rawSeed;
+  return {
+    enabled,
+    seed,
+    wildEncounters: src.wildEncounters !== false,
+    powerScaled: src.powerScaled !== false,
+    banLegendaries: src.banLegendaries !== false
+  };
+}
+
 const VALID_CONSOLES = new Set(['gba', 'nds']);
 const NDS_GAME_VERSIONS = new Set(['bw', 'b2w2']);
 
@@ -125,6 +178,7 @@ function scheduleRoomPersist(room) {
         hostName: hostPlayer?.name || 'Host',
         passwordHash: room.passwordHash || null,
         rules: room.rules,
+        randomizer: room.randomizer || DEFAULT_RANDOMIZER,
         players: room.players,
         routes: room.routes || {},
         teamRoutes: room.teamRoutes || {},
@@ -254,8 +308,15 @@ const server = http.createServer((req, res) => {
 // ======================== MULTIPLAYER SOUL LINK ENGINE ========================
 
 function getOrCreateRoom(roomId, options = {}) {
-  const rawId = String(roomId || 'emerald-link').trim() || 'emerald-link';
-  const cleanId = crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16);
+  const { console: roomConsole, gameVersion } = resolveConsoleAndGame(options.console, options.gameVersion);
+  const trimmedInput = String(roomId || '').trim().slice(0, 32);
+  const rawId = trimmedInput && !isHashLikeRoomId(trimmedInput)
+    ? trimmedInput
+    : (trimmedInput || generateFixedRoomCode(roomConsole, gameVersion));
+  const cleanId = isHashLikeRoomId(rawId)
+    ? rawId.toLowerCase()
+    : crypto.createHash('sha256').update(rawId).digest('hex').slice(0, 16);
+
   if (rooms.has(cleanId)) {
     const r = rooms.get(cleanId);
     r.lastActivityAt = Date.now();
@@ -268,8 +329,10 @@ function getOrCreateRoom(roomId, options = {}) {
   const format = FORMAT_META[options.format] ? options.format : 'coop2_story';
   const formatMeta = FORMAT_META[format];
   const isCoop = Boolean(formatMeta.isCoop);
-  const { console: roomConsole, gameVersion } = resolveConsoleAndGame(options.console, options.gameVersion);
   const passwordHash = options.password ? hashPassword(String(options.password)) : null;
+  const fixedCode = isHashLikeRoomId(rawId)
+    ? generateFixedRoomCode(roomConsole, gameVersion)
+    : rawId;
 
   let teamRoutes = null;
   let routes = null;
@@ -284,7 +347,8 @@ function getOrCreateRoom(roomId, options = {}) {
 
   const room = {
     id: cleanId,
-    displayName: rawId,
+    roomCode: fixedCode,
+    displayName: fixedCode,
     console: roomConsole,
     format,
     formatMeta,
@@ -292,6 +356,7 @@ function getOrCreateRoom(roomId, options = {}) {
     gameVersion,
     passwordHash,
     rules: { ...DEFAULT_RULES, ...(options.rules || {}) },
+    randomizer: normalizeRandomizerConfig(options.randomizer, roomConsole, gameVersion),
     players: [],
     routes,
     teamRoutes,
@@ -317,15 +382,18 @@ function addAudit(room, severity, message) {
 
 function serializeRoom(room) {
   const isCoop = isCoopRoom(room);
+  const safeCode = room.roomCode || (!isHashLikeRoomId(room.displayName) ? room.displayName : '') || room.id;
   return {
     id: room.id,
-    displayName: room.displayName || room.id,
+    roomCode: safeCode,
+    displayName: safeCode,
     console: room.console || (NDS_GAME_VERSIONS.has(room.gameVersion) ? 'nds' : 'gba'),
     format: room.format,
     formatMeta: room.formatMeta,
     isCoop,
     gameVersion: room.gameVersion,
     rules: room.rules,
+    randomizer: room.randomizer || { ...DEFAULT_RANDOMIZER },
     players: room.players.map((p) => {
       const base = {
         id: p.id,
@@ -443,6 +511,7 @@ wss.on('connection', (ws) => {
         format: msg.format,
         gameVersion: msg.gameVersion,
         rules: msg.rules,
+        randomizer: msg.randomizer,
         password: msg.password
       });
 
@@ -531,6 +600,21 @@ wss.on('connection', (ws) => {
       if (!player.isHost || !msg.rules) return;
       Object.assign(room.rules, msg.rules);
       addAudit(room, 'INFO', `${player.name} atualizou as regras da sala.`);
+      broadcastRoom(room);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_RANDOMIZER') {
+      if (!player.isHost || !msg.randomizer) return;
+      const next = normalizeRandomizerConfig(msg.randomizer, room.console, room.gameVersion);
+      room.randomizer = next;
+      addAudit(
+        room,
+        'INFO',
+        next.enabled
+          ? `${player.name} ativou o Randomizer (Seed: ${next.seed}).`
+          : `${player.name} desativou o Randomizer.`
+      );
       broadcastRoom(room);
       return;
     }
@@ -881,9 +965,11 @@ async function hydrateRoomsFromDb() {
       const cleanId = r.roomKey || crypto.createHash('sha256').update(String(r.id)).digest('hex').slice(0, 16);
       if (rooms.has(cleanId)) continue;
       const resolved = resolveConsoleAndGame(null, r.gameVersion);
+      const hydratedCode = !isHashLikeRoomId(r.id) ? r.id : generateFixedRoomCode(resolved.console, resolved.gameVersion);
       rooms.set(cleanId, {
         id: cleanId,
-        displayName: r.id,
+        roomCode: hydratedCode,
+        displayName: hydratedCode,
         console: resolved.console,
         format,
         formatMeta,
@@ -891,6 +977,7 @@ async function hydrateRoomsFromDb() {
         gameVersion: resolved.gameVersion,
         passwordHash: r.passwordHash || null,
         rules: { ...DEFAULT_RULES, ...(r.rules || {}) },
+        randomizer: normalizeRandomizerConfig(r.randomizer, resolved.console, resolved.gameVersion),
         players: (r.players || []).map((p) => ({ ...p, connected: false, ws: null, pose: null })),
         routes: isCoop ? (r.routes || {}) : null,
         teamRoutes: isCoop ? null : (r.teamRoutes || {}),
@@ -940,6 +1027,8 @@ module.exports = {
   FORMAT_META,
   VALID_CONSOLES,
   resolveConsoleAndGame,
+  generateFixedRoomCode,
+  normalizeRandomizerConfig,
   checkWasmCoreAvailable,
   checkNdsCoreAvailable,
   isCoopRoom,

@@ -12,6 +12,13 @@ import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { TouchGamepadController } from './emulator/touch-gamepad.js';
+import { applyDisplayShader, loadSavedShaderId } from './emulator/display-shader.js';
+import {
+  buildRandomizedGen5Routes,
+  normalizeRandomizerConfig,
+  randomizeGbaRom,
+  randomizeNdsRom
+} from './emulator/rom-randomizer.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
 
 const COOP_FORMATS = new Set(['coop2_story', 'coop2', 'coop3', 'coop4']);
@@ -79,11 +86,13 @@ class SoulLinkApp {
     this.romLoaded = false;
     this.ndsRomLoaded = false;
     this.activeConsole = 'gba'; // 'gba' | 'nds'
+    this.activeShaderId = loadSavedShaderId();
     this.ndsLayout = localStorage.getItem(STORAGE_NDS_LAYOUT_KEY) === 'side-by-side' ? 'side-by-side' : 'vertical';
     this.touchPadHidden = localStorage.getItem(STORAGE_TOUCH_PAD_HIDDEN_KEY) === '1';
     this.localPose = null;
     this.partnerStates = new Map();
     this.routeMethodTabs = new Map();
+    this._gen5RandRoutesCache = { key: '', routes: null };
 
     const params = new URLSearchParams(window.location.search);
     this.autoStart = params.get('autostart') === '1';
@@ -96,7 +105,9 @@ class SoulLinkApp {
     const savedTeam = localStorage.getItem('sl_last_team');
 
     if (savedName) document.getElementById('input-player-name').value = savedName;
-    if (savedRoom) document.getElementById('input-room-id').value = savedRoom;
+    if (savedRoom && !/^[0-9a-f]{16}$/i.test(savedRoom)) {
+      document.getElementById('input-room-id').value = savedRoom;
+    }
     if (savedFormat && document.querySelector(`#input-format option[value="${savedFormat}"]`)) {
       document.getElementById('input-format').value = savedFormat;
     }
@@ -171,6 +182,7 @@ class SoulLinkApp {
 
     this.bindUiEvents();
     this.applyNdsLayout(this.ndsLayout);
+    this.applyShader(this.activeShaderId, { persist: false });
     this.applyTouchPadVisibility(this.touchPadHidden, { save: false });
     this.applyConsoleMode('gba');
     this.updateLobbyFormatVisibility();
@@ -317,15 +329,6 @@ class SoulLinkApp {
       const hasPreferred = preferredGame && options.some((opt) => opt.value === preferredGame);
       gameSelect.value = hasPreferred ? preferredGame : options[0].value;
     }
-
-    const roomInput = document.getElementById('input-room-id');
-    if (roomInput) {
-      if (normalized === 'nds' && roomInput.value === 'emerald-link') {
-        roomInput.value = 'unova-link';
-      } else if (normalized === 'gba' && roomInput.value === 'unova-link') {
-        roomInput.value = 'emerald-link';
-      }
-    }
   }
 
   applyConsoleMode(consoleType) {
@@ -411,6 +414,30 @@ class SoulLinkApp {
     const btn = document.getElementById('nds-layout-btn');
     if (btn) {
       btn.textContent = normalized === 'side-by-side' ? 'Layout: Lado a Lado' : 'Layout: Vertical';
+    }
+  }
+
+  applyShader(shaderId, { persist = true } = {}) {
+    const preset = applyDisplayShader(shaderId, { persist });
+    this.activeShaderId = preset.id;
+    return preset;
+  }
+
+  updateRandomizerUiNotes() {
+    const rand = this.room?.randomizer;
+    const text = rand?.enabled
+      ? `Randomizer ativo${rand.seed ? ` · Seed: ${rand.seed}` : ''}${rand.wildEncounters ? ' · Selvagens' : ''}${rand.banLegendaries ? ' · Sem lendários' : ''}`
+      : '';
+    for (const id of ['gba-randomizer-note', 'nds-randomizer-note']) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      if (text) {
+        el.textContent = text;
+        el.classList.remove('hidden');
+      } else {
+        el.textContent = '';
+        el.classList.add('hidden');
+      }
     }
   }
 
@@ -503,7 +530,21 @@ class SoulLinkApp {
   }
 
   getActiveRoutesList(gameVersion = this.getActiveGameVersion()) {
-    return isNdsGameVersion(gameVersion) ? getGen5Routes(gameVersion) : getRoutesForGame(gameVersion);
+    if (!isNdsGameVersion(gameVersion)) {
+      return getRoutesForGame(gameVersion);
+    }
+    const baseRoutes = getGen5Routes(gameVersion);
+    const rand = this.room?.randomizer;
+    if (!rand?.enabled || !rand.wildEncounters) {
+      return baseRoutes;
+    }
+    const cacheKey = `${gameVersion}:${rand.seed || ''}:${rand.powerScaled ? 1 : 0}:${rand.banLegendaries ? 1 : 0}`;
+    if (this._gen5RandRoutesCache.key === cacheKey && this._gen5RandRoutesCache.routes) {
+      return this._gen5RandRoutesCache.routes;
+    }
+    const randomized = buildRandomizedGen5Routes(baseRoutes, rand);
+    this._gen5RandRoutesCache = { key: cacheKey, routes: randomized };
+    return randomized;
   }
 
   getActiveSpeciesName(speciesId) {
@@ -597,13 +638,29 @@ class SoulLinkApp {
       this.closeAllMobileOverlays();
       this.touchGamepad?.releaseAll();
       if (this.room) {
-        const savedCode = localStorage.getItem('sl_last_room');
-        document.getElementById('input-room-id').value = savedCode || this.room.displayName || this.room.id;
+        const fixedCode = this.room.roomCode || this.room.displayName || '';
+        const roomInput = document.getElementById('input-room-id');
+        if (roomInput) {
+          roomInput.value = fixedCode;
+        }
         if (document.querySelector(`#input-format option[value="${this.room.format}"]`)) {
           document.getElementById('input-format').value = this.room.format;
         }
         const roomConsole = this.room.console || (isNdsGameVersion(this.room.gameVersion) ? 'nds' : 'gba');
         this.setLobbyConsole(roomConsole, this.room.gameVersion);
+
+        const rand = normalizeRandomizerConfig(this.room.randomizer);
+        const setChk = (id, val) => {
+          const el = document.getElementById(id);
+          if (el) el.checked = Boolean(val);
+        };
+        setChk('rand-cfg-enabled', rand.enabled);
+        setChk('rand-cfg-wildEncounters', rand.wildEncounters);
+        setChk('rand-cfg-powerScaled', rand.powerScaled);
+        setChk('rand-cfg-banLegendaries', rand.banLegendaries);
+        const seedInput = document.getElementById('rand-cfg-seed');
+        if (seedInput) seedInput.value = rand.seed || '';
+
         if (closeLobbyBtn) closeLobbyBtn.classList.remove('hidden');
       } else if (closeLobbyBtn) {
         closeLobbyBtn.classList.add('hidden');
@@ -701,6 +758,16 @@ class SoulLinkApp {
       this.bridge.canvas?.focus();
     });
 
+    const shaderSelect = document.getElementById('shader-select');
+    if (shaderSelect) {
+      shaderSelect.value = this.activeShaderId;
+      shaderSelect.addEventListener('change', () => {
+        const preset = this.applyShader(shaderSelect.value);
+        this.showToast(`Shader aplicado: ${preset.name}.`, 'info');
+        this.getActiveBridge()?.canvas?.focus();
+      });
+    }
+
     const controlsModal = document.getElementById('controls-modal');
     const ffBehaviorSelect = document.getElementById('ff-behavior-select');
     ffBehaviorSelect.value = this.bridge.fastForwardMode;
@@ -792,25 +859,19 @@ class SoulLinkApp {
       true
     );
 
-    document.getElementById('generate-code-btn').addEventListener('click', () => {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let code = 'COOP-';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      code += '-';
-      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      document.getElementById('input-room-id').value = code;
-      this.showToast('Código de sala gerado.', 'info');
-    });
-
     document.getElementById('copy-code-btn').addEventListener('click', async () => {
       const codeInput = document.getElementById('input-room-id');
+      const valueToCopy = (codeInput?.value || this.room?.roomCode || this.room?.displayName || '').trim();
+      if (!valueToCopy) {
+        return this.showToast('Crie a sala primeiro para gerar o código fixo.', 'warning');
+      }
       try {
-        await navigator.clipboard.writeText(codeInput.value);
-        this.showToast('Código da sala copiado.', 'info');
+        await navigator.clipboard.writeText(valueToCopy);
+        this.showToast(`Código copiado: ${valueToCopy}`, 'info');
       } catch {
-        codeInput.select();
+        codeInput?.select();
         document.execCommand('copy');
-        this.showToast('Código da sala copiado.', 'info');
+        this.showToast(`Código copiado: ${valueToCopy}`, 'info');
       }
     });
 
@@ -822,8 +883,16 @@ class SoulLinkApp {
         rules[r.key] = el ? el.checked : true;
       }
 
+      const randomizer = normalizeRandomizerConfig({
+        enabled: document.getElementById('rand-cfg-enabled')?.checked,
+        seed: document.getElementById('rand-cfg-seed')?.value || '',
+        wildEncounters: document.getElementById('rand-cfg-wildEncounters')?.checked !== false,
+        powerScaled: document.getElementById('rand-cfg-powerScaled')?.checked !== false,
+        banLegendaries: document.getElementById('rand-cfg-banLegendaries')?.checked !== false
+      });
+
       const playerName = document.getElementById('input-player-name').value || 'Treinador';
-      const roomId = document.getElementById('input-room-id').value || 'emerald-link';
+      const rawRoomId = document.getElementById('input-room-id').value.trim();
       const password = document.getElementById('input-room-password').value;
       const consoleType = document.getElementById('input-console')?.value === 'nds' ? 'nds' : 'gba';
       const format = document.getElementById('input-format').value;
@@ -832,7 +901,9 @@ class SoulLinkApp {
       const team = document.getElementById('input-team').value;
 
       localStorage.setItem('sl_player_name', playerName);
-      localStorage.setItem('sl_last_room', roomId);
+      if (rawRoomId && !/^[0-9a-f]{16}$/i.test(rawRoomId)) {
+        localStorage.setItem('sl_last_room', rawRoomId);
+      }
       localStorage.setItem('sl_last_console', consoleType);
       localStorage.setItem('sl_last_format', format);
       localStorage.setItem('sl_game_version', gameVersion);
@@ -844,12 +915,13 @@ class SoulLinkApp {
         type: 'JOIN_ROOM',
         playerId: this.playerId,
         playerName,
-        roomId,
+        roomId: rawRoomId,
         password,
         console: consoleType,
         format,
         gameVersion,
-        rules
+        rules,
+        randomizer
       };
       if (!isCoop) {
         joinPayload.team = team;
@@ -866,7 +938,18 @@ class SoulLinkApp {
       if (!file) return;
       try {
         this.monitor.resetTracking();
-        const info = await this.bridge.loadRomFile(file);
+        let overrideBytes = null;
+        let randResult = null;
+        const randCfg = this.room?.randomizer;
+        if (randCfg?.enabled && randCfg.wildEncounters) {
+          const rawBytes = new Uint8Array(await file.arrayBuffer());
+          randResult = randomizeGbaRom(rawBytes, randCfg);
+          if (randResult.applied) {
+            overrideBytes = randResult.romBytes;
+          }
+        }
+        const info = await this.bridge.loadRomFile(file, overrideBytes);
+        info.randomizerResult = randResult;
         this.onRomReady(info);
       } catch (err) {
         this.showToast(
@@ -887,7 +970,18 @@ class SoulLinkApp {
         if (!file) return;
         selectNdsRomBtn.disabled = true;
         try {
-          const info = await this.ndsBridge.loadRomFile(file);
+          let overrideRomBytes = null;
+          let randResult = null;
+          const randCfg = this.room?.randomizer;
+          if (randCfg?.enabled && randCfg.wildEncounters) {
+            const rawBytes = new Uint8Array(await file.arrayBuffer());
+            randResult = randomizeNdsRom(rawBytes, randCfg);
+            if (randResult.applied) {
+              overrideRomBytes = randResult.romBytes;
+            }
+          }
+          const info = await this.ndsBridge.loadRomFile(file, null, overrideRomBytes);
+          info.randomizerResult = randResult;
           this.onNdsRomReady(info);
         } catch (err) {
           this.updateNdsLoadingStatus('');
@@ -1076,9 +1170,28 @@ class SoulLinkApp {
     const statusPill = document.getElementById('rom-status-pill');
     const sourceCaption = document.getElementById('rom-source-caption');
     if (statusPill) statusPill.textContent = romTitle;
-    if (sourceCaption) sourceCaption.textContent = 'Catálogo Unova · Gen 5';
+    if (sourceCaption) {
+      sourceCaption.textContent = info.randomizerResult?.applied
+        ? `Randomizer (${info.randomizerResult.seed})`
+        : this.room?.randomizer?.enabled
+          ? `Unova · Seed ${this.room.randomizer.seed}`
+          : 'Catálogo Unova · Gen 5';
+    }
 
-    this.showToast(`${romTitle} carregado no Nintendo DS — use o teclado e toque na tela inferior.`, 'info');
+    if (info.randomizerResult?.applied) {
+      this.showToast(
+        `Randomizer NDS aplicado (Seed: ${info.randomizerResult.seed}) — ${info.randomizerResult.routesPatched} rotas randomizadas no cartucho!`,
+        'info'
+      );
+    } else if (this.room?.randomizer?.enabled) {
+      this.showToast(
+        `${romTitle} carregado com catálogo Randomizer de Unova (Seed: ${this.room.randomizer.seed}).`,
+        'info'
+      );
+    } else {
+      this.showToast(`${romTitle} carregado no Nintendo DS — use o teclado e toque na tela inferior.`, 'info');
+    }
+    this.applyShader(this.activeShaderId, { persist: false });
     this.ndsBridge.canvas?.focus();
 
     this.socket.send({
@@ -1145,6 +1258,13 @@ class SoulLinkApp {
       if (sourceCaption) sourceCaption.textContent = 'Catálogo offline';
     }
 
+    if (info.randomizerResult?.applied) {
+      this.showToast(
+        `Randomizer GBA aplicado (Seed: ${info.randomizerResult.seed}) — ${info.randomizerResult.routesPatched} rotas alteradas!`,
+        'info'
+      );
+    }
+    this.applyShader(this.activeShaderId, { persist: false });
     this.bridge.canvas?.focus();
     this.socket.send({
       type: 'ROM_LOADED',
@@ -1409,8 +1529,13 @@ class SoulLinkApp {
     const isCoop = this.isRoomCoop();
     const consoleLabel = roomConsole === 'nds' ? 'DS' : 'GBA';
     const gameLabel = GAME_VERSION_LABELS[room.gameVersion] || room.gameVersion;
-    document.getElementById('header-room-title').textContent = room.displayName || room.id;
+    const fixedCode = room.roomCode || room.displayName || room.id;
+    if (fixedCode && !/^[0-9a-f]{16}$/i.test(fixedCode)) {
+      localStorage.setItem('sl_last_room', fixedCode);
+    }
+    document.getElementById('header-room-title').textContent = fixedCode;
     document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} (${consoleLabel} · ${gameLabel})`;
+    this.updateRandomizerUiNotes();
 
     const teamBadge = document.getElementById('header-team-badge');
     const teamSep = document.getElementById('header-team-sep');
@@ -2196,6 +2321,7 @@ class SoulLinkApp {
     } else if (this.activeRightTab === 'rules') {
       const me = this.getMe();
       const isHost = Boolean(me?.isHost);
+      const rand = normalizeRandomizerConfig(this.room.randomizer);
 
       container.innerHTML = `
         <div class="rules-panel">
@@ -2217,6 +2343,25 @@ class SoulLinkApp {
               </label>
             `
           ).join('')}
+
+          <div class="randomizer-live-card">
+            <div class="randomizer-live-head">
+              <strong>Randomizer (${this.isNdsMode() ? 'Nintendo DS' : 'GBA'})</strong>
+              <span class="randomizer-seed-tag">${rand.enabled ? escapeHtml(rand.seed || 'AUTO') : 'Desativado'}</span>
+            </div>
+            <label class="chk-row">
+              <input type="checkbox" data-live-rand="enabled" ${rand.enabled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              <span><strong>Ativar</strong> encontros randomizados (aplicado ao carregar ROM)</span>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" data-live-rand="powerScaled" ${rand.powerScaled ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              <span><strong>Equilibrar força</strong> por nível/estágio</span>
+            </label>
+            <label class="chk-row">
+              <input type="checkbox" data-live-rand="banLegendaries" ${rand.banLegendaries ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
+              <span><strong>Sem lendários</strong> selvagens</span>
+            </label>
+          </div>
         </div>
       `;
 
@@ -2226,6 +2371,20 @@ class SoulLinkApp {
             this.socket.send({
               type: 'UPDATE_RULES',
               rules: { [chk.dataset.liveRule]: chk.checked }
+            });
+          });
+        });
+
+        container.querySelectorAll('[data-live-rand]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            const key = chk.dataset.liveRand;
+            const nextRand = {
+              ...rand,
+              [key]: chk.checked
+            };
+            this.socket.send({
+              type: 'UPDATE_RANDOMIZER',
+              randomizer: nextRand
             });
           });
         });

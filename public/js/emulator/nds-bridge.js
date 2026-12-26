@@ -636,10 +636,11 @@ export class NdsBridge {
       .join('');
   }
 
-  async loadRomFile(file, overrideSaveBytes = null) {
+  async loadRomFile(file, overrideSaveBytes = null, overrideRomBytes = null) {
     if (!file) throw new Error('Nenhum arquivo .nds selecionado.');
-    const buffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
+    const bytes = overrideRomBytes instanceof Uint8Array
+      ? overrideRomBytes
+      : new Uint8Array(await file.arrayBuffer());
     if (bytes.length < 0x1000) {
       throw new Error('Arquivo muito pequeno para ser uma ROM de Nintendo DS válida.');
     }
