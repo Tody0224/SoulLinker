@@ -1792,6 +1792,17 @@ class SoulLinkApp {
       return this.romCatalog.getRouteEncounters(route.id);
     }
 
+    const starters =
+      Array.isArray(route.starters) && route.starters.length > 0
+        ? route.starters.map((id) => ({
+            speciesId: id,
+            name: this.getActiveSpeciesName(id),
+            minLevel: 5,
+            maxLevel: 5,
+            chance: null
+          }))
+        : [];
+
     if (route.encounters && route.encounters.length > 0) {
       const equalPct = Math.round(100 / route.encounters.length);
       return {
@@ -1809,13 +1820,15 @@ class SoulLinkApp {
           fishingOld: [],
           fishingGood: [],
           fishingSuper: []
-        }
+        },
+        starters
       };
     }
 
     return {
       source: 'NONE',
-      methods: { land: [], water: [], rockSmash: [], fishingOld: [], fishingGood: [], fishingSuper: [] }
+      methods: { land: [], water: [], rockSmash: [], fishingOld: [], fishingGood: [], fishingSuper: [] },
+      starters
     };
   }
 
@@ -1851,6 +1864,7 @@ class SoulLinkApp {
   renderRouteEncountersSection(route) {
     const data = this.getRouteEncounterData(route);
     const { methods, source } = data;
+    const starters = Array.isArray(data.starters) ? data.starters : [];
     const hasFishing =
       methods.fishingOld.length > 0 || methods.fishingGood.length > 0 || methods.fishingSuper.length > 0;
 
@@ -1860,7 +1874,22 @@ class SoulLinkApp {
     if (hasFishing) availableTabs.push({ key: 'fishing', label: 'Pesca' });
     if (methods.rockSmash.length > 0) availableTabs.push({ key: 'rockSmash', label: 'Rock Smash' });
 
-    if (availableTabs.length === 0) return '';
+    if (availableTabs.length === 0 && starters.length === 0) return '';
+
+    const startersHtml =
+      starters.length > 0
+        ? `
+      <div class="rom-encounters-section">
+        <div class="encounters-header-row">
+          <span class="encounters-title">Iniciais</span>
+          <span class="encounters-origin">Escolha inicial</span>
+        </div>
+        <div class="encounter-list">${starters.map((e) => this.renderEncounterRow(e)).join('')}</div>
+      </div>
+    `
+        : '';
+
+    if (availableTabs.length === 0) return startersHtml;
 
     const storedTab = this.routeMethodTabs.get(route.id);
     const activeTab = availableTabs.some((t) => t.key === storedTab) ? storedTab : availableTabs[0].key;
@@ -1905,6 +1934,7 @@ class SoulLinkApp {
         : '';
 
     return `
+      ${startersHtml}
       <div class="rom-encounters-section">
         <div class="encounters-header-row">
           <span class="encounters-title">Espécies da Rota</span>

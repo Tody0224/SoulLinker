@@ -2,8 +2,8 @@
 // tabela completa das 386 espécies da 3ª Geração e codificação de texto proprietária do GBA.
 
 export const HOENN_ROUTES = [
-  { id: 0, name: 'Littleroot Town', category: 'Inicial', encounters: [252, 255, 258] },
-  { id: 16, name: 'Route 101', category: 'Rota', encounters: [261, 263, 265] },
+  { id: 0, name: 'Littleroot Town', category: 'Cidade', encounters: [] },
+  { id: 16, name: 'Route 101', category: 'Rota / Inicial', encounters: [261, 263, 265], starters: [252, 255, 258] },
   { id: 1, name: 'Oldale Town', category: 'Cidade', encounters: [261, 263] },
   { id: 18, name: 'Route 103', category: 'Rota', encounters: [261, 263, 278, 276] },
   { id: 17, name: 'Route 102', category: 'Rota', encounters: [261, 263, 265, 280] },

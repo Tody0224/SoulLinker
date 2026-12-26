@@ -987,16 +987,28 @@ export class Gen3RomCatalog {
   }
 
   getRouteEncounters(routeId) {
+    const staticRoute = getRoutesForGame(this.header.gameVersion).find((r) => r.id === routeId);
+    const starters =
+      staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0
+        ? staticRoute.starters.map((id) => ({
+            speciesId: id,
+            name: this.getSpeciesName(id),
+            minLevel: 5,
+            maxLevel: 5,
+            chance: null
+          }))
+        : [];
+
     const fromRom = this.routesById[routeId];
     if (fromRom) {
       return {
         source: 'ROM',
-        methods: fromRom.methods
+        methods: fromRom.methods,
+        starters
       };
     }
 
     // Fallback para cidades/iniciais que não possuem grama selvagem na tabela gWildMonHeaders
-    const staticRoute = getRoutesForGame(this.header.gameVersion).find((r) => r.id === routeId);
     if (staticRoute && staticRoute.encounters && staticRoute.encounters.length > 0) {
       const equalPct = Math.round(100 / staticRoute.encounters.length);
       return {
@@ -1014,7 +1026,8 @@ export class Gen3RomCatalog {
           fishingOld: [],
           fishingGood: [],
           fishingSuper: []
-        }
+        },
+        starters
       };
     }
 
@@ -1027,7 +1040,8 @@ export class Gen3RomCatalog {
         fishingOld: [],
         fishingGood: [],
         fishingSuper: []
-      }
+      },
+      starters
     };
   }
 

@@ -18,8 +18,8 @@ import {
   normalizeShaderId
 } from '../public/js/emulator/display-shader.js';
 import { getGen5Routes } from '../public/js/data/routes-gen5.js';
-import { internalToNationalSpeciesId } from '../public/js/data/routes-gen3.js';
-import { nationalToInternalSpeciesId } from '../public/js/emulator/gen3-rom-parser.js';
+import { HOENN_ROUTES, KANTO_ROUTES, internalToNationalSpeciesId } from '../public/js/data/routes-gen3.js';
+import { Gen3RomCatalog, nationalToInternalSpeciesId } from '../public/js/emulator/gen3-rom-parser.js';
 
 const require = createRequire(import.meta.url);
 const {
@@ -326,3 +326,41 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.equal(html.includes('id="edit-rand-cfg-enabled"'), false, 'Randomizer não deve ser editável após a criação da sala');
   assert.ok(html.includes('id="lobby-error-banner"'));
 });
+
+test('Hoenn starters belong to Route 101 (id 16) and not Littleroot Town (id 0)', () => {
+  const littleroot = HOENN_ROUTES.find((r) => r.id === 0);
+  const route101 = HOENN_ROUTES.find((r) => r.id === 16);
+  assert.ok(littleroot, 'Littleroot Town deve existir');
+  assert.ok(route101, 'Route 101 deve existir');
+
+  assert.equal(littleroot.name, 'Littleroot Town');
+  assert.equal(littleroot.category, 'Cidade');
+  assert.deepEqual(littleroot.encounters, []);
+  assert.equal(littleroot.starters, undefined);
+
+  assert.equal(route101.name, 'Route 101');
+  assert.equal(route101.category, 'Rota / Inicial');
+  assert.deepEqual(route101.encounters, [261, 263, 265]);
+  assert.deepEqual(route101.starters, [252, 255, 258]);
+
+  const pallet = KANTO_ROUTES.find((r) => r.id === 88);
+  assert.ok(pallet && pallet.name === 'Pallet Town');
+  assert.deepEqual(pallet.encounters, [1, 4, 7]);
+
+  const catalog = new Gen3RomCatalog(buildMinimalGbaRomWithEncounters(), { gameVersion: 'emerald', title: 'POKEMON EMER', code: 'BPEE' });
+  const r101Enc = catalog.getRouteEncounters(16);
+  assert.deepEqual(
+    r101Enc.starters.map((s) => ({ id: s.speciesId, min: s.minLevel, max: s.maxLevel, chance: s.chance })),
+    [
+      { id: 252, min: 5, max: 5, chance: null },
+      { id: 255, min: 5, max: 5, chance: null },
+      { id: 258, min: 5, max: 5, chance: null }
+    ]
+  );
+
+  const lrEnc = catalog.getRouteEncounters(0);
+  assert.equal(lrEnc.source, 'NONE');
+  assert.deepEqual(lrEnc.methods.land, []);
+  assert.deepEqual(lrEnc.starters, []);
+});
+
