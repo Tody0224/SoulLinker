@@ -106,6 +106,9 @@ test('CSS contract has balanced braces and preserves Desktop, Nintendo DS dual-l
   assert.ok(css.includes('.badge-stepper'));
   assert.ok(css.includes('.shader-control-group'));
   assert.ok(css.includes('.randomizer-live-card'));
+  assert.ok(css.includes('--gba-cap'));
+  assert.ok(css.includes('container-type: size'));
+  assert.ok(css.includes('100cqh'));
 });
 
 test('MgbaBridge and NdsBridge implement the unified ConsoleAdapter contract', () => {

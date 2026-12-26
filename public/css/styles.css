@@ -692,6 +692,7 @@ select option {
   overflow: hidden;
   height: 100%;
   min-width: 0;
+  min-height: 0;
 }
 
 .screen-wrapper {
@@ -700,13 +701,17 @@ select option {
   align-items: center;
   justify-content: center;
   position: relative;
-  padding: 18px 22px;
+  padding: 12px 18px;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .gba-shell {
-  width: 100%;
-  max-width: 676px;
+  --gba-cap: 676px;
+  width: min(var(--gba-cap), 100%, calc((100vh - 230px) * 1.5 + 124px));
+  max-width: 100%;
+  max-height: 100%;
   display: grid;
   grid-template-columns: 36px 1fr 36px;
   align-items: stretch;
@@ -854,11 +859,14 @@ select option {
 /* ==================== CONSOLE NINTENDO DS INDIGO TRANSLÚCIDO ==================== */
 
 .nds-shell {
+  --nds-vert-cap: 504px;
+  --nds-sbs-cap: 980px;
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(504px, 100%, calc((100vh - 210px) * 0.69));
+  width: min(var(--nds-vert-cap), 100%, calc((100vh - 254px) * 0.666 + 104px));
+  max-width: 100%;
   max-height: 100%;
   transition: width 0.22s var(--ease-out);
 }
@@ -1088,7 +1096,9 @@ select option {
 
 .nds-rom-overlay .rom-card {
   pointer-events: auto;
-  max-width: 330px;
+  max-width: min(330px, 92%);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
   padding: 15px 18px;
   background: rgba(18, 16, 40, 0.94);
   border: 1px solid rgba(164, 156, 255, 0.44);
@@ -1119,7 +1129,7 @@ select option {
 
 /* Layout Lado a Lado (Widescreen Dual-Screen Indigo) */
 .nds-shell[data-layout="side-by-side"] {
-  width: min(980px, 100%);
+  width: min(var(--nds-sbs-cap), 100%, calc((100vh - 188px) * 2.666 + 164px));
   display: grid;
   grid-template-columns: 1fr 22px 1fr;
   align-items: stretch;
@@ -1195,15 +1205,17 @@ select option {
   align-items: center;
   justify-content: center;
   z-index: 20;
-  padding: 18px;
+  padding: 12px;
 }
 
 .rom-card {
   background: rgba(22, 20, 46, 0.9);
   border: 1px solid rgba(154, 146, 255, 0.3);
   border-radius: 14px;
-  padding: 20px 22px;
-  max-width: 390px;
+  padding: 18px 20px;
+  max-width: min(390px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
   text-align: center;
   box-shadow: var(--shadow-elevated);
 }
@@ -1252,20 +1264,26 @@ select option {
 /* ==================== TOOLBAR DO EMULADOR ==================== */
 
 .emu-toolbar {
-  height: 48px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 20;
+  min-height: 48px;
+  height: auto;
   background: linear-gradient(180deg, rgba(19, 18, 39, 0.94) 0%, rgba(14, 13, 30, 0.98) 100%);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 14px;
+  padding: 8px 14px;
 }
 
 .emu-toolbar-group {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  flex-wrap: nowrap;
+  row-gap: 6px;
+  flex-wrap: wrap;
 }
 
 .ff-control-group {
@@ -1353,28 +1371,76 @@ select option {
 }
 
 .gba-shell[data-shader="raw"] {
-  max-width: min(100%, 720px);
+  --gba-cap: 720px;
 }
 
 .gba-shell[data-shader="sharp2x"],
 .gba-shell[data-shader="lcd"] {
-  max-width: min(100%, 840px);
+  --gba-cap: 840px;
 }
 
 .gba-shell[data-shader="sharp3x"] {
-  max-width: min(100%, 960px);
+  --gba-cap: 960px;
 }
 
 .gba-shell[data-shader="sharp4x"] {
-  max-width: min(100%, 1080px);
+  --gba-cap: 1080px;
 }
 
 .nds-shell[data-shader="sharp3x"][data-layout="side-by-side"] {
-  max-width: min(100%, 1040px);
+  --nds-sbs-cap: 1040px;
 }
 
 .nds-shell[data-shader="sharp4x"][data-layout="side-by-side"] {
-  max-width: min(100%, 1160px);
+  --nds-sbs-cap: 1160px;
+}
+
+/* Ajuste preciso pela área real disponível do palco (evita sobreposição em telas baixas/largas) */
+@media (min-width: 901px) and (min-height: 521px) {
+  .screen-wrapper {
+    container-type: size;
+  }
+
+  @supports (height: 1cqh) {
+    .gba-shell {
+      width: min(var(--gba-cap), 100cqw, calc((100cqh - 104px) * 1.5 + 124px));
+    }
+
+    .nds-shell[data-layout="vertical"] {
+      width: min(var(--nds-vert-cap), 100cqw, calc((100cqh - 138px) * 0.666 + 104px));
+    }
+
+    .nds-shell[data-layout="side-by-side"] {
+      width: min(var(--nds-sbs-cap), 100cqw, calc((100cqh - 70px) * 2.666 + 164px));
+    }
+  }
+}
+
+/* Compacta levemente o overlay de ROM em monitores desktop baixos (ex.: notebooks 1366x640) */
+@media (min-width: 901px) and (max-height: 680px) {
+  .screen-wrapper {
+    padding: 8px 16px;
+  }
+
+  .rom-card {
+    padding: 13px 16px;
+  }
+
+  .rom-card-logo {
+    width: 106px;
+    margin-bottom: 8px;
+  }
+
+  .rom-card h2 {
+    font-size: 14.5px;
+    margin-bottom: 5px;
+  }
+
+  .rom-card p {
+    font-size: 11.5px;
+    line-height: 1.4;
+    margin-bottom: 11px;
+  }
 }
 
 .rom-randomizer-note {
@@ -2818,6 +2884,7 @@ select option {
   .emu-toolbar-group {
     margin: 0 auto;
     gap: 6px;
+    flex-wrap: nowrap;
   }
 
   .dropdown-menu {
@@ -2839,6 +2906,7 @@ select option {
   }
 
   .screen-wrapper {
+    container-type: normal;
     flex: 0 1 auto;
     padding: 4px 8px;
     width: 100%;
@@ -3233,6 +3301,7 @@ select option {
   }
 
   .screen-wrapper {
+    container-type: normal;
     flex: 1;
     height: 100dvh;
     padding: 4px 12px;
