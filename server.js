@@ -1,4 +1,5 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -215,6 +216,79 @@ function sweepIdleRooms(now = Date.now(), ttlMs = ROOM_IDLE_TTL_MS) {
   return evicted;
 }
 
+const SPRITE_CACHE_MAX = 400;
+const SPRITE_NEG_TTL_MS = 60 * 1000;
+const SPRITE_MAX_BYTES = 128 * 1024;
+const spriteCache = new Map(); // id -> { buf: Buffer | null, expiresAt: number }
+const spriteInFlight = new Map(); // id -> Promise<Buffer | null>
+
+function setSpriteCache(id, buf, ttlMs = 0) {
+  if (spriteCache.has(id)) spriteCache.delete(id);
+  if (spriteCache.size >= SPRITE_CACHE_MAX) {
+    const oldest = spriteCache.keys().next().value;
+    if (oldest !== undefined) spriteCache.delete(oldest);
+  }
+  spriteCache.set(id, { buf, expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0 });
+}
+
+function fetchSpritePngFromUpstream(speciesId) {
+  const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${speciesId}.png`;
+  return new Promise((resolve) => {
+    const req = https.get(url, { timeout: 4000, headers: { 'User-Agent': 'SouLinker/1.0' } }, (upRes) => {
+      const ct = String(upRes.headers['content-type'] || '');
+      if (upRes.statusCode !== 200 || !ct.startsWith('image/png')) {
+        upRes.resume();
+        resolve(null);
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      upRes.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > SPRITE_MAX_BYTES) {
+          upRes.destroy();
+          req.destroy();
+          resolve(null);
+          return;
+        }
+        chunks.push(chunk);
+      });
+      upRes.on('end', () => resolve(total > 0 ? Buffer.concat(chunks, total) : null));
+      upRes.on('error', () => resolve(null));
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      resolve(null);
+    });
+    req.on('error', () => resolve(null));
+  });
+}
+
+async function getPokemonSpritePng(speciesId) {
+  const cached = spriteCache.get(speciesId);
+  if (cached) {
+    if (cached.expiresAt === 0 || cached.expiresAt > Date.now()) {
+      spriteCache.delete(speciesId);
+      spriteCache.set(speciesId, cached);
+      return cached.buf;
+    }
+    spriteCache.delete(speciesId);
+  }
+  if (spriteInFlight.has(speciesId)) {
+    return spriteInFlight.get(speciesId);
+  }
+  const promise = fetchSpritePngFromUpstream(speciesId)
+    .then((buf) => {
+      setSpriteCache(speciesId, buf, buf ? 0 : SPRITE_NEG_TTL_MS);
+      return buf;
+    })
+    .finally(() => {
+      spriteInFlight.delete(speciesId);
+    });
+  spriteInFlight.set(speciesId, promise);
+  return promise;
+}
+
 function applyIsolationHeaders(res) {
   // Obrigatório para habilitar SharedArrayBuffer (crossOriginIsolated = true) no mGBA WASM
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -240,6 +314,37 @@ const server = http.createServer((req, res) => {
         timestamp: new Date().toISOString()
       })
     );
+    return;
+  }
+
+  const spriteMatch = /^\/api\/sprite\/(\d{1,3})$/.exec(pathname);
+  if (spriteMatch) {
+    const speciesId = Number(spriteMatch[1]);
+    if (!Number.isInteger(speciesId) || speciesId < 1 || speciesId > 649) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    getPokemonSpritePng(speciesId)
+      .then((buf) => {
+        if (!buf) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=60' });
+          res.end('Sprite unavailable');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/png',
+          'Content-Length': buf.length,
+          'Cache-Control': 'public, max-age=604800, immutable'
+        });
+        res.end(buf);
+      })
+      .catch(() => {
+        if (!res.headersSent) {
+          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Bad Gateway');
+        }
+      });
     return;
   }
 

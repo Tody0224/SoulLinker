@@ -1165,3 +1165,101 @@ test('GBA randomizer finds repointed gTrainers table anchored by TRAINER_NONE', 
   assert.equal(GEN3_LEGENDARY_IDS.has(newSp), false);
 });
 
+test('findEmeraldStarterMonOffset skips decoy bytes and selects pointer-referenced sStarterMon in Hoenn ROMs', async () => {
+  const { findEmeraldStarterMonOffset } = await import('../public/js/emulator/gen3-rom-parser.js');
+  const rom = new Uint8Array(0x280000);
+  writeAscii(rom, 0xa0, 'POKEMON EMER');
+  writeAscii(rom, 0xac, 'BPES'); // Emerald traduzido fora do offset vanilla 0x5b1df8
+
+  // Falso positivo logo no início do arquivo
+  const decoyOff = 0x2000;
+  writeU16(rom, decoyOff, 277);
+  writeU16(rom, decoyOff + 2, 280);
+  writeU16(rom, decoyOff + 4, 283);
+
+  // Tabela real em .rodata referenciada por ponteiro GBA no literal pool
+  const realOff = 0x240000;
+  writeU16(rom, realOff, 277);
+  writeU16(rom, realOff + 2, 280);
+  writeU16(rom, realOff + 4, 283);
+  writeU32(rom, 0x4000, 0x08000000 + realOff);
+
+  assert.equal(findEmeraldStarterMonOffset(rom, null), realOff);
+
+  const res = randomizeGbaRom(rom, {
+    enabled: true,
+    seed: 'HNN-PTR01',
+    wildEncounters: false,
+    trainers: false,
+    starters: true,
+    powerScaled: true,
+    banLegendaries: true
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.startersPatched, 3);
+  // Decoy não deve ser alterado
+  assert.equal(res.romBytes[decoyOff] | (res.romBytes[decoyOff + 1] << 8), 277);
+  // Tabela real foi alterada para os novos iniciais
+  assert.equal(
+    internalToNationalSpeciesId(res.romBytes[realOff] | (res.romBytes[realOff + 1] << 8)),
+    res.starterIds[0]
+  );
+});
+
+test('processNdsAudioFrames handles 1x passthrough, FF box-average downsampling, and bounds safely', async () => {
+  const { processNdsAudioFrames } = await import('../public/js/emulator/nds-bridge.js');
+  const src = new Int16Array([
+    100, -100, 300, -300,
+    500, -500, 700, -700,
+    900, -900, 1100, -1100
+  ]);
+  const dst = new Int16Array(16);
+
+  // 1x copia estéreo exato
+  const out1 = processNdsAudioFrames(src, dst, 6, 1);
+  assert.equal(out1, 6);
+  assert.deepEqual(Array.from(dst.subarray(0, 12)), Array.from(src));
+
+  // 2x faz média em janela preservando estéreo L/R
+  const out2 = processNdsAudioFrames(src, dst, 6, 2);
+  assert.equal(out2, 3);
+  assert.deepEqual(Array.from(dst.subarray(0, 6)), [200, -200, 600, -600, 1000, -1000]);
+
+  // 3x arredonda para baixo sem leitura fora dos limites
+  const out3 = processNdsAudioFrames(src, dst, 5, 3);
+  assert.equal(out3, 1);
+  assert.deepEqual(Array.from(dst.subarray(0, 2)), [300, -300]);
+
+  // Limite excedendo src.length ou dst.length é clampado com segurança
+  const tinyDst = new Int16Array(4);
+  assert.equal(processNdsAudioFrames(src, tinyDst, 999, 1), 2);
+  assert.equal(processNdsAudioFrames(src, dst, 0, 2), 0);
+});
+
+test('Randomizer hides route/starter spoilers until encounter completion on both GBA and DS and uses real COEP-safe sprites', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const ndsBridgeSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/nds-bridge.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'public/css/styles.css'), 'utf8');
+
+  // Spoiler helpers & reveal-after-encounter logic
+  assert.ok(appSrc.includes('isRouteEncounterCompleted('));
+  assert.ok(appSrc.includes('shouldHideRouteSpoilers('));
+  assert.ok(appSrc.includes('shouldHideStarterSpoilers('));
+  assert.ok(appSrc.includes('Oculto até o encontro desta rota ser concluído.'));
+  assert.ok(appSrc.includes('Selecione o Pokémon capturado...'));
+
+  // Sprites via proxy /api/sprite/:id com fallback offline sem onerror inline
+  assert.ok(appSrc.includes('/api/sprite/${id}'));
+  assert.ok(appSrc.includes('renderSpriteImg('));
+  assert.equal(appSrc.includes('onerror='), false);
+
+  // NDS reset de áudio ao sair/mudar Fast-Forward
+  assert.ok(ndsBridgeSrc.includes('_resetAudioPipeline('));
+  assert.ok(ndsBridgeSrc.includes("this.workletNode?.port.postMessage('clear')"));
+
+  // Telas DS ampliadas sem quebrar proporção 4:3
+  assert.ok(css.includes('aspect-ratio: 256 / 192;'));
+  assert.ok(css.includes('--nds-vert-cap: 620px;'));
+  assert.ok(css.includes('--nds-sbs-cap: 1380px;'));
+  assert.ok(css.includes('.encounters-spoiler-note'));
+});

@@ -240,7 +240,7 @@ function findFrlgSetvarTriadTargets(patched, start, end) {
     const cluster = new Map([[first.key, first]]);
     for (let b = a + 1; b < triadHits.length; b++) {
       const next = triadHits[b];
-      if (next.off - first.off > 0x800) break;
+      if (next.off - first.off > 0x2000) break;
       if (next.groupKey !== first.groupKey) continue;
       if (!cluster.has(next.key)) cluster.set(next.key, next);
     }
@@ -286,7 +286,7 @@ function findFrlgSetvarTriadTargets(patched, start, end) {
     const cluster = new Map([[first.key, first]]);
     for (let b = a + 1; b < pairHits.length; b++) {
       const next = pairHits[b];
-      if (next.off - first.off > 0x800) break;
+      if (next.off - first.off > 0x2000) break;
       if (next.groupKey !== first.groupKey) continue;
       if (!cluster.has(next.key)) cluster.set(next.key, next);
     }

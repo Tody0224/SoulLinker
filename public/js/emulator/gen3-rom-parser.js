@@ -645,7 +645,27 @@ export function findTrainersOffset(rom, profile) {
 }
 
 /**
- * Localiza `sStarterMon` (Treecko=277, Torchic=280, Mudkip=283) em Pokémon Emerald (inclusive traduções/hacks).
+ * Verifica se o ROM contém um ponteiro GBA (0x08000000 + targetOff) alinhado em 4 bytes,
+ * típico do literal pool de `GetStarterPokemon` referenciando `sStarterMon`.
+ */
+function hasRomPointerTo(rom, targetOff) {
+  const ptr = (0x08000000 + targetOff) >>> 0;
+  const b0 = ptr & 0xff;
+  const b1 = (ptr >>> 8) & 0xff;
+  const b2 = (ptr >>> 16) & 0xff;
+  const b3 = (ptr >>> 24) & 0xff;
+  const limit = rom.length - 4;
+  for (let i = 0; i <= limit; i += 4) {
+    if (rom[i] === b0 && rom[i + 1] === b1 && rom[i + 2] === b2 && rom[i + 3] === b3) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Localiza `sStarterMon` (Treecko=277, Torchic=280, Mudkip=283) em Pokémon Emerald, Ruby e Sapphire
+ * (incluindo traduções/hacks), usando validação por ponteiro de ROM para evitar falsos positivos.
  */
 export function findEmeraldStarterMonOffset(rom, profile) {
   if (!rom || rom.length < 0x100) return -1;
@@ -661,17 +681,36 @@ export function findEmeraldStarterMonOffset(rom, profile) {
   if (profile?.starterMonOffset !== undefined && matchesAt(profile.starterMonOffset)) {
     return profile.starterMonOffset;
   }
-  if (matchesAt(0x005b1df8)) {
-    return 0x005b1df8;
+
+  // Offsets oficiais conhecidos: Emerald US (BPEE), Ruby US (AXVE), Sapphire US (AXPE)
+  const knownOffsets = [0x005b1df8, 0x003f76c4, 0x003f771c];
+  for (const off of knownOffsets) {
+    if (matchesAt(off)) {
+      return off;
+    }
   }
 
   const limit = rom.length - 6;
+  const candidates = [];
   for (let i = 0x1000; i <= limit; i += 2) {
     if (rom[i] === 0x15 && rom[i + 1] === 0x01 && matchesAt(i)) {
-      return i;
+      candidates.push(i);
     }
   }
-  return -1;
+
+  if (candidates.length === 0) return -1;
+  if (candidates.length === 1) return candidates[0];
+
+  // Prefere o candidato efetivamente referenciado por ponteiro 32-bit na ROM (.text literal pool)
+  const pointerReferenced = candidates.filter((off) => hasRomPointerTo(rom, off));
+  if (pointerReferenced.length > 0) {
+    const rodataPtrRef = pointerReferenced.find((off) => off >= 0x200000);
+    return rodataPtrRef !== undefined ? rodataPtrRef : pointerReferenced[0];
+  }
+
+  // Sem referência direta encontrada, prefere a faixa típica de .rodata (>= 2 MB)
+  const rodataCandidate = candidates.find((off) => off >= 0x200000);
+  return rodataCandidate !== undefined ? rodataCandidate : candidates[0];
 }
 
 function consolidateSlots(rom, tableOff, probs, namesByNational, startIndex = 0) {

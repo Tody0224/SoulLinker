@@ -97,6 +97,20 @@ class SoulLinkApp {
     this.routeMethodTabs = new Map();
     this._gen5RandRoutesCache = { key: '', routes: null };
 
+    // Fallback offline silencioso caso algum sprite /api/sprite/:id não possa ser carregado
+    document.addEventListener(
+      'error',
+      (e) => {
+        const img = e.target;
+        if (img && img.tagName === 'IMG' && img.dataset?.fallback) {
+          const fb = img.dataset.fallback;
+          delete img.dataset.fallback;
+          if (img.src !== fb) img.src = fb;
+        }
+      },
+      true
+    );
+
     const params = new URLSearchParams(window.location.search);
     this.autoStart = params.get('autostart') === '1';
 
@@ -954,15 +968,65 @@ class SoulLinkApp {
     return this.isNdsMode() ? getGen5SpeciesName(speciesId) : getSpeciesName(speciesId);
   }
 
-  getSpriteUrl(speciesId, label = '') {
+  isWildRandomizerActive() {
+    const r = this.room?.randomizer;
+    return Boolean(r?.enabled && r.wildEncounters !== false);
+  }
+
+  isStarterRandomizerActive() {
+    const r = this.room?.randomizer;
+    return Boolean(r?.enabled && r.starters !== false);
+  }
+
+  isRouteEncounterCompleted(record, me = null) {
+    if (!record) return false;
+    if (me && record.members && record.members[me.id]) return true;
+    const status = record.linkStatus || 'AVAILABLE';
+    return status === 'LINKED' || status === 'FAILED' || status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED';
+  }
+
+  shouldHideRouteSpoilers(route, record = null, me = null) {
+    const isStarterOnly = route?.category === 'Inicial';
+    const randActive = isStarterOnly ? this.isStarterRandomizerActive() : this.isWildRandomizerActive();
+    if (!randActive) return false;
+    return !this.isRouteEncounterCompleted(record, me);
+  }
+
+  shouldHideStarterSpoilers(route, record = null, me = null) {
+    if (!this.isStarterRandomizerActive()) return false;
+    return !this.isRouteEncounterCompleted(record, me);
+  }
+
+  getSpriteFallbackUrl(speciesId, label = '') {
     if (!speciesId) return '';
     if (this.isNdsMode()) {
       return buildGen5SpriteSvg(speciesId, label || getGen5SpeciesName(speciesId));
     }
-    if (this.romCatalog) {
-      return this.romCatalog.getSpriteDataUrl(speciesId);
-    }
     return buildFallbackSpriteSvg(speciesId, label || getSpeciesName(speciesId));
+  }
+
+  getSpriteUrl(speciesId, label = '') {
+    const id = Number(speciesId);
+    if (!Number.isInteger(id) || id <= 0) return '';
+    const hasProxyId = id >= 1 && id <= 649;
+    if (this.isNdsMode()) {
+      return hasProxyId ? `/api/sprite/${id}` : buildGen5SpriteSvg(id, label || getGen5SpeciesName(id));
+    }
+    if (this.romCatalog) {
+      const romSprite = this.romCatalog.getSpriteDataUrl(id);
+      if (romSprite && !romSprite.startsWith('data:image/svg+xml')) {
+        return romSprite;
+      }
+    }
+    return hasProxyId ? `/api/sprite/${id}` : buildFallbackSpriteSvg(id, label || getSpeciesName(id));
+  }
+
+  renderSpriteImg(speciesId, label = '', className = '', alt = '') {
+    const url = this.getSpriteUrl(speciesId, label);
+    if (!url) return '';
+    const fallback = this.getSpriteFallbackUrl(speciesId, label);
+    const fbAttr = fallback && fallback !== url ? ` data-fallback="${fallback}"` : '';
+    return `<img src="${url}"${fbAttr} class="${className}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async" />`;
   }
 
   getRouteNameMap(gameVersion) {
@@ -2211,7 +2275,7 @@ class SoulLinkApp {
 
   renderEncounterRow(entry) {
     const spName = escapeHtml(entry.name || this.getActiveSpeciesName(entry.speciesId));
-    const spriteUrl = this.getSpriteUrl(entry.speciesId, entry.name);
+    const spriteImg = this.renderSpriteImg(entry.speciesId, entry.name, 'encounter-sprite', spName);
     let levelText = '';
     if (entry.minLevel && entry.maxLevel) {
       levelText = entry.minLevel === entry.maxLevel ? `Lv.${entry.minLevel}` : `Lv.${entry.minLevel}–${entry.maxLevel}`;
@@ -2221,7 +2285,7 @@ class SoulLinkApp {
 
     return `
       <div class="encounter-row">
-        <img class="encounter-sprite" src="${spriteUrl}" alt="${spName}" />
+        ${spriteImg}
         <div class="encounter-main">
           <div class="encounter-name-line">
             <span class="encounter-species">${spName}</span>
@@ -2238,7 +2302,7 @@ class SoulLinkApp {
     `;
   }
 
-  renderRouteEncountersSection(route) {
+  renderRouteEncountersSection(route, record = null, me = null) {
     const data = this.getRouteEncounterData(route);
     const { methods, source } = data;
     const starters = Array.isArray(data.starters) ? data.starters : [];
@@ -2253,9 +2317,22 @@ class SoulLinkApp {
 
     if (availableTabs.length === 0 && starters.length === 0) return '';
 
+    const hideStarters = this.shouldHideStarterSpoilers(route, record, me);
+    const hideWild = source === 'STARTER' ? hideStarters : this.shouldHideRouteSpoilers(route, record, me);
+
     const startersHtml =
       starters.length > 0
-        ? `
+        ? hideStarters
+          ? `
+      <div class="rom-encounters-section">
+        <div class="encounters-header-row">
+          <span class="encounters-title">Iniciais</span>
+          <span class="encounters-origin">Randomizer</span>
+        </div>
+        <div class="encounters-spoiler-note">Oculto até você escolher o inicial nesta rota.</div>
+      </div>
+    `
+          : `
       <div class="rom-encounters-section">
         <div class="encounters-header-row">
           <span class="encounters-title">Iniciais</span>
@@ -2267,6 +2344,24 @@ class SoulLinkApp {
         : '';
 
     if (availableTabs.length === 0) return startersHtml;
+
+    if (hideWild) {
+      const labelTitle = source === 'STARTER' ? 'Iniciais' : 'Espécies da Rota';
+      const noteText =
+        source === 'STARTER'
+          ? 'Oculto até você escolher o inicial nesta rota.'
+          : 'Oculto até o encontro desta rota ser concluído.';
+      return `
+        ${startersHtml}
+        <div class="rom-encounters-section">
+          <div class="encounters-header-row">
+            <span class="encounters-title">${labelTitle}</span>
+            <span class="encounters-origin">Randomizer</span>
+          </div>
+          <div class="encounters-spoiler-note">${noteText}</div>
+        </div>
+      `;
+    }
 
     const storedTab = this.routeMethodTabs.get(route.id);
     const activeTab = availableTabs.some((t) => t.key === storedTab) ? storedTab : availableTabs[0].key;
@@ -2323,12 +2418,25 @@ class SoulLinkApp {
     `;
   }
 
-  renderDsRouteEncountersStrip(route, canSelect = false) {
+  renderDsRouteEncountersStrip(route, canSelect = false, record = null, me = null) {
     if (!route?.encounters || route.encounters.length === 0) return '';
+    const isStarter = route.category === 'Inicial';
+    if (this.shouldHideRouteSpoilers(route, record, me)) {
+      const note = isStarter
+        ? 'Oculto até você registrar o inicial.'
+        : 'Oculto até o encontro desta rota ser concluído.';
+      return `
+        <div class="ds-encounters-strip ds-encounters-hidden">
+          <div class="ds-encounters-label">${isStarter ? 'Iniciais' : 'Espécies da rota'}</div>
+          <div class="encounters-spoiler-note">${note}</div>
+        </div>
+      `;
+    }
+
     const chips = route.encounters
       .map((id) => {
         const name = getGen5SpeciesName(id);
-        const sprite = buildGen5SpriteSvg(id, name);
+        const spriteImg = this.renderSpriteImg(id, name, 'ds-enc-sprite', '');
         if (canSelect) {
           return `
             <button
@@ -2337,14 +2445,14 @@ class SoulLinkApp {
               data-ds-pick="${route.id}:${id}"
               title="Selecionar ${escapeHtml(name)} para captura"
             >
-              <img src="${sprite}" alt="" class="ds-enc-sprite" />
+              ${spriteImg}
               <span>${escapeHtml(name)}</span>
             </button>
           `;
         }
         return `
           <span class="ds-enc-chip ds-enc-chip-static">
-            <img src="${sprite}" alt="" class="ds-enc-sprite" />
+            ${spriteImg}
             <span>${escapeHtml(name)}</span>
           </span>
         `;
@@ -2352,8 +2460,8 @@ class SoulLinkApp {
       .join('');
 
     return `
-      <div class="ds-encounters-strip" aria-label="Espécies nativas de ${escapeHtml(route.name)}">
-        <div class="ds-encounters-label">${route.category === 'Inicial' ? 'Iniciais' : 'Espécies da rota'}</div>
+      <div class="ds-encounters-strip" aria-label="Espécies de ${escapeHtml(route.name)}">
+        <div class="ds-encounters-label">${isStarter ? 'Iniciais' : 'Espécies da rota'}</div>
         <div class="ds-encounters-chips">${chips}</div>
       </div>
     `;
@@ -2368,21 +2476,30 @@ class SoulLinkApp {
       if (!this._gen5SpeciesListCache) {
         this._gen5SpeciesListCache = getGen5SpeciesList();
       }
-      const routeSpecies = (route.encounters || []).map((id) => ({
-        id,
-        name: getGen5SpeciesName(id)
-      }));
-      const routeIds = new Set(routeSpecies.map((s) => s.id));
-      const otherSpecies = this._gen5SpeciesListCache.filter((s) => !routeIds.has(s.id));
+      const hideSpoilers = this.shouldHideRouteSpoilers(route, record, me);
+      let optionsHtml = '';
+      if (hideSpoilers) {
+        optionsHtml = `<option value="" selected>Selecione o Pokémon capturado...</option><optgroup label="Espécies">${this._gen5SpeciesListCache
+          .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+          .join('')}</optgroup>`;
+      } else {
+        const routeSpecies = (route.encounters || []).map((id) => ({
+          id,
+          name: getGen5SpeciesName(id)
+        }));
+        const routeIds = new Set(routeSpecies.map((s) => s.id));
+        const otherSpecies = this._gen5SpeciesListCache.filter((s) => !routeIds.has(s.id));
 
-      const routeOpts = routeSpecies.length
-        ? `<optgroup label="Nativos desta rota">${routeSpecies
-            .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
-            .join('')}</optgroup>`
-        : '';
-      const otherOpts = `<optgroup label="Outras espécies (Unova / Randomizer)">${otherSpecies
-        .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
-        .join('')}</optgroup>`;
+        const routeOpts = routeSpecies.length
+          ? `<optgroup label="Nativos desta rota">${routeSpecies
+              .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+              .join('')}</optgroup>`
+          : '';
+        const otherOpts = `<optgroup label="Outras espécies">${otherSpecies
+          .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+          .join('')}</optgroup>`;
+        optionsHtml = `${routeOpts}${otherOpts}`;
+      }
 
       return `
         <div class="ds-route-actions" data-ds-route="${route.id}">
@@ -2395,7 +2512,7 @@ class SoulLinkApp {
           />
           <div class="ds-capture-row">
             <select data-ds-species="${route.id}" aria-label="Espécie capturada em ${escapeHtml(route.name)}">
-              ${routeOpts}${otherOpts}
+              ${optionsHtml}
             </select>
             <input type="text" maxlength="12" placeholder="Apelido" data-ds-nick="${route.id}" aria-label="Apelido opcional" />
           </div>
@@ -2516,7 +2633,7 @@ class SoulLinkApp {
             ? Object.values(record.members)
                 .map((m) => {
                   const pokeImg = m.pokemon?.speciesId
-                    ? `<img src="${this.getSpriteUrl(m.pokemon.speciesId, m.pokemon.speciesName)}" class="poke-sprite-mini" alt="" />`
+                    ? this.renderSpriteImg(m.pokemon.speciesId, m.pokemon.speciesName, 'poke-sprite-mini', '')
                     : '';
                   const pokeLabel = m.pokemon
                     ? `${pokeImg}<span>${escapeHtml(m.pokemon.nickname || m.pokemon.speciesName)} (${escapeHtml(m.pokemon.speciesName)})</span>`
@@ -2534,8 +2651,8 @@ class SoulLinkApp {
         const isCurrent = !isNds && !this.expandAllRoutes && route.id === currentRouteObj.id;
         const canSelectDsSpecies = isNds && me && !record?.members?.[me.id] && (status === 'AVAILABLE' || status === 'PARTIAL');
         const encountersHtml = isNds
-          ? this.renderDsRouteEncountersStrip(route, canSelectDsSpecies)
-          : this.renderRouteEncountersSection(route);
+          ? this.renderDsRouteEncountersStrip(route, canSelectDsSpecies, record, me)
+          : this.renderRouteEncountersSection(route, record, me);
         const dsActionsHtml = isNds ? this.renderDsRouteActions(route, record, me) : '';
 
         return `
@@ -2600,6 +2717,12 @@ class SoulLinkApp {
           const routeIds = new Set(route?.encounters || []);
 
           if (!q) {
+            if (this.shouldHideRouteSpoilers(route, teamRoutes[rId], me)) {
+              select.innerHTML = `<option value="" selected>Selecione o Pokémon capturado...</option><optgroup label="Espécies">${this._gen5SpeciesListCache
+                .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
+                .join('')}</optgroup>`;
+              return;
+            }
             const routeSpecies = (route?.encounters || []).map((id) => ({ id, name: getGen5SpeciesName(id) }));
             const otherSpecies = this._gen5SpeciesListCache.filter((s) => !routeIds.has(s.id));
             const routeOpts = routeSpecies.length
@@ -2607,7 +2730,7 @@ class SoulLinkApp {
                   .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
                   .join('')}</optgroup>`
               : '';
-            const otherOpts = `<optgroup label="Outras espécies (Unova / Randomizer)">${otherSpecies
+            const otherOpts = `<optgroup label="Outras espécies">${otherSpecies
               .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
               .join('')}</optgroup>`;
             select.innerHTML = `${routeOpts}${otherOpts}`;
@@ -2616,7 +2739,7 @@ class SoulLinkApp {
 
           const matches = this._gen5SpeciesListCache.filter((s) => s.name.toLowerCase().includes(q));
           if (matches.length === 0) {
-            select.innerHTML = `<option value="495">Nenhuma espécie encontrada</option>`;
+            select.innerHTML = `<option value="">Nenhuma espécie encontrada</option>`;
           } else {
             select.innerHTML = matches
               .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
@@ -2631,7 +2754,13 @@ class SoulLinkApp {
           const route = routeById.get(rId);
           const speciesSelect = container.querySelector(`[data-ds-species="${rId}"]`);
           const nickInput = container.querySelector(`[data-ds-nick="${rId}"]`);
-          const speciesId = Number(speciesSelect?.value || 495);
+          const rawSpeciesId = speciesSelect?.value || '';
+          const speciesId = Number(rawSpeciesId);
+          if (!rawSpeciesId || !Number.isInteger(speciesId) || speciesId <= 0) {
+            this.showToast('Selecione a espécie capturada antes de registrar.', 'info');
+            speciesSelect?.focus();
+            return;
+          }
           const speciesName = getGen5SpeciesName(speciesId);
           const nickname = (nickInput?.value || '').trim() || speciesName;
 
@@ -2782,10 +2911,10 @@ class SoulLinkApp {
                 .map((r) => {
                   const p = r.members[m.id].pokemon;
                   const isDead = r.linkStatus === 'DEAD_PENDING_RELEASE' || p.hp === 0;
-                  const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
+                  const spriteImg = this.renderSpriteImg(p.speciesId, p.speciesName, 'poke-sprite-mini', '');
                   return `
                     <div class="party-mon-card ${isDead ? 'fainted' : ''}">
-                      <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
+                      ${spriteImg}
                       <div class="party-mon-info">
                         <div class="party-mon-top">
                           <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>
@@ -2805,10 +2934,10 @@ class SoulLinkApp {
                   .map((p) => {
                     const ratio = p.maxHp > 0 ? Math.max(0, Math.min(1, p.hp / p.maxHp)) : 0;
                     const hpCls = ratio > 0.5 ? 'hp-high' : ratio > 0.2 ? 'hp-mid' : 'hp-low';
-                    const spriteUrl = this.getSpriteUrl(p.speciesId, p.speciesName);
+                    const spriteImg = this.renderSpriteImg(p.speciesId, p.speciesName, 'poke-sprite-mini', '');
                     return `
                       <div class="party-mon-card ${p.hp === 0 ? 'fainted' : ''}">
-                        <img src="${spriteUrl}" class="poke-sprite-mini" alt="" />
+                        ${spriteImg}
                         <div class="party-mon-info">
                           <div class="party-mon-top">
                             <span class="party-mon-name">${escapeHtml(p.nickname || p.speciesName)}</span>

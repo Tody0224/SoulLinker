@@ -134,6 +134,16 @@ test('HTTP server serves COOP/COEP/CORP headers, health endpoint, WASM gzip, and
 
   const traversal2 = await httpRequest('/../server.js');
   assert.ok(traversal2.statusCode === 403 || traversal2.statusCode === 404);
+
+  const badSprite0 = await httpRequest('/api/sprite/0');
+  assert.equal(badSprite0.statusCode, 404);
+  assert.equal(badSprite0.headers['cross-origin-embedder-policy'], 'require-corp');
+  assert.equal(badSprite0.headers['cross-origin-resource-policy'], 'cross-origin');
+
+  const badSpriteHigh = await httpRequest('/api/sprite/999');
+  assert.equal(badSpriteHigh.statusCode, 404);
+  const badSpriteStr = await httpRequest('/api/sprite/pikachu');
+  assert.equal(badSpriteStr.statusCode, 404);
 });
 
 test('WebSocket GBA Co-op: password protection, maxPlayers guard, RAM_SYNC, PLAYER_POS relay, and host-only UPDATE_RULES', async () => {

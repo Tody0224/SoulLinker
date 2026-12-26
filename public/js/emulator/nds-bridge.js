@@ -265,6 +265,43 @@ export function buildKeyMaskFromSet(pressedSet) {
   return mask;
 }
 
+/**
+ * Copia/reamostra blocos estéreo Int16 (L, R, L, R...) do DeSmuME para o buffer de envio do worklet.
+ * Em Fast-Forward (ff > 1), usa média em janela (box filter) para evitar chiado/aliasing e garante alinhamento L/R.
+ */
+export function processNdsAudioFrames(src, dst, samples, ff = 1) {
+  const safeFf = Math.max(1, Math.min(4, Math.round(Number(ff) || 1)));
+  if (!src || !dst || !samples || samples <= 0) return 0;
+
+  const maxSrcFrames = src.length >> 1;
+  const availFrames = Math.min(Math.floor(samples), maxSrcFrames);
+  if (availFrames <= 0) return 0;
+
+  const maxDstFrames = dst.length >> 1;
+  if (safeFf === 1) {
+    const outFrames = Math.min(availFrames, maxDstFrames);
+    dst.set(src.subarray(0, outFrames * 2));
+    return outFrames;
+  }
+
+  const outFrames = Math.min(Math.floor(availFrames / safeFf), maxDstFrames);
+  if (outFrames <= 0) return 0;
+
+  for (let i = 0; i < outFrames; i++) {
+    let sumL = 0;
+    let sumR = 0;
+    const baseFrame = i * safeFf;
+    for (let k = 0; k < safeFf; k++) {
+      const sIdx = (baseFrame + k) * 2;
+      sumL += src[sIdx];
+      sumR += src[sIdx + 1];
+    }
+    dst[i * 2] = (sumL / safeFf) | 0;
+    dst[i * 2 + 1] = (sumR / safeFf) | 0;
+  }
+  return outFrames;
+}
+
 function openSaveDb() {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
@@ -886,16 +923,49 @@ export class NdsBridge {
     };
   }
 
+  _resetAudioPipeline({ drainCore = true } = {}) {
+    // Drena amostras antigas presas no buffer interno de SPU do DeSmuME
+    if (drainCore && this.isReady() && typeof this.module._fillAudioBuffer === 'function') {
+      try {
+        for (let i = 0; i < 4; i++) {
+          const drained = this.module._fillAudioBuffer(4096);
+          if (!drained || drained <= 0) break;
+        }
+      } catch {}
+    }
+    // Reseta o ring buffer do AudioWorklet (elimina latência acumulada / dessincronia pós Fast-Forward)
+    this.workletNode?.port.postMessage('clear');
+    this._lastFrameTime = performance.now();
+    this._frameAccumulator = 0;
+    this._resumeAudioIfNeeded();
+  }
+
   setFastForward(speed) {
+    const prevSpeed = this.fastForwardSpeed || 1;
     const num = Math.max(1, Math.min(4, Math.round(Number(speed) || 1)));
     this.fastForwardSpeed = num;
     if (num > 1) {
       this.preferredFastForwardSpeed = num;
-    } else {
-      this._lastFrameTime = performance.now();
-      this._frameAccumulator = 0;
     }
-    this._applyGainVolume();
+    if (prevSpeed !== num) {
+      // Limpa imediatamente o pipeline de áudio ao entrar/sair do Fast-Forward ou trocar multiplicador
+      this._resetAudioPipeline({ drainCore: true });
+      if (this.gainNode && this.audioCtx && !this.paused) {
+        try {
+          const now = this.audioCtx.currentTime;
+          const target = this.getEffectiveVolume();
+          this.gainNode.gain.cancelScheduledValues(now);
+          this.gainNode.gain.setValueAtTime(0, now);
+          this.gainNode.gain.setTargetAtTime(target, now + 0.01, 0.018);
+        } catch {
+          this._applyGainVolume();
+        }
+      } else {
+        this._applyGainVolume();
+      }
+    } else {
+      this._applyGainVolume();
+    }
     this.onFastForwardChange(this.fastForwardSpeed);
     return this.fastForwardSpeed;
   }
@@ -975,23 +1045,20 @@ export class NdsBridge {
 
         // Mantém áudio ativo em 1x e em Fast-Forward usando buffer reutilizável (zero GC por frame)
         const samples = this.module._fillAudioBuffer(4096);
+        if (!this._audioInt16View || this._heapBufferRef !== this.module.HEAPU8?.buffer) {
+          this._refreshHeapViews();
+        }
         if (samples > 0 && this.workletNode && this._audioInt16View && !this.muted && this.volume > 0) {
-          const src = this._audioInt16View;
-          const dst = this._tmpAudioBuffer;
-          if (ff === 1) {
-            const total = Math.min(samples * 2, dst.length);
-            dst.set(src.subarray(0, total));
-            this.workletNode.port.postMessage(dst.subarray(0, total));
-          } else {
-            const outFrames = Math.min(Math.floor(samples / ff), dst.length >> 1);
-            if (outFrames > 0) {
-              for (let i = 0; i < outFrames; i++) {
-                const sIdx = i * ff * 2;
-                dst[i * 2] = src[sIdx];
-                dst[i * 2 + 1] = src[sIdx + 1];
-              }
-              this.workletNode.port.postMessage(dst.subarray(0, outFrames * 2));
-            }
+          const outFrames = processNdsAudioFrames(this._audioInt16View, this._tmpAudioBuffer, samples, ff);
+          if (outFrames > 0) {
+            this.workletNode.port.postMessage(this._tmpAudioBuffer.subarray(0, outFrames * 2));
+          }
+        }
+        // Se o buffer interno de SPU encheu completamente, drena o excedente para não acumular atraso permanente
+        if (samples >= 4096) {
+          for (let i = 0; i < 3; i++) {
+            const extra = this.module._fillAudioBuffer(4096);
+            if (!extra || extra <= 0) break;
           }
         }
 
@@ -1026,9 +1093,7 @@ export class NdsBridge {
       this._touched = false;
       this.workletNode?.port.postMessage('clear');
     } else {
-      this._lastFrameTime = performance.now();
-      this._frameAccumulator = 0;
-      this._resumeAudioIfNeeded();
+      this._resetAudioPipeline({ drainCore: true });
     }
     this._applyGainVolume();
     this.onPauseChange(this.paused);
